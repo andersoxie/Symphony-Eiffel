@@ -14,11 +14,23 @@
 		<library name="base" location="$ISE_LIBRARY\library\base\base.ecf"/>
 		<library name="time" location="$ISE_LIBRARY\library\time\time.ecf"/>
 		<library name="process" location="$ISE_LIBRARY\library\process\process.ecf"/>
+		<library name="base_process" location="$ISE_LIBRARY\library\process\base\base_process.ecf">
+			<condition><platform excluded_value="windows"/></condition>
+		</library>
 		<library name="thread" location="$ISE_LIBRARY\library\thread\thread.ecf" use_application_options="true"/>
 		<library name="json" location="$ISE_LIBRARY\contrib\library\text\parser\json\library\json.ecf"/>
 		<library name="eel" location="$ISE_LIBRARY\contrib\library\text\encryption\eel\eel.ecf"/>
-		<external_include location="$ECF_CONFIG_PATH\src\platform"/>
-		<cluster name="source" location="src\" recursive="true"/>
+		<external_include location="$ECF_CONFIG_PATH/src/platform"/>
+		<cluster name="source" location="src\" recursive="true">
+			<file_rule>
+				<exclude>/platform/unix$</exclude>
+				<condition><platform value="windows"/></condition>
+			</file_rule>
+			<file_rule>
+				<exclude>/platform/windows$</exclude>
+				<condition><platform excluded_value="windows"/></condition>
+			</file_rule>
+		</cluster>
 	</target>
 	<target name="tests" extends="symphony">
 		<root class="SYM_TEST_ROOT" feature="make"/>

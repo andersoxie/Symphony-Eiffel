@@ -70,6 +70,35 @@ feature -- Capture tests
 
 feature -- Real process tests
 
+	test_named_executable_with_arguments_and_working_directory
+		local
+			runner: SYM_SHELL_RUNNER
+			env: EXECUTION_ENVIRONMENT
+			host_cwd, fixture: PATH
+			executable: STRING_32
+			args: ARRAYED_LIST [READABLE_STRING_GENERAL]
+		do
+			create env
+			host_cwd := env.current_working_path
+			fixture := host_cwd.extended ("tests").extended ("fixtures").extended ("integration")
+			create args.make (3)
+			if {PLATFORM}.is_windows then
+				executable := "findstr.exe"
+				args.extend ("/L")
+				args.extend ("/C:Exercise the fake app server")
+			else
+				executable := "grep"
+				args.extend ("-F")
+				args.extend ("Exercise the fake app server")
+			end
+			args.extend ("issues.json")
+			create runner.make
+			runner.run (executable, args, fixture, 10_000)
+			assert ("named program runs in fixture directory", runner.last_result.is_success)
+			assert ("spaced search argument preserved", runner.last_result.output.has_substring ("Exercise the fake app server"))
+			assert ("host working directory preserved", env.current_working_path.is_equal (host_cwd))
+		end
+
 	test_shell_runner_large_output_and_overflow
 		local
 			large_runner, small_runner: SYM_SHELL_RUNNER

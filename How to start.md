@@ -13,6 +13,20 @@ read-only from Symphony's perspective.
 
 ### 1. Build and run the local demo
 
+On Ubuntu, install the native EiffelStudio toolchain as described in the
+[Ubuntu build instructions](README.md#ubuntu). Run these commands in Bash from the repository root.
+
+```bash
+bash scripts/build.sh
+bash scripts/test.sh
+python3 scripts/integration-test.py
+
+symphony=./.build/ubuntu/eiffel/EIFGENs/symphony/W_code/symphony
+"$symphony" --validate examples/WORKFLOW.md
+# Starts a real Codex session for an eligible issue. Requires Git and an authenticated Codex CLI.
+"$symphony" --once examples/WORKFLOW.md
+```
+
 On Windows, run these commands from the repository root in PowerShell, one at a time.
 Each script runs with the `RemoteSigned` execution policy for that invocation only.
 
@@ -49,8 +63,8 @@ A successful live run logs `session_started`, `turn_completed`, and `worker_comp
 The message `Maximum turns reached while the issue remains active` is expected here. The demo
 allows one turn per run, and the sample issue stays in `Todo` until you update the JSON tracker.
 
-The second Symphony command starts a real Codex session when a demo issue is eligible. It asks
-Codex to create `GREETING.md`, normally below `%TEMP%\symphony_workspaces\DEMO-1\`. Inspect the
+The demo asks Codex to create `GREETING.md` in the issue workspace. By default, look under
+`/tmp/symphony_workspaces/DEMO-1/` on Ubuntu or `%TEMP%\symphony_workspaces\DEMO-1\` on Windows. Inspect the
 file, diff, tests, and JSONL logs before accepting the result. The integration test uses a mock
 Codex app-server; it does not validate live GitHub access or Codex authentication.
 
@@ -163,8 +177,9 @@ kontrollerar filerna. En lyckad körning innebär inte automatiskt att resultate
 ### 3. Bygg och prova den lokala demonstrationen
 
 Kör kommandona i den engelska snabbstarten ovan från repots rot. Kör dem stegvis och åtgärda
-bygg- eller testfel innan du fortsätter. Körmiljön behöver EiffelStudio med C-verktyg, PowerShell,
-Bash och en autentiserad Codex CLI; se [kraven i README](README.md#requirements).
+bygg- eller testfel innan du fortsätter. På Ubuntu används Bash för att bygga och köra testerna
+och Python 3 för integrationstestet. På Windows används PowerShell. För en riktig körning behövs
+även Git, Bash och en autentiserad Codex CLI. Se [kraven i README](README.md#requirements).
 
 `--validate` kontrollerar konfigurationen utan att skapa eller ta bort arbetskataloger, köra
 hooks, kontakta GitHub eller starta Codex. `--once` gör däremot en riktig körning om ett ärende

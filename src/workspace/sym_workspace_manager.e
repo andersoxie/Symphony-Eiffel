@@ -46,7 +46,7 @@ feature -- Lifecycle
 			identifier_present: not a_identifier.is_empty
 			config_valid: a_config.is_valid
 		local
-			root_dir, issue_dir: DIRECTORY
+			issue_dir: DIRECTORY
 			p: detachable PATH
 			created_now: BOOLEAN
 			key: STRING_32
@@ -55,9 +55,7 @@ feature -- Lifecycle
 			workspace := Void
 			error := Void
 			warning := Void
-			create root_dir.make_with_path (a_config.workspace_root)
-			if not root_dir.exists then root_dir.recursive_create_dir end
-			if not root_dir.exists then
+			if not ensure_directory (a_config.workspace_root) then
 				set_error ("workspace_error", "Could not create workspace root")
 			else
 				key := safety.workspace_key (a_identifier)
@@ -231,6 +229,22 @@ feature -- Lifecycle
 			workspace_result_unchanged: workspace = old workspace
 		rescue
 			set_error ("workspace_remove_error", "Unexpected workspace cleanup failure")
+		end
+
+feature {NONE} -- Workspace directories
+
+	ensure_directory (a_path: PATH): BOOLEAN
+			-- Make each missing component and accept concurrent creation by another worker.
+		local
+			directory: DIRECTORY
+		do
+			create directory.make_with_path (a_path)
+			Result := directory.exists
+			if not Result and then a_path.entry /= Void and then ensure_directory (a_path.parent) then
+					-- FILE_UTILITIES handles mkdir failures. Only an existing directory is success.
+				{FILE_UTILITIES}.create_directory_path (a_path)
+				Result := directory.exists
+			end
 		end
 
 feature {NONE} -- Errors

@@ -28,11 +28,12 @@ must be a map and duplicate keys are rejected.
 ## Requirements
 
 - EiffelStudio 25.02 or newer, using the classic native compiler.
-- A supported C toolchain configured for EiffelStudio (Visual Studio C++ on Windows, or the
-  platform toolchain on Unix-like hosts).
+- A native C toolchain configured for EiffelStudio. Use GCC and Make on Ubuntu
+  (`sudo apt install build-essential`), or Visual Studio C++ on Windows.
 - The EiffelStudio `base`, `time`, `process`, `thread`, and `testing` libraries, plus the bundled
   contributed `json` and `eel` libraries. `symphony.ecf` resolves them through `$ISE_LIBRARY`.
-- PowerShell 5.1 or PowerShell 7+ to use the helper scripts.
+- Bash for the Ubuntu build and unit-test scripts, and Python 3 for the mock integration test.
+  The Windows scripts use PowerShell 5.1 or PowerShell 7+.
 - `bash` for launching Codex. On Windows, Git for Windows is the usual provider; set
   `SYMPHONY_BASH` to an explicit `bash.exe` when it is not discoverable.
 - An authenticated Codex CLI whose `app-server` protocol matches this client. The Windows
@@ -42,6 +43,41 @@ must be a map and duplicate keys are rejected.
   access to the selected repository through Git's credentials.
 
 ## Build and test
+
+### Ubuntu
+
+Use Ubuntu 22.04 LTS or later. The Linux process launcher requires glibc 2.34 or newer.
+Install the Linux edition of EiffelStudio for your CPU. For a 64-bit Intel or AMD host, set
+the following in Bash, adjusting the first line to the directory you unpacked. Eiffel Software
+lists the platform names and environment setup in its [Linux installation guide](https://www.eiffel.org/doc/eiffelstudio/Linux).
+
+```bash
+export ISE_EIFFEL="$HOME/Eiffel_25.02"
+export ISE_PLATFORM=linux-x86-64
+export ISE_LIBRARY="$ISE_EIFFEL"
+export PATH="$ISE_EIFFEL/studio/spec/$ISE_PLATFORM/bin:$PATH"
+ec -version
+```
+
+From the repository root, build Symphony, run the unit tests, and exercise the mock app-server.
+The mock dispatches four issues into separate workspaces, runs two turns per issue, and checks
+that each app-server and its child have exited. It and both example validations run locally
+without credentials.
+
+```bash
+bash scripts/build.sh
+bash scripts/test.sh
+python3 scripts/integration-test.py
+
+symphony=./.build/ubuntu/eiffel/EIFGENs/symphony/W_code/symphony
+"$symphony" --validate examples/WORKFLOW.md
+"$symphony" --validate examples/github/WORKFLOW.md
+```
+
+Use `bash scripts/build.sh --clean` for a fresh build. An optimized build with
+`bash scripts/build.sh --finalize` produces `.build/ubuntu/eiffel/EIFGENs/symphony/F_code/symphony`.
+
+### Windows
 
 From the repository root in PowerShell, run these commands one at a time. Each script uses
 the `RemoteSigned` execution policy for that invocation only.
@@ -82,7 +118,7 @@ failures, including native C compiler failures that some Eiffel driver versions 
 their exit code. The `tests` target can also be opened in EiffelStudio and run from the AutoTest
 tool.
 
-The harness currently runs 37 tests. GitHub coverage includes configuration invalidation, fresh ID
+The harness currently runs 38 tests. GitHub coverage includes configuration invalidation, fresh ID
 refreshes, multiple pages, pull-request exclusion, failure/recovery sequences, malformed and
 duplicate records, truncated output, and secret-name retention across adapter replacement. Queued CLI
 outcomes keep those tracker tests independent of GitHub credentials and network access. Separate
@@ -115,6 +151,16 @@ from an agent run to manual review.
 
 The example uses a local JSON tracker and creates a small Git repository for each new issue
 workspace. Inspect both files before running because workflow hooks are executable host commands.
+
+On Ubuntu, use the executable produced by the Bash build. The same commands accept
+`examples/github/WORKFLOW.md` once the repository and GitHub CLI credentials are configured.
+
+```bash
+symphony=./.build/ubuntu/eiffel/EIFGENs/symphony/W_code/symphony
+"$symphony" --validate examples/WORKFLOW.md
+"$symphony" --once examples/WORKFLOW.md
+# For continuous polling, omit --once.
+```
 
 On Windows, validate the example from the repository root in PowerShell.
 
@@ -169,7 +215,7 @@ The GitHub example clones the configured repository into a `repository` subdirec
 issue workspace. This leaves room for Symphony's workspace initialization marker. Review the hook
 and prompt before running; `--once` can create workspaces and start real Codex sessions.
 
-The verified checks include the build, the 37-test harness, local example validation, and mock
+The verified checks include the build, unit-test harness, local example validation, and mock
 app-server integration. The live Windows demo also produced `GREETING.md` using the desktop CLI
 and local JSON tracker. Verify GitHub authentication, repository access, and CLI compatibility
 with a disposable issue before running a production queue.
@@ -408,8 +454,8 @@ body is the prompt template. Unknown top-level YAML keys are ignored for forward
 | `codex.read_timeout_ms` | `5000` | Positive handshake/read timeout |
 | `codex.stall_timeout_ms` | `300000` | Inactivity threshold used by the host policy; non-positive disables stall detection |
 
-Hook scripts run in the issue workspace. Windows uses noninteractive Windows PowerShell; other hosts
-use `sh -lc`. Keep cross-platform hooks to commands available in both shells, or maintain a
+Hook scripts run in the issue workspace. Ubuntu uses `sh -lc` and Windows uses noninteractive
+Windows PowerShell. Keep cross-platform hooks to commands available in both shells, or maintain a
 platform-specific workflow.
 
 ### Prompt syntax

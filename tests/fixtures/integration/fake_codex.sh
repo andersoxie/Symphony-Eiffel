@@ -1,6 +1,11 @@
 #!/usr/bin/env bash
 set -u
 
+if [[ ! -s .fake-before-run ]]; then
+  echo 'Missing before_run hook output in the issue workspace' >&2
+  exit 1
+fi
+
 turn_number=0
 waiting_for_tool_response=0
 descendant_started=0
@@ -8,9 +13,25 @@ while IFS= read -r line; do
   case "$line" in
     *'"method":"initialize"'*)
       if [[ "$descendant_started" -eq 0 ]]; then
-        sleep 300 &
+        if [[ -n ${SYMPHONY_MOCK_LIFETIME:-} ]]; then
+          # The Ubuntu verifier keeps the writer open through its process check.
+          exec 3<"$SYMPHONY_MOCK_LIFETIME" || exit 1
+          IFS= read -r _ <&3 &
+        else
+          sleep 300 &
+        fi
         printf '%s\n' "$!" > .fake-descendant.pid
         descendant_started=1
+        if [[ -n ${SYMPHONY_MOCK_LIFETIME:-} ]]; then
+          # All issue processes must reach initialization before any can finish.
+          printf '%s\n' "$$" > .fake-server.pid
+          while :; do
+            peers=(../*/.fake-server.pid)
+            (( ${#peers[@]} >= ${SYMPHONY_MOCK_WORKERS:-1} )) && break
+            IFS= read -r -t 0.05 _ <&3
+            (( $? > 128 )) || exit 1  # Timeout retries. EOF means the verifier exited.
+          done
+        fi
       fi
       printf '%s\n' '{"id":1,"result":{"serverInfo":{"name":"fake-codex","version":"test"}}}'
       ;;

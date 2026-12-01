@@ -13,8 +13,10 @@ tracker:
   terminal_states: [Done]
 workspace:
   root: ./workspaces
+hooks:
+  before_run: pwd > .fake-before-run
 agent:
-  max_concurrent_agents: 1
+  max_concurrent_agents: 4
   max_turns: 2
 codex:
   command: bash ../../fake_codex.sh

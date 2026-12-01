@@ -88,7 +88,6 @@ feature -- Execution
 			executable_present: not a_executable.is_empty
 			positive_timeout: a_timeout_ms > 0
 		local
-			factory: PROCESS_FACTORY
 			process: PROCESS
 			capture: SYM_PROCESS_OUTPUT
 			timed_out, retried: BOOLEAN
@@ -96,11 +95,7 @@ feature -- Execution
 		do
 			if not retried then
 				last_output_truncated := False
-				create factory
-				process := factory.process_launcher (a_executable, a_arguments, a_cwd.name)
-				process.set_hidden (True)
-				process.set_separate_console (False)
-				process.enable_launch_in_new_process_group
+				process := process_launcher (a_executable, a_arguments, a_cwd)
 				create capture.make_with_limit (output_limit)
 				process.redirect_output_to_agent (agent capture.append_output)
 				process.redirect_error_to_agent (agent capture.append_error)
@@ -131,6 +126,35 @@ feature -- Execution
 			create last_result.make (False, False, -1, "", "unexpected process launch failure")
 			retried := True
 			retry
+		end
+
+feature {SYM_CODEX_TRANSPORT} -- Process creation
+
+	process_launcher (a_executable: READABLE_STRING_GENERAL; a_arguments: ITERABLE [READABLE_STRING_GENERAL]; a_cwd: PATH): PROCESS
+			-- Configure a child in its own group and working directory.
+		require
+			executable_present: not a_executable.is_empty
+		local
+			args: ARRAYED_LIST [READABLE_STRING_GENERAL]
+		do
+			if {PLATFORM}.is_windows then
+				create {SYM_PLATFORM_PROCESS} Result.make (a_executable, a_arguments, a_cwd.name)
+			else
+				-- The Unix process library uses execv and changes the parent cwd
+				-- around fork. Let the child change directory and resolve PATH so
+				-- concurrent launches cannot change another worker's directory.
+				create args.make (5)
+				args.extend ("-c")
+				args.extend ("cd %"$1%" && shift && exec %"$@%"")
+				args.extend ("sh")
+				args.extend (a_cwd.absolute_path.name)
+				args.extend (a_executable)
+				across a_arguments as arg loop args.extend (arg.item) end
+				create {SYM_PLATFORM_PROCESS} Result.make ("/bin/sh", args, Void)
+			end
+			Result.set_hidden (True)
+			Result.set_separate_console (False)
+			Result.enable_launch_in_new_process_group
 		end
 
 feature {NONE} -- Exceptional process cleanup

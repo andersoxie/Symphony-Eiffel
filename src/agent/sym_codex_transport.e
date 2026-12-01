@@ -67,7 +67,6 @@ feature -- Lifecycle
 			command_present: not a_command.is_empty
 			no_live_processes: not has_live_processes
 		local
-			factory: PROCESS_FACTORY
 			p: PROCESS
 			guard: SYM_PROCESS_GROUP_GUARD
 			args: ARRAYED_LIST [READABLE_STRING_GENERAL]
@@ -83,11 +82,7 @@ feature -- Lifecycle
 				create args.make (2)
 				args.extend ("-lc")
 				args.extend (command)
-				create factory
-				p := factory.process_launcher (shell.bash_executable, args, a_cwd.canonical_path.name)
-				p.set_hidden (True)
-				p.set_separate_console (False)
-				p.enable_launch_in_new_process_group
+				p := shell.process_launcher (shell.bash_executable, args, a_cwd.canonical_path)
 				p.set_buffer_size (65_536)
 				p.redirect_input_to_stream
 				p.redirect_output_to_agent (agent inbox.append_stdout)

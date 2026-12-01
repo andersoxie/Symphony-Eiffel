@@ -61,13 +61,14 @@ feature {NONE} -- Initialization
 			process_output.test_capture_boundaries_and_independent_streams
 			process_output.test_overflow_is_sticky
 			process_output.test_snapshot_independence
+			process_output.test_named_executable_with_arguments_and_working_directory
 			process_output.test_shell_runner_large_output_and_overflow
 			process_output.test_shell_runner_timeout_and_reuse
 
 			create gateway
 			gateway.test_secret_names_survive_adapter_replacements
 
-			io.put_string ("37 Eiffel tests passed.%N")
+			io.put_string ("38 Eiffel tests passed.%N")
 		end
 
 end
