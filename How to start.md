@@ -13,23 +13,41 @@ read-only from Symphony's perspective.
 
 ### 1. Build and run the local demo
 
-From the repository root in PowerShell:
+On Windows, run these commands from the repository root in PowerShell, one at a time.
+Each script runs with the `RemoteSigned` execution policy for that invocation only.
 
 ```powershell
 ec -version
-codex --version
-.\scripts\build.ps1
-.\scripts\test.ps1
-.\scripts\integration-test.ps1
+powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File .\scripts\build.ps1
+powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File .\scripts\test.ps1
+powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File .\scripts\integration-test.ps1
 
 $symphony = ".\.build\eiffel\EIFGENs\symphony\W_code\symphony.exe"
 
 # Validate configuration without polling, hooks, workspaces, or Codex.
 & $symphony --validate .\examples\WORKFLOW.md
+```
+
+Before the live demo, select the CLI bundled with the Codex desktop app. Run the following in
+the same PowerShell window. Putting the app's directory first on `PATH` makes Symphony use that
+CLI even when an older npm installation is present. Repeat this step in each new window.
+
+```powershell
+$codexApp = Get-AppxPackage -Name OpenAI.Codex
+$codexDir = Join-Path $codexApp.InstallLocation 'app\resources'
+$env:Path = "$codexDir;$env:Path"
+codex.exe --version
 
 # Run one scheduling cycle and wait for its work to finish.
 & $symphony --once .\examples\WORKFLOW.md
+
+# Read the greeting that DEMO-1 asked Codex to create.
+Get-Content -LiteralPath (Join-Path $env:TEMP 'symphony_workspaces\DEMO-1\GREETING.md')
 ```
+
+A successful live run logs `session_started`, `turn_completed`, and `worker_completed`.
+The message `Maximum turns reached while the issue remains active` is expected here. The demo
+allows one turn per run, and the sample issue stays in `Todo` until you update the JSON tracker.
 
 The second Symphony command starts a real Codex session when a demo issue is eligible. It asks
 Codex to create `GREETING.md`, normally below `%TEMP%\symphony_workspaces\DEMO-1\`. Inspect the

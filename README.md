@@ -35,34 +35,30 @@ must be a map and duplicate keys are rejected.
 - PowerShell 5.1 or PowerShell 7+ to use the helper scripts.
 - `bash` for launching Codex. On Windows, Git for Windows is the usual provider; set
   `SYMPHONY_BASH` to an explicit `bash.exe` when it is not discoverable.
-- A separately installed and authenticated Codex CLI whose `app-server` protocol matches this
-  client.
+- An authenticated Codex CLI whose `app-server` protocol matches this client. The Windows
+  quick start uses the CLI bundled with the Codex desktop app.
 - For `tracker.kind: github`, GitHub CLI (`gh`) on `PATH`, supporting `api --paginate --slurp`, with
   authentication configured separately for the selected GitHub host. The Git clone hook also needs
   access to the selected repository through Git's credentials.
 
-Check the two main tools before building:
+## Build and test
+
+From the repository root in PowerShell, run these commands one at a time. Each script uses
+the `RemoteSigned` execution policy for that invocation only.
 
 ```powershell
 ec -version
-codex --version
-```
-
-## Build and test
-
-From the repository root:
-
-```powershell
-./scripts/build.ps1
-./scripts/test.ps1
+powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File .\scripts\build.ps1
+powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File .\scripts\test.ps1
+powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File .\scripts\integration-test.ps1
 ```
 
 `build.ps1` creates a workbench build below `.build/eiffel`. Use `-Clean` for a fresh Eiffel project
 or `-Finalize` for an optimized final build:
 
 ```powershell
-./scripts/build.ps1 -Clean
-./scripts/build.ps1 -Finalize
+powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File .\scripts\build.ps1 -Clean
+powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File .\scripts\build.ps1 -Finalize
 ```
 
 The script prints the executable path. Typical Windows outputs are:
@@ -92,16 +88,10 @@ duplicate records, truncated output, and secret-name retention across adapter re
 outcomes keep those tracker tests independent of GitHub credentials and network access. Separate
 real-process checks verify larger output capture, overflow reset, timeout, child exit, and reuse.
 
-After building, run the credential-free app-server integration fixture with:
-
-```powershell
-./scripts/integration-test.ps1
-```
-
-It verifies two continuation turns on one app-server process, current-schema cumulative token
-events, rate-limit telemetry, safe handling of an unclassified payload, a structured response to an
-unsupported dynamic-tool request with a string request ID, and descendant-process containment even
-when the mock app-server leader exits first.
+The credential-free integration test verifies two continuation turns on one mock app-server process,
+current-schema cumulative token events, rate-limit telemetry, safe handling of an unclassified
+payload, a structured response to an unsupported dynamic-tool request with a string request ID,
+and descendant-process containment even when the mock app-server leader exits first.
 
 If configuration loading fails with `VD00` before Eiffel source is checked, verify that every
 library referenced by `symphony.ecf` exists and is readable. In particular, a damaged,
@@ -126,18 +116,30 @@ from an agent run to manual review.
 The example uses a local JSON tracker and creates a small Git repository for each new issue
 workspace. Inspect both files before running because workflow hooks are executable host commands.
 
+On Windows, validate the example from the repository root in PowerShell.
+
 ```powershell
-# Parse the workflow and validate configuration without polling, hooks, workspaces, or Codex.
-& ./.build/eiffel/EIFGENs/symphony/W_code/symphony.exe `
-  --validate ./examples/WORKFLOW.md
-
-# Perform one reconciliation/dispatch cycle, finish work started by that cycle, then exit.
-& ./.build/eiffel/EIFGENs/symphony/W_code/symphony.exe `
-  --once ./examples/WORKFLOW.md
-
-# Run continuously. WORKFLOW.md is used from the current directory when no path is supplied.
-& ./.build/eiffel/EIFGENs/symphony/W_code/symphony.exe ./examples/WORKFLOW.md
+$symphony = ".\.build\eiffel\EIFGENs\symphony\W_code\symphony.exe"
+& $symphony --validate .\examples\WORKFLOW.md
 ```
+
+In the same PowerShell window, select the CLI bundled with the Codex desktop app before
+starting the live demo. Putting its directory first on `PATH` gives it priority over an older
+npm installation. Repeat the selection when you open a new window.
+
+```powershell
+$codexApp = Get-AppxPackage -Name OpenAI.Codex
+$codexDir = Join-Path $codexApp.InstallLocation 'app\resources'
+$env:Path = "$codexDir;$env:Path"
+codex.exe --version
+
+& $symphony --once .\examples\WORKFLOW.md
+Get-Content -LiteralPath (Join-Path $env:TEMP 'symphony_workspaces\DEMO-1\GREETING.md')
+```
+
+For `DEMO-1`, look for `turn_completed` followed by `worker_completed` and check the greeting.
+The example allows one turn, so “Maximum turns reached while the issue remains active” is
+expected while the issue is still in `Todo`. To poll continuously, omit `--once`.
 
 An eligible issue in `examples/issues.json` causes `--once` to launch a real Codex session. Set its
 `dispatchable` field to `false` if you only want to exercise tracker polling.
@@ -148,6 +150,8 @@ issues with the `symphony` label. A fine-grained token needs access to the repos
 read** permission for polling. See GitHub's
 [repository issues API](https://docs.github.com/en/rest/issues/issues#list-repository-issues).
 
+Use the same PowerShell window and desktop CLI selection as for the local demo.
+
 ```powershell
 # Configure or check the GitHub CLI login for this host before polling.
 gh --version
@@ -155,22 +159,20 @@ gh auth login --hostname github.com
 gh auth status --hostname github.com
 
 # Configuration validation is local; it does not run gh or check credentials.
-& ./.build/eiffel/EIFGENs/symphony/W_code/symphony.exe `
-  --validate ./examples/github/WORKFLOW.md
+& $symphony --validate .\examples\github\WORKFLOW.md
 
 # Poll GitHub and launch Codex for eligible open issues.
-& ./.build/eiffel/EIFGENs/symphony/W_code/symphony.exe `
-  --once ./examples/github/WORKFLOW.md
+& $symphony --once .\examples\github\WORKFLOW.md
 ```
 
 The GitHub example clones the configured repository into a `repository` subdirectory of each new
 issue workspace. This leaves room for Symphony's workspace initialization marker. Review the hook
 and prompt before running; `--once` can create workspaces and start real Codex sessions.
 
-The verified checks are the build, the 37-test harness, local example validation, and the mock
-app-server integration. They do not establish live GitHub authentication, repository access, or
-compatibility with every installed Codex version. Check those with a disposable issue before
-running a production queue.
+The verified checks include the build, the 37-test harness, local example validation, and mock
+app-server integration. The live Windows demo also produced `GREETING.md` using the desktop CLI
+and local JSON tracker. Verify GitHub authentication, repository access, and CLI compatibility
+with a disposable issue before running a production queue.
 
 ### CLI modes
 
@@ -441,10 +443,11 @@ The app-server protocol evolves with the Codex CLI; this project does not claim 
 every Codex release. For a deployment:
 
 1. Pin the Codex CLI version you validated and record `codex --version` with release artifacts.
-2. Generate that exact version's schema:
+2. Generate that version's schema. On Windows, use the PowerShell window where you selected
+   the desktop CLI. On other platforms, invoke `codex` by its installed name.
 
    ```powershell
-   codex app-server generate-json-schema --out .codex-schema
+   codex.exe app-server generate-json-schema --out .codex-schema
    ```
 
 3. Check `v2/ThreadStartParams.json` and `v2/TurnStartParams.json`, especially approval and sandbox
