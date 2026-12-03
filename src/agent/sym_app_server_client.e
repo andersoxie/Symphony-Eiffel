@@ -5,13 +5,28 @@ class
 	SYM_APP_SERVER_CLIENT
 
 create
-	make
+	make,
+	make_with_logger
 
 feature {NONE} -- Initialization
 
 	make
 		do
-			create transport.make
+			make_with_logger ({SYM_LOGGER}.default_logger)
+		ensure
+			thread_not_started: thread_id.is_empty
+			turn_not_started: turn_id.is_empty
+			session_not_started: session_id.is_empty
+			no_completed_turns: turn_count = 0
+			no_error: last_error = Void
+			no_event: last_event = Void
+			not_started: not is_started
+			no_live_process: not has_live_process
+		end
+
+	make_with_logger (a_logger: SYM_LOGGER)
+		do
+			create transport.make_with_logger (a_logger)
 			create thread_id.make_empty
 			create turn_id.make_empty
 			create session_id.make_empty

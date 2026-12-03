@@ -50,6 +50,169 @@ feature -- Hash/path tests
 			assert ("oversized line not queued", inbox.next_line = Void)
 		end
 
+feature -- Observability tests
+
+	test_rescued_exception_logging
+		local
+			logger: SYM_LOGGER
+			log_file: PLAIN_TEXT_FILE
+			detailed, untagged: DEVELOPER_EXCEPTION
+			description: STRING_32
+			lines: LIST [STRING_8]
+		do
+			create log_file.make_open_temporary
+			log_file.close
+			create logger.make (log_file.path)
+			create detailed
+			description := "First line%Nsecond line %"C:\work%" %/27/"
+			description.append_code (0x1F4C1)
+			detailed.set_description (description)
+			log_rescued_exception (detailed, agent logger.error_last_exception ("test_failure"))
+			create untagged
+			log_rescued_exception (untagged, agent logger.error_last_exception ("test_failure"))
+			log_rescued_exception (detailed, agent logger.error_last_exception_type ("test_failure"))
+
+			log_file.open_read
+			log_file.read_stream (log_file.count)
+			lines := log_file.last_string.split ('%N')
+			log_file.close
+			create logger.make (log_file.path.extended ("child.log"))
+			log_rescued_exception (untagged, agent logger.error_last_exception ("test_failure"))
+			log_file.delete
+			assert ("caller recovered after file sink failed", logger.file_sink_failed)
+			assert ("one JSON line per exception", lines.count = 4 and then lines.last.is_empty)
+			assert ("control character escaped", not lines [1].has ('%/27/'))
+			assert ("original description preserved", is_rescue_event (lines [1], "test_failure", description))
+			assert ("missing description falls back to tag", is_rescue_event (lines [2], "test_failure", untagged.tag))
+			assert ("type only", is_rescue_event (lines [3], "test_failure", detailed.generator))
+			assert ("description excluded from entire type-only event", not lines [3].has_substring ("First line"))
+		end
+
+	test_log_json_escaped_unicode
+		local
+			logger: SYM_LOGGER
+			log_file: PLAIN_TEXT_FILE
+			wire_value: JSON_STRING
+			message, expected: STRING_32
+			line: STRING_8
+		do
+			create wire_value.make_from_escaped_json_string ("\uD83D\uDCC1|\uDC00|\uD800|")
+			message := wire_value.unescaped_string_32
+			message.append_code (0x1F4C1)
+			message.append_code (0xD800)
+			expected := {STRING_32} "%/128193/|%/65533/|%/65533/|%/128193/%/65533/"
+
+			create log_file.make_open_temporary
+			log_file.close
+			create logger.make (log_file.path)
+			logger.error ("test_unicode", message, Void)
+			log_file.open_read
+			log_file.read_line
+			line := log_file.last_string.twin
+			log_file.close
+			log_file.delete
+
+			assert ("message contains scalar UTF-8 bytes", line.has_substring (
+				{UTF_CONVERTER}.utf_32_string_to_utf_8_string_8 (expected)))
+			assert ("JSON message decodes to scalar values", is_rescue_event (line, "test_unicode", expected))
+		end
+
+	test_runner_logs_hook_callback_exception
+		local
+			log_file: PLAIN_TEXT_FILE
+			workspaces, issue_dir: DIRECTORY
+			root, workspace, hooks: JSON_OBJECT
+			workflow: SYM_WORKFLOW
+			issue: SYM_ISSUE
+			runner: SYM_AGENT_RUNNER
+			lines: LIST [STRING_8]
+		do
+			create log_file.make_open_temporary
+			log_file.close
+			create workspaces.make_with_path (log_file.path.absolute_path.appended_with_extension ("workspaces"))
+			workspaces.create_dir
+			root := base_memory_config
+			create workspace.make_empty
+			workspace.put_string (workspaces.path.name, "root")
+			root.put (workspace, "workspace")
+			create hooks.make_empty
+			hooks.put_string ("exit 1", "before_run")
+			root.put (hooks, "hooks")
+			create workflow.make (root, "prompt", workspaces.path.extended ("WORKFLOW.md"), "runner-rescue")
+			create issue.make ("opaque", "TEST-1", "Hook callback", "Todo")
+			create runner.make_with_logger (create {SYM_LOGGER}.make (log_file.path))
+			runner.set_event_handler (agent raise_at_hook_start)
+			runner.run (issue, Void, workflow, create {SYM_CONFIG}.make (workflow),
+				create {SYM_TRACKER_GATEWAY}.make (create {SYM_MEMORY_TRACKER}.make))
+
+			log_file.open_read
+			log_file.read_stream (log_file.count)
+			lines := log_file.last_string.split ('%N')
+			log_file.close
+			log_file.delete
+			create issue_dir.make_with_path (workspaces.path.extended (issue.identifier))
+			if issue_dir.exists then issue_dir.delete end
+			workspaces.delete
+
+			assert ("runner returned to idle before launch", not runner.is_running and runner.client = Void)
+			assert ("retryable runner failure", attached runner.outcome as outcome and then outcome.should_retry and then
+				attached outcome.error as failure and then failure.code.same_string ("agent_runner_error"))
+			assert ("one runner error", lines.count = 2 and then lines.last.is_empty and then
+				is_rescue_event (lines.first, "runner_run_failed", "DEVELOPER_EXCEPTION"))
+			assert ("callback details excluded", not lines.first.has_substring (hook_failure_detail))
+		end
+
+
+	test_runner_logs_workspace_marker_failure
+			-- A lower-level workspace error must reach the runner's file sink.
+		local
+			log_file: PLAIN_TEXT_FILE
+			workspaces, issue_dir: DIRECTORY
+			root, workspace, hooks: JSON_OBJECT
+			workflow: SYM_WORKFLOW
+			issue: SYM_ISSUE
+			runner: SYM_AGENT_RUNNER
+			entries: LIST [STRING_8]
+			workspace_removed: BOOLEAN
+		do
+			create log_file.make_open_temporary
+			log_file.close
+			create workspaces.make_with_path (log_file.path.absolute_path.appended_with_extension ("workspaces"))
+			workspaces.create_dir
+			create issue.make ("opaque", "MARKER-1", "Workspace marker", "Todo")
+			create issue_dir.make_with_path (workspaces.path.extended (issue.identifier))
+			root := base_memory_config
+			create workspace.make_empty
+			workspace.put_string (workspaces.path.name, "root")
+			root.put (workspace, "workspace")
+			create hooks.make_empty
+			hooks.put_string ("exit 0", "after_create")
+			hooks.put_string ("exit 1", "before_run")
+			root.put (hooks, "hooks")
+			create workflow.make (root, "prompt", workspaces.path.extended ("WORKFLOW.md"), "marker-rescue")
+			create runner.make_with_logger (create {SYM_LOGGER}.make (log_file.path))
+			runner.set_event_handler (agent replace_marker_at_hook_start (?, issue_dir.path))
+			runner.run (issue, Void, workflow, create {SYM_CONFIG}.make (workflow),
+				create {SYM_TRACKER_GATEWAY}.make (create {SYM_MEMORY_TRACKER}.make))
+
+			log_file.open_read
+			log_file.read_stream (log_file.count)
+			entries := log_file.last_string.split ('%N')
+			log_file.close
+			log_file.delete
+			workspace_removed := not issue_dir.exists
+			if issue_dir.exists then issue_dir.delete end
+			workspaces.delete
+
+			assert ("partial workspace removed", workspace_removed)
+			assert ("initialization failed before launch", runner.client = Void and then
+				attached runner.outcome as outcome and then attached outcome.error as failure and then
+				failure.code.same_string ("workspace_error"))
+			assert ("marker diagnostic in configured file", entries.count = 2 and then entries.last.is_empty and then
+				attached json.parsed_object (entries.first) as entry and then
+				attached json.string (entry, "event") as event and then event.same_string ("workspace_clear_incomplete_failed"))
+		end
+
 feature -- Configuration tests
 
 	test_config_defaults
@@ -270,6 +433,54 @@ feature -- Scheduling policy tests
 		end
 
 feature {NONE} -- Fixtures
+
+	log_rescued_exception (a_exception: EXCEPTION; a_log_error: PROCEDURE)
+		local
+			retried: BOOLEAN
+		do
+			if not retried then a_exception.raise end
+		rescue
+			retried := True
+			a_log_error.call ([])
+			retry
+		end
+
+	replace_marker_at_hook_start (a_event: SYM_AGENT_EVENT; a_directory: PATH)
+			-- A nonempty directory cannot be unlinked as a marker on either host.
+		local
+			marker, child: PLAIN_TEXT_FILE
+			directory: DIRECTORY
+		do
+			if attached a_event.message as message and then message.same_string ("hook=after_create status=started") then
+				create marker.make_with_path (a_directory.extended (".symphony-incomplete"))
+				marker.delete
+				create directory.make_with_path (marker.path)
+				directory.create_dir
+				create child.make_with_path (directory.path.extended ("child"))
+				child.open_write
+				child.close
+			end
+		end
+
+	raise_at_hook_start (a_event: SYM_AGENT_EVENT)
+		local
+			failure: DEVELOPER_EXCEPTION
+		do
+			assert ("before_run starts", attached a_event.message as message and then message.same_string ("hook=before_run status=started"))
+			create failure
+			failure.set_description (hook_failure_detail)
+			failure.raise
+		end
+
+	hook_failure_detail: STRING_8 = "private callback detail"
+
+	is_rescue_event (a_line: STRING_8; a_event, a_message: READABLE_STRING_GENERAL): BOOLEAN
+		do
+			Result := attached json.parsed_object (a_line) as record and then
+				attached json.string (record, "level") as level and then level.same_string ("error") and then
+				attached json.string (record, "event") as event and then event.same_string_general (a_event) and then
+				attached json.string (record, "message") as message and then message.same_string_general (a_message)
+		end
 
 	base_memory_config: JSON_OBJECT
 		local

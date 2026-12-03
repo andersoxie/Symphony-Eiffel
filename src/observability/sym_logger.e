@@ -30,6 +30,16 @@ feature {NONE} -- Initialization
 			file_sink_available: not file_sink_failed
 		end
 
+feature -- Shared logger
+
+	default_logger: SYM_LOGGER
+			-- Stdout logger shared by the service and its worker threads.
+		once ("PROCESS")
+			create Result.make_stdout
+		ensure
+			instance_free: class
+		end
+
 feature -- Levels
 
 	log_debug (a_event, a_message: READABLE_STRING_GENERAL; a_context: detachable SYM_LOG_CONTEXT)
@@ -108,6 +118,32 @@ feature -- Levels
 			file_failure_is_sticky: old file_sink_failed implies file_sink_failed
 		end
 
+feature -- Rescue handling
+
+	error_last_exception (a_event: READABLE_STRING_GENERAL)
+			-- Record the rescued exception's description, falling back to its tag.
+		do
+			error_captured_exception (a_event, {EXCEPTION_MANAGER}.last_exception)
+		end
+
+	error_last_exception_type (a_event: READABLE_STRING_GENERAL)
+			-- Record only the exception class when details may contain command, tracker or event data.
+		do
+			error_captured_exception_type (a_event, {EXCEPTION_MANAGER}.last_exception)
+		end
+
+	error_captured_exception (a_event: READABLE_STRING_GENERAL; a_exception: detachable EXCEPTION)
+			-- Report the exception saved before cleanup, including its description.
+		do
+			log_rescued_exception (a_event, a_exception, True)
+		end
+
+	error_captured_exception_type (a_event: READABLE_STRING_GENERAL; a_exception: detachable EXCEPTION)
+			-- Report only the class of the exception saved before cleanup.
+		do
+			log_rescued_exception (a_event, a_exception, False)
+		end
+
 feature -- Logging
 
 	log (a_level, a_event, a_message: READABLE_STRING_GENERAL;
@@ -161,6 +197,34 @@ feature -- Status
 
 feature {NONE} -- Event construction
 
+	log_rescued_exception (a_event: READABLE_STRING_GENERAL; a_exception: detachable EXCEPTION;
+		include_description: BOOLEAN)
+		local
+			failure: EXCEPTION
+			message: READABLE_STRING_GENERAL
+			logging_failed: BOOLEAN
+		do
+			if not logging_failed then
+				if attached a_exception as caught then
+					failure := caught.original
+					if not include_description then
+						message := failure.generator
+					elseif attached failure.description as detail and then not detail.is_empty then
+						message := detail
+					else
+						message := failure.tag
+					end
+				else
+					message := "Unknown exception"
+				end
+				error (a_event, message, Void)
+			end
+		rescue
+			-- The caller still has to clean up and retry if reporting fails.
+			logging_failed := True
+			retry
+		end
+
 	event_line (a_level, a_event, a_message: READABLE_STRING_GENERAL;
 		a_context: detachable SYM_LOG_CONTEXT; a_fields: detachable JSON_OBJECT): STRING_8
 		local
@@ -199,9 +263,38 @@ feature {NONE} -- Event construction
 		a_value: READABLE_STRING_GENERAL)
 		local
 			k, v: JSON_STRING
+			escaped: STRING_8
+			i: INTEGER
+			code, next_code: NATURAL_32
 		do
 			create k.make_from_string (a_key)
-			create v.make_from_string_general (a_value)
+			create escaped.make (a_value.count)
+			from i := 1 until i > a_value.count loop
+				code := a_value.code (i)
+					-- The JSON reader returns escaped UTF-16 pairs as separate code units.
+				if code >= 0xD800 and code <= 0xDBFF and i < a_value.count then
+					next_code := a_value.code (i + 1)
+					if next_code >= 0xDC00 and next_code <= 0xDFFF then
+						code := ((code - 0xD800) |<< 10) + (next_code - 0xDC00) + 0x10000
+						i := i + 1
+					end
+				end
+				if (code >= 0xD800 and code <= 0xDFFF) or code > 0x10FFFF then
+					code := 0xFFFD
+				end
+				inspect code
+				when 0 .. 31 then
+					escaped.append ("\u00")
+					escaped.append (code.to_natural_8.to_hex_string)
+				when 0x22, 0x5C then
+					escaped.extend ('\')
+					escaped.extend (code.to_character_8)
+				else
+					{UTF_CONVERTER}.utf_32_code_into_utf_8_string_8 (code, escaped)
+				end
+				i := i + 1
+			end
+			create v.make_from_escaped_json_string (escaped)
 			a_object.put (v, k)
 		end
 
@@ -315,9 +408,10 @@ feature {NONE} -- Sinks
 	emit_line (a_line: READABLE_STRING_8)
 			-- Serialize sink writes so every physical JSON line remains intact.
 		local
-			l_stdout_ok, l_fallback: BOOLEAN
+			l_stdout_ok, l_fallback, locked: BOOLEAN
 		do
 			write_lock.lock
+			locked := True
 			l_stdout_ok := write_stdout_safely (a_line)
 			l_fallback := not l_stdout_ok
 			if attached log_file_path then
@@ -330,6 +424,9 @@ feature {NONE} -- Sinks
 				write_stderr_safely (a_line)
 			end
 			write_lock.unlock
+			locked := False
+		rescue
+			if locked then write_lock.unlock end
 		end
 
 	append_file_safely (a_line: READABLE_STRING_8): BOOLEAN

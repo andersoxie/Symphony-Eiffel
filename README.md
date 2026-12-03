@@ -118,7 +118,7 @@ failures, including native C compiler failures that some Eiffel driver versions 
 their exit code. The `tests` target can also be opened in EiffelStudio and run from the AutoTest
 tool.
 
-The harness currently runs 38 tests. GitHub coverage includes configuration invalidation, fresh ID
+The harness currently runs 44 tests. GitHub coverage includes configuration invalidation, fresh ID
 refreshes, multiple pages, pull-request exclusion, failure/recovery sequences, malformed and
 duplicate records, truncated output, and secret-name retention across adapter replacement. Queued CLI
 outcomes keep those tracker tests independent of GitHub credentials and network access. Separate
@@ -553,6 +553,11 @@ operator or an unimplemented tool.
 Structured logs are JSONL on stdout and include `timestamp`, `level`, `event`, `message`,
 `issue_id`, `issue_identifier`, `session_id`, and sanitized `fields`. Redirect stdout to a collector
 or append-only file appropriate for the host. Log sink failure does not change scheduling state.
+
+Rescue handlers report failures through the configured logger. The event names the failed
+operation and records the original exception description, falling back to its tag when empty.
+Handlers that may receive command text, tracker responses, or app-server payloads record the
+exception class.
 
 ## Deliberately unimplemented extensions
 

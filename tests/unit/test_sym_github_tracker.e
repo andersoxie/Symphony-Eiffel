@@ -85,6 +85,46 @@ feature -- Configuration lifecycle
 
 feature -- Snapshot lifecycle
 
+	test_replaced_tracker_logs_to_configured_sink
+		local
+			log_file: PLAIN_TEXT_FILE
+			logger: SYM_LOGGER
+			gateway: SYM_TRACKER_GATEWAY
+			tracker: SYM_GITHUB_TRACKER
+			runner: SYM_FAKE_SHELL_RUNNER
+			failure: DEVELOPER_EXCEPTION
+			read: SYM_TRACKER_RESULT
+			event: detachable JSON_OBJECT
+		do
+			create log_file.make_open_temporary
+			log_file.close
+			create logger.make (log_file.path)
+			create gateway.make (create {SYM_MEMORY_TRACKER}.make)
+			create runner.make_with_logger (logger)
+			create tracker.make_with_runner (runner)
+			tracker.validate_config (config (provider ("Owner/Repo"), "open", "closed"))
+			gateway.replace_adapter (tracker)
+
+			create failure
+			failure.set_description ("private tracker runner detail")
+			runner.raise_on_next_run (failure)
+			read := gateway.fetch_issues_by_states (strings (<<"open">>))
+			assert ("failed read returns no stale issues", read.error /= Void and read.issues.is_empty)
+			runner.enqueue_success (snapshot (<<page (<<record (101, 1, "open")>>)>>))
+			read := gateway.fetch_issues_by_states (strings (<<"open">>))
+			assert ("next read recovers", read.is_success and read.issues.count = 1)
+
+			log_file.open_read
+			log_file.read_stream (log_file.count)
+			event := json.parsed_object (log_file.last_string)
+			log_file.close
+			log_file.delete
+			assert ("replacement logs the failed read to the configured sink", attached event as line and then
+				attached json.string (line, "event") as name and then name.same_string ("github_read_failed") and then
+				attached json.string (line, "message") as message and then message.same_string_general (failure.generator))
+			assert ("provider detail stays private", not log_file.last_string.has_substring ("private tracker runner detail"))
+		end
+
 	test_paginated_snapshot_and_process_arguments
 		local
 			runner: SYM_FAKE_SHELL_RUNNER

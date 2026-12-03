@@ -28,7 +28,7 @@ feature {NONE} -- Initialization
 				exceptions.die (2)
 			else
 				workflow_path := selected_workflow_path
-				create logger.make_stdout
+				logger := {SYM_LOGGER}.default_logger
 				create store.make (workflow_path)
 				create orchestrator.make (store, logger)
 				if not orchestrator.is_ready then

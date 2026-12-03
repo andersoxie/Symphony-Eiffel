@@ -13,6 +13,20 @@ inherit
 create {SYM_PLATFORM_PROCESS}
 	make
 
+feature {SYM_PLATFORM_PROCESS} -- Configuration
+
+	set_logger (a_logger: SYM_LOGGER)
+		do
+			logger := a_logger
+		end
+
+feature {NONE} -- Logging
+
+	logger: SYM_LOGGER
+		attribute
+			Result := {SYM_LOGGER}.default_logger
+		end
+
 feature {BASE_PROCESS_IMP} -- Process management
 
 	spawn_nowait (a_control_terminal: BOOLEAN; a_environment: detachable HASH_TABLE [READABLE_STRING_GENERAL, READABLE_STRING_GENERAL]; a_new_group: BOOLEAN)
@@ -20,6 +34,7 @@ feature {BASE_PROCESS_IMP} -- Process management
 			-- parent ends of the stock pipes for PROCESS_IMP's listener threads.
 		local
 			argv: MANAGED_POINTER
+			caught: detachable EXCEPTION
 			envp: detachable MANAGED_POINTER
 			environment_entries: ARRAYED_LIST [STRING_32]
 			input_fd, output_fd, error_fd: INTEGER
@@ -70,6 +85,7 @@ feature {BASE_PROCESS_IMP} -- Process management
 				set_is_executing (process_id > 0)
 			end
 		rescue
+			caught := {EXCEPTION_MANAGER}.last_exception
 			if process_id > 0 then
 				terminate_hard (a_new_group)
 				wait_for_process (process_id, True)
@@ -77,6 +93,7 @@ feature {BASE_PROCESS_IMP} -- Process management
 			close_failed_redirections
 			process_id := -1
 			set_is_executing (False)
+			logger.error_captured_exception_type ("linux_process_spawn_failed", caught)
 			failed := True
 			retry
 		end
