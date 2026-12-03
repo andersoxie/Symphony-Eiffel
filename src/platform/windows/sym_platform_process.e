@@ -10,4 +10,11 @@ inherit
 create {SYM_SHELL_RUNNER}
 	make
 
+feature {SYM_SHELL_RUNNER} -- Configuration
+
+	set_logger (a_logger: SYM_LOGGER)
+			-- Windows uses the stock process manager, which has no Symphony rescue handlers.
+		do
+		end
+
 end

@@ -5,12 +5,26 @@ class
 	SYM_CODEX_TRANSPORT
 
 create
-	make
+	make,
+	make_with_logger
 
 feature {NONE} -- Initialization
 
 	make
 		do
+			make_with_logger ({SYM_LOGGER}.default_logger)
+		ensure
+			not_running: not is_running
+			no_live_processes: not has_live_processes
+			no_process_id: process_id = Void
+			no_error: last_error = Void
+			no_message: last_message = Void
+			no_diagnostics: diagnostics.is_empty
+		end
+
+	make_with_logger (a_logger: SYM_LOGGER)
+		do
+			create shell.make_with_logger (a_logger)
 			create inbox.make
 			create json
 		ensure
@@ -326,7 +340,7 @@ feature {NONE} -- Collaborators
 
 	safety: SYM_PATH_SAFETY once create Result end
 
-	shell: SYM_SHELL_RUNNER once create Result.make end
+	shell: SYM_SHELL_RUNNER
 
 	clock: SYM_CLOCK once create Result end
 

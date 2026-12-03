@@ -6,21 +6,41 @@ class
 
 create
 	make,
-	make_with_output_limit
+	make_with_logger,
+	make_with_output_limit,
+	make_with_output_limit_and_logger
 
 feature {NONE} -- Initialization
 
 	make
 		do
-			make_with_output_limit (65_536)
+			make_with_logger ({SYM_LOGGER}.default_logger)
 		ensure
 			default_output_limit: output_limit = 65_536
+		end
+
+	make_with_logger (a_logger: SYM_LOGGER)
+		do
+			make_with_output_limit_and_logger (65_536, a_logger)
 		end
 
 	make_with_output_limit (a_limit: INTEGER)
 		require
 			positive_limit: a_limit > 0
 		do
+			make_with_output_limit_and_logger (a_limit, {SYM_LOGGER}.default_logger)
+		ensure
+			limit_set: output_limit = a_limit.max (1)
+			not_launched: not last_result.launched
+			not_timed_out: not last_result.timed_out
+			initial_exit_code: last_result.exit_code = -1
+		end
+
+	make_with_output_limit_and_logger (a_limit: INTEGER; a_logger: SYM_LOGGER)
+		require
+			positive_limit: a_limit > 0
+		do
+			logger := a_logger
 			output_limit := a_limit.max (1)
 			create last_result.make (False, False, -1, "", "")
 		ensure
@@ -31,6 +51,8 @@ feature {NONE} -- Initialization
 		end
 
 feature -- Access
+
+	logger: SYM_LOGGER
 
 	last_result: SYM_PROCESS_RESULT
 
@@ -90,6 +112,7 @@ feature -- Execution
 		local
 			process: PROCESS
 			capture: SYM_PROCESS_OUTPUT
+			caught: detachable EXCEPTION
 			timed_out, retried: BOOLEAN
 			timeout: INTEGER
 		do
@@ -121,9 +144,11 @@ feature -- Execution
 		ensure
 			result_recorded: last_result /= old last_result
 		rescue
+			caught := {EXCEPTION_MANAGER}.last_exception
 			if attached process as owned_process then terminate_after_exception (owned_process) end
 			last_output_truncated := False
 			create last_result.make (False, False, -1, "", "unexpected process launch failure")
+			logger.error_captured_exception_type ("shell_run_failed", caught)
 			retried := True
 			retry
 		end
@@ -136,9 +161,10 @@ feature {SYM_CODEX_TRANSPORT} -- Process creation
 			executable_present: not a_executable.is_empty
 		local
 			args: ARRAYED_LIST [READABLE_STRING_GENERAL]
+			platform_process: SYM_PLATFORM_PROCESS
 		do
 			if {PLATFORM}.is_windows then
-				create {SYM_PLATFORM_PROCESS} Result.make (a_executable, a_arguments, a_cwd.name)
+				create platform_process.make (a_executable, a_arguments, a_cwd.name)
 			else
 				-- The Unix process library uses execv and changes the parent cwd
 				-- around fork. Let the child change directory and resolve PATH so
@@ -150,8 +176,10 @@ feature {SYM_CODEX_TRANSPORT} -- Process creation
 				args.extend (a_cwd.absolute_path.name)
 				args.extend (a_executable)
 				across a_arguments as arg loop args.extend (arg.item) end
-				create {SYM_PLATFORM_PROCESS} Result.make ("/bin/sh", args, Void)
+				create platform_process.make ("/bin/sh", args, Void)
 			end
+			platform_process.set_logger (logger)
+			Result := platform_process
 			Result.set_hidden (True)
 			Result.set_separate_console (False)
 			Result.enable_launch_in_new_process_group
@@ -170,6 +198,7 @@ feature {NONE} -- Exceptional process cleanup
 			end
 		rescue
 			-- Preserve the caller's generic error even if native cleanup raises.
+			logger.error_last_exception_type ("shell_termination_failed")
 			retried := True
 			retry
 		end
