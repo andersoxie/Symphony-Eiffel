@@ -351,17 +351,30 @@ feature {NONE} -- Streaming
 
 	handle_approval (a_message: JSON_OBJECT; a_method: STRING_32; a_config: detachable SYM_CONFIG)
 		local
-			decision: STRING_8
+			decision, event: STRING_8
+			legacy: BOOLEAN
 		do
+			legacy := a_method.same_string ("execCommandApproval") or else a_method.same_string ("applyPatchApproval")
 			if attached a_config as cfg and then attached {JSON_STRING} cfg.approval_policy as p and then p.same_string ("never") then
-				if a_method.same_string ("execCommandApproval") or a_method.same_string ("applyPatchApproval") then decision := "approved_for_session" else decision := "acceptForSession" end
-				reply_decision (a_message, decision)
-				emit ("approval_auto_approved", a_method)
+				decision := if legacy then "approved_for_session" else "acceptForSession" end
+				event := "approval_auto_approved"
+			elseif attached a_config as cfg and then attached {JSON_OBJECT} cfg.approval_policy as policy and then
+				attached json.object (policy, "granular") as granular and then
+				not json.boolean (granular, "sandbox_approval", True) and then not json.boolean (granular, "rules", True)
+			then
+				-- Both command-rule and sandbox prompts are disabled. Deny only this action.
+				decision := if legacy then "denied" else "decline" end
+				event := "approval_declined"
 			else
-				if a_method.same_string ("execCommandApproval") or a_method.same_string ("applyPatchApproval") then decision := "abort" else decision := "cancel" end
-				reply_decision (a_message, decision)
+				decision := if legacy then "abort" else "cancel" end
+				event := "approval_required"
 				create last_error.make ("codex_approval_required", "Approval requested under non-auto-approve policy")
-				emit ("approval_required", a_method)
+			end
+			reply_decision (a_message, decision)
+			if attached transport.last_error as write_error then
+				fail ("approval_response_failed", write_error)
+			else
+				emit (event, a_method)
 			end
 		end
 

@@ -531,7 +531,10 @@ operator or an unimplemented tool.
   generated Codex schema before changing it.
 - Under the default `on-request` posture, an unexpected approval request is canceled and fails the
   headless run. A `never` policy is suitable only when the configured sandbox and environment make
-  unattended execution acceptable.
+  unattended execution acceptable. When a workflow explicitly sets both
+  `approval_policy.granular.sandbox_approval` and `approval_policy.granular.rules` to `false`,
+  Symphony declines command and file-change approval requests received during a turn. Codex
+  can continue the turn with the permissions it already has.
 - Tracker adapters may declare secret environment-variable names. Those names are removed from the
   Codex child environment and logs redact conventionally secret keys. The GitHub adapter declares
   `GH_TOKEN`, `GITHUB_TOKEN`, `GH_ENTERPRISE_TOKEN`, and `GITHUB_ENTERPRISE_TOKEN`; the other included

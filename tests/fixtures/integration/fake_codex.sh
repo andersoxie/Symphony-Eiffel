@@ -59,6 +59,14 @@ while IFS= read -r line; do
         printf '%s\n' '{"method":"account/rateLimits/updated","params":{"rateLimits":{"planType":"plus","primary":{"usedPercent":7}}}}'
       fi
       if [[ "$turn_number" -eq 1 ]]; then
+        # A denied action leaves the main turn free to do other work.
+        for item in commandExecution fileChange; do
+          printf '{"id":"approval-%s","method":"item/%s/requestApproval","params":{"threadId":"thread-mock","turnId":"turn-1","itemId":"item-%s"}}\n' "$item" "$item" "$item"
+          if ! IFS= read -r reply || [[ "$reply" != *"\"id\":\"approval-$item\""* || "$reply" != *'"decision":"decline"'* ]]; then
+            echo "Expected a decline for $item" >&2
+            exit 9
+          fi
+        done
         waiting_for_tool_response=1
         printf '%s\n' '{"id":"tool-1","method":"item/tool/call","params":{"tool":"not-implemented","arguments":{}}}'
       else
