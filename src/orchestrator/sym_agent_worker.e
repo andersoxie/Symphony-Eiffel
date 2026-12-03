@@ -72,6 +72,7 @@ feature -- Status snapshots
 			non_negative: Result >= 0
 		rescue
 			if locked then state_lock.unlock end
+			logger.error_last_exception ("worker_read_last_activity_failed")
 			retried := True
 			retry
 		end
@@ -93,6 +94,7 @@ feature -- Status snapshots
 			snapshot_not_aliased: Result /= session_id
 		rescue
 			if locked then state_lock.unlock end
+			logger.error_last_exception ("worker_read_session_id_failed")
 			retried := True
 			retry
 		end
@@ -112,6 +114,7 @@ feature -- Status snapshots
 			non_negative: Result >= 0
 		rescue
 			if locked then state_lock.unlock end
+			logger.error_last_exception ("worker_read_turn_count_failed")
 			retried := True
 			retry
 		end
@@ -133,6 +136,7 @@ feature -- Status snapshots
 			snapshot_not_aliased: Result /= last_event
 		rescue
 			if locked then state_lock.unlock end
+			logger.error_last_exception ("worker_read_last_event_failed")
 			retried := True
 			retry
 		end
@@ -152,6 +156,7 @@ feature -- Status snapshots
 			non_negative: Result >= 0
 		rescue
 			if locked then state_lock.unlock end
+			logger.error_last_exception ("worker_read_input_tokens_failed")
 			retried := True
 			retry
 		end
@@ -171,6 +176,7 @@ feature -- Status snapshots
 			non_negative: Result >= 0
 		rescue
 			if locked then state_lock.unlock end
+			logger.error_last_exception ("worker_read_output_tokens_failed")
 			retried := True
 			retry
 		end
@@ -190,6 +196,7 @@ feature -- Status snapshots
 			non_negative: Result >= 0
 		rescue
 			if locked then state_lock.unlock end
+			logger.error_last_exception ("worker_read_total_tokens_failed")
 			retried := True
 			retry
 		end
@@ -211,6 +218,7 @@ feature -- Status snapshots
 				attached Result as value implies not value.representation.is_empty
 		rescue
 			if locked then state_lock.unlock end
+			logger.error_last_exception ("worker_read_rate_limits_failed")
 			retried := True
 			retry
 		end
@@ -230,6 +238,7 @@ feature -- Status snapshots
 			non_negative: Result >= 0
 		rescue
 			if locked then state_lock.unlock end
+			logger.error_last_exception ("worker_read_rate_limit_update_time_failed")
 			retried := True
 			retry
 		end
@@ -250,6 +259,7 @@ feature -- Status snapshots
 				attached Result as value implies value.turn_count >= 0
 		rescue
 			if locked then state_lock.unlock end
+			logger.error_last_exception ("worker_read_outcome_failed")
 			retried := True
 			retry
 		end
@@ -274,6 +284,7 @@ feature -- Control
 			cancellation_recorded: cancel_requested
 		rescue
 			if locked then state_lock.unlock end
+			logger.error_last_exception ("worker_cancel_failed")
 			retried := True
 			retry
 		end
@@ -283,10 +294,11 @@ feature {NONE} -- Thread execution
 	execute
 		local
 			new_runner: SYM_AGENT_RUNNER
+			caught: detachable EXCEPTION
 			cancel_now, locked, retried: BOOLEAN
 		do
 			if not retried then
-				create new_runner.make
+				create new_runner.make_with_logger (logger)
 				state_lock.lock
 				locked := True
 				runner := new_runner
@@ -308,11 +320,13 @@ feature {NONE} -- Thread execution
 				locked := False
 			end
 		rescue
+			caught := {EXCEPTION_MANAGER}.last_exception
 			if locked then
 				state_lock.unlock
 				locked := False
 			end
 			record_unexpected_failure_safely
+			logger.error_captured_exception_type ("worker_execute_failed", caught)
 			retried := True
 			retry
 		end
@@ -360,6 +374,7 @@ feature {NONE} -- Thread execution
 			end
 		rescue
 			if locked then state_lock.unlock end
+			logger.error_last_exception_type ("worker_receive_event_failed")
 			retried := True
 			retry
 		end
@@ -383,6 +398,7 @@ feature {NONE} -- Thread execution
 			end
 		rescue
 			if locked then state_lock.unlock end
+			logger.error_last_exception ("worker_record_failure_failed")
 			retried := True
 			retry
 		end

@@ -7,18 +7,19 @@ class
 inherit
 	SYM_SHELL_RUNNER
 		redefine
-			make,
+			make_with_logger,
 			run
 		end
 
 create
-	make
+	make,
+	make_with_logger
 
 feature {NONE} -- Initialization
 
-	make
+	make_with_logger (a_logger: SYM_LOGGER)
 		do
-			Precursor
+			Precursor (a_logger)
 			create results.make (4)
 			create truncations.make (4)
 			create arguments.make (10)
@@ -46,6 +47,11 @@ feature -- Observation
 
 feature -- Queued outcomes
 
+	raise_on_next_run (a_exception: EXCEPTION)
+		do
+			next_exception := a_exception
+		end
+
 	enqueue (a_result: SYM_PROCESS_RESULT)
 		do
 			results.extend (a_result)
@@ -69,6 +75,10 @@ feature -- Execution
 	run (a_executable: READABLE_STRING_GENERAL; a_arguments: ITERABLE [READABLE_STRING_GENERAL]; a_cwd: PATH; a_timeout_ms: INTEGER_64)
 		do
 			call_count := call_count + 1
+			if attached next_exception as failure then
+				next_exception := Void
+				failure.raise
+			end
 			executable := a_executable.to_string_32.twin
 			create arguments.make (10)
 			across a_arguments as c loop arguments.extend (c.item.to_string_32.twin) end
@@ -88,6 +98,8 @@ feature -- Execution
 		end
 
 feature {NONE} -- Storage
+
+	next_exception: detachable EXCEPTION
 
 	results: ARRAYED_LIST [SYM_PROCESS_RESULT]
 

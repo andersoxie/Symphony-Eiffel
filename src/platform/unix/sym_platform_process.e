@@ -13,6 +13,15 @@ inherit
 create {SYM_SHELL_RUNNER}
 	make
 
+feature {SYM_SHELL_RUNNER} -- Configuration
+
+	set_logger (a_logger: SYM_LOGGER)
+		do
+			if attached {SYM_LINUX_PROCESS_MANAGER} child_process as manager then
+				manager.set_logger (a_logger)
+			end
+		end
+
 feature {NONE} -- Implementation
 
 	create_child_process_manager (a_executable: READABLE_STRING_GENERAL; a_arguments: ARRAYED_LIST [READABLE_STRING_GENERAL]; a_directory: detachable READABLE_STRING_GENERAL)

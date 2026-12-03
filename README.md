@@ -118,7 +118,7 @@ failures, including native C compiler failures that some Eiffel driver versions 
 their exit code. The `tests` target can also be opened in EiffelStudio and run from the AutoTest
 tool.
 
-The harness currently runs 38 tests. GitHub coverage includes configuration invalidation, fresh ID
+The harness currently runs 44 tests. GitHub coverage includes configuration invalidation, fresh ID
 refreshes, multiple pages, pull-request exclusion, failure/recovery sequences, malformed and
 duplicate records, truncated output, and secret-name retention across adapter replacement. Queued CLI
 outcomes keep those tracker tests independent of GitHub credentials and network access. Separate
@@ -127,7 +127,9 @@ real-process checks verify larger output capture, overflow reset, timeout, child
 The credential-free integration test verifies two continuation turns on one mock app-server process,
 current-schema cumulative token events, rate-limit telemetry, safe handling of an unclassified
 payload, a structured response to an unsupported dynamic-tool request with a string request ID,
-and descendant-process containment even when the mock app-server leader exits first.
+and descendant-process containment even when the mock app-server leader exits first. The fixture
+also finishes a helper before the main turn, replays a stale completion, and checks that declined
+command and file-change requests leave the active turn running.
 
 If configuration loading fails with `VD00` before Eiffel source is checked, verify that every
 library referenced by `symphony.ecf` exists and is readable. In particular, a damaged,
@@ -139,10 +141,19 @@ nonstandard location, or set `SYMPHONY_ECF` to a complete alternate project conf
 `symphony.ecf` directly in EiffelStudio still requires repairing the installation or file
 permissions; no machine-specific paths are stored in the checked-in configuration.
 
-On Windows, if the mock reports that the app-server exited before starting a session, check
-`bash --version` in the same execution context. A restricted Windows sandbox can prevent Git Bash
-from initializing with `0xC0000142` (exit code `-1073741502`). The mock integration must run in a host
-context that permits Git Bash to start; configuration validation does not exercise that boundary.
+If the Windows mock exits before the first turn, check Git Bash inside the worker. Older MSYS
+runtimes can exit with `0xC0000142` during startup in an MXC AppContainer. The Windows integration
+passed inside MXC with the x64 PortableGit 2.98.0-rc0 release candidate. [Git for Windows release notes](https://github.com/git-for-windows/git/releases/tag/v2.98.0-rc0.windows.1).
+
+Set `SYMPHONY_BASH` in the worker environment to the full path of the extracted `bin/bash.exe`.
+For example, with PortableGit extracted under `C:/Tools/PortableGit`, use the following workflow command.
+
+```yaml
+codex:
+  command: codex.exe app-server -c windows.sandbox=mxc -c shell_environment_policy.set.SYMPHONY_BASH=C:/Tools/PortableGit/bin/bash.exe
+```
+
+Run `scripts/integration-test.ps1` inside the worker to exercise shell startup, two turns, and child cleanup.
 
 ## Quick start
 
@@ -531,7 +542,10 @@ operator or an unimplemented tool.
   generated Codex schema before changing it.
 - Under the default `on-request` posture, an unexpected approval request is canceled and fails the
   headless run. A `never` policy is suitable only when the configured sandbox and environment make
-  unattended execution acceptable.
+  unattended execution acceptable. When a workflow explicitly sets both
+  `approval_policy.granular.sandbox_approval` and `approval_policy.granular.rules` to `false`,
+  Symphony declines command and file-change approval requests received during a turn. Codex
+  can continue the turn with the permissions it already has.
 - Tracker adapters may declare secret environment-variable names. Those names are removed from the
   Codex child environment and logs redact conventionally secret keys. The GitHub adapter declares
   `GH_TOKEN`, `GITHUB_TOKEN`, `GH_ENTERPRISE_TOKEN`, and `GITHUB_ENTERPRISE_TOKEN`; the other included
@@ -553,6 +567,11 @@ operator or an unimplemented tool.
 Structured logs are JSONL on stdout and include `timestamp`, `level`, `event`, `message`,
 `issue_id`, `issue_identifier`, `session_id`, and sanitized `fields`. Redirect stdout to a collector
 or append-only file appropriate for the host. Log sink failure does not change scheduling state.
+
+Rescue handlers report failures through the configured logger. The event names the failed
+operation and records the original exception description, falling back to its tag when empty.
+Handlers that may receive command text, tracker responses, or app-server payloads record the
+exception class.
 
 ## Deliberately unimplemented extensions
 

@@ -39,20 +39,38 @@ while IFS= read -r line; do
       printf '%s\n' '{"id":2,"result":{"thread":{"id":"thread-mock"}}}'
       ;;
     *'"method":"turn/start"'*)
+      if [[ "$waiting_for_tool_response" -eq 1 ]]; then
+        echo 'Received turn/start while the main turn is still waiting for its tool response' >&2
+        exit 9
+      fi
       turn_number=$((turn_number + 1))
       printf '{"id":3,"result":{"turn":{"id":"turn-%s"}}}\n' "$turn_number"
       if [[ "$turn_number" -eq 1 ]]; then
         printf '%s\n' '{"payload":{"token":"SYMPHONY_PROTOCOL_SECRET_SENTINEL"}}'
+        # The helper finishes first. The main turn still needs the tool response below.
+        printf '%s\n' '{"method":"turn/completed","params":{"threadId":"thread-helper","turn":{"id":"helper-turn","status":"completed"}}}'
+        printf '%s\n' '{"method":"turn/cancelled","params":{"threadId":"thread-helper","turnId":"turn-1"}}'
+      else
+        # A late notification for the first main turn must not end the second.
+        printf '%s\n' '{"method":"turn/completed","params":{"threadId":"thread-mock","turn":{"id":"turn-1","status":"completed"}}}'
       fi
       printf '{"method":"thread/tokenUsage/updated","params":{"threadId":"thread-mock","turnId":"turn-%s","tokenUsage":{"last":{"cachedInputTokens":0,"inputTokens":1,"outputTokens":2,"reasoningOutputTokens":0,"totalTokens":3},"total":{"cachedInputTokens":0,"inputTokens":%s,"outputTokens":2,"reasoningOutputTokens":0,"totalTokens":%s}}}}\n' "$turn_number" "$turn_number" "$((turn_number + 2))"
       if [[ "$turn_number" -eq 1 ]]; then
         printf '%s\n' '{"method":"account/rateLimits/updated","params":{"rateLimits":{"planType":"plus","primary":{"usedPercent":7}}}}'
       fi
       if [[ "$turn_number" -eq 1 ]]; then
+        # A denied action leaves the main turn free to do other work.
+        for item in commandExecution fileChange; do
+          printf '{"id":"approval-%s","method":"item/%s/requestApproval","params":{"threadId":"thread-mock","turnId":"turn-1","itemId":"item-%s"}}\n' "$item" "$item" "$item"
+          if ! IFS= read -r reply || [[ "$reply" != *"\"id\":\"approval-$item\""* || "$reply" != *'"decision":"decline"'* ]]; then
+            echo "Expected a decline for $item" >&2
+            exit 9
+          fi
+        done
         waiting_for_tool_response=1
         printf '%s\n' '{"id":"tool-1","method":"item/tool/call","params":{"tool":"not-implemented","arguments":{}}}'
       else
-        printf '{"method":"turn/completed","params":{"turn":{"id":"turn-%s","status":"completed"}}}\n' "$turn_number"
+        printf '{"method":"turn/completed","params":{"threadId":"thread-mock","turn":{"id":"turn-%s","status":"completed"}}}\n' "$turn_number"
         exit 0
       fi
       ;;
@@ -60,7 +78,7 @@ while IFS= read -r line; do
       if [[ "$waiting_for_tool_response" -eq 1 ]]; then
         if [[ "$line" == *'"id":"tool-1"'* && "$line" == *'"success":false'* && "$line" == *'"contentItems"'* && "$line" == *'"type":"inputText"'* ]]; then
           waiting_for_tool_response=0
-          printf '%s\n' '{"method":"turn/completed","params":{"turn":{"id":"turn-1","status":"completed"}}}'
+          printf '%s\n' '{"method":"turn/completed","params":{"threadId":"thread-mock","turn":{"id":"turn-1","status":"completed"}}}'
         else
           printf '%s\n' 'invalid unsupported-tool response' >&2
           exit 9

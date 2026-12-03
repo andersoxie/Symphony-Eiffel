@@ -13,6 +13,17 @@ feature -- Factory
 	new_adapter (a_config: SYM_CONFIG): detachable SYM_TRACKER_ADAPTER
 		require
 			config_valid: a_config.is_valid
+		do
+			Result := new_adapter_with_logger (a_config, {SYM_LOGGER}.default_logger)
+		ensure
+			complete_result: (Result /= Void) /= (last_error /= Void)
+			adapter_validated: attached Result as adapter_result implies adapter_result.last_call_succeeded
+			supported_result: attached Result as adapter_result implies is_supported (adapter_result.kind)
+		end
+
+	new_adapter_with_logger (a_config: SYM_CONFIG; a_logger: SYM_LOGGER): detachable SYM_TRACKER_ADAPTER
+		require
+			config_valid: a_config.is_valid
 		local
 			memory: SYM_MEMORY_TRACKER
 			file_tracker: SYM_JSON_FILE_TRACKER
@@ -28,7 +39,7 @@ feature -- Factory
 				file_tracker.validate_config (a_config)
 				if file_tracker.last_call_succeeded then Result := file_tracker else last_error := file_tracker.last_error end
 			elseif a_config.tracker_kind.is_case_insensitive_equal ("github") then
-				create github.make
+				create github.make_with_logger (a_logger)
 				github.validate_config (a_config)
 				if github.last_call_succeeded then Result := github else last_error := github.last_error end
 			else

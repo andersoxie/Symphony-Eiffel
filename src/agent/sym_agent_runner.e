@@ -5,13 +5,25 @@ class
 	SYM_AGENT_RUNNER
 
 create
-	make
+	make,
+	make_with_logger
 
 feature {NONE} -- Initialization
 
 	make
 		do
-			create workspace_manager.make
+			make_with_logger ({SYM_LOGGER}.default_logger)
+		ensure
+			no_outcome: outcome = Void
+			no_client: client = Void
+			not_running: not is_running
+			cancellation_not_requested: not cancel_requested
+		end
+
+	make_with_logger (a_logger: SYM_LOGGER)
+		do
+			logger := a_logger
+			create workspace_manager.make_with_logger (a_logger)
 			create prompt_renderer.make
 			create last_session_id.make_empty
 			create control_lock.make
@@ -57,6 +69,7 @@ feature -- Events and cancellation
 			handler_set_or_preserved: event_handler = a_handler or else event_handler = old event_handler
 		rescue
 			if locked then control_lock.unlock end
+			logger.error_last_exception ("runner_set_event_handler_failed")
 			retried := True
 			retry
 		end
@@ -83,6 +96,7 @@ feature -- Events and cancellation
 			cancellation_is_sticky: old cancel_requested implies cancel_requested
 		rescue
 			if locked then control_lock.unlock end
+			logger.error_last_exception ("runner_cancel_failed")
 			retried := True
 			retry
 		end
@@ -105,6 +119,7 @@ feature -- Execution
 			new_client: SYM_APP_SERVER_CLIENT
 			failure: SYM_ERROR
 			cleaned, retried: BOOLEAN
+			caught: detachable EXCEPTION
 			do
 			if not retried then
 				outcome := Void
@@ -146,7 +161,7 @@ feature -- Execution
 								create failure.make ("template_render_error", "Prompt rendering failed")
 								set_failure (failure, True, False, a_issue)
 							else
-								create new_client.make
+								create new_client.make_with_logger (logger)
 								publish_client (new_client)
 								new_client.set_event_handler (current_event_handler)
 								if is_cancellation_requested then
@@ -182,6 +197,8 @@ feature -- Execution
 			outcome_available: outcome /= Void
 			client_stopped: attached client as last_client implies not last_client.has_live_process
 		rescue
+			-- A tracker, app-server call or hook callback may raise with its input in the description.
+			caught := {EXCEPTION_MANAGER}.last_exception
 			retried := True
 			if outcome = Void then
 				create failure.make ("agent_runner_error", "Unexpected per-issue runner failure")
@@ -195,6 +212,7 @@ feature -- Execution
 				stop_client_safely (active_client)
 			end
 			set_running (False)
+			logger.error_captured_exception_type ("runner_run_failed", caught)
 			retry
 		end
 
@@ -378,6 +396,7 @@ feature {NONE} -- Outcome construction
 			end
 		rescue
 			if locked then client_stop_lock.unlock end
+			logger.error_last_exception ("runner_read_session_id_failed")
 			retried := True
 			retry
 		end
@@ -402,6 +421,7 @@ feature {NONE} -- Outcome construction
 		rescue
 			if control_locked then control_lock.unlock end
 			if stop_locked then client_stop_lock.unlock end
+			logger.error_last_exception ("runner_remember_session_failed")
 			retried := True
 			retry
 		end
@@ -423,6 +443,7 @@ feature {NONE} -- Outcome construction
 			end
 		rescue
 			if locked then client_stop_lock.unlock end
+			logger.error_last_exception ("runner_read_turn_count_failed")
 			retried := True
 			retry
 		end
@@ -472,6 +493,7 @@ feature {NONE} -- Cleanup
 				end
 			end
 		rescue
+			logger.error_last_exception_type ("runner_finish_attempt_failed")
 			retried := True
 			if attached outcome as current_outcome and then current_outcome.is_terminal then
 				create cleanup_error.make ("terminal_workspace_cleanup_failed",
@@ -496,6 +518,7 @@ feature {NONE} -- Cleanup
 			end
 		rescue
 			if locked then client_stop_lock.unlock end
+			logger.error_last_exception_type ("runner_stop_client_failed")
 			retried := True
 			retry
 		end
@@ -508,6 +531,7 @@ feature {NONE} -- Cleanup
 				workspace_manager.run_after_run (a_workspace, a_config)
 			end
 		rescue
+			logger.error_last_exception_type ("runner_after_run_failed")
 			retried := True
 			retry
 		end
@@ -571,6 +595,7 @@ feature {NONE} -- Synchronized control state
 			end
 		rescue
 			if locked then control_lock.unlock end
+			logger.error_last_exception ("runner_read_cancellation_failed")
 			retried := True
 			retry
 		end
@@ -588,6 +613,7 @@ feature {NONE} -- Synchronized control state
 			end
 		rescue
 			if locked then control_lock.unlock end
+			logger.error_last_exception ("runner_read_active_client_failed")
 			retried := True
 			retry
 		end
@@ -605,6 +631,7 @@ feature {NONE} -- Synchronized control state
 			end
 		rescue
 			if locked then control_lock.unlock end
+			logger.error_last_exception ("runner_read_event_handler_failed")
 			retried := True
 			retry
 		end
@@ -624,11 +651,14 @@ feature {NONE} -- Synchronized control state
 			end
 		rescue
 			if locked then control_lock.unlock end
+			logger.error_last_exception ("runner_read_saved_session_id_failed")
 			retried := True
 			retry
 		end
 
 feature {NONE} -- Collaborators
+
+	logger: SYM_LOGGER
 
 	workspace_manager: SYM_WORKSPACE_MANAGER
 
