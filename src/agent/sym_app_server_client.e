@@ -532,10 +532,9 @@ feature {NONE} -- Message helpers
 
 	turn_completed_successfully (a_message: JSON_OBJECT): BOOLEAN
 		do
-			Result := True
-			if attached json.object (a_message, "params") as params and then attached json.object (params, "turn") as turn and then attached json.string (turn, "status") as status then
-				Result := status.same_string ("completed")
-			end
+			Result := attached json.object (a_message, "params") as params and then
+				attached json.object (params, "turn") as turn and then
+				attached json.string (turn, "status") as status and then status.same_string ("completed")
 		end
 
 	sandbox_policy_for (a_policy: JSON_VALUE; a_workspace: PATH): JSON_VALUE

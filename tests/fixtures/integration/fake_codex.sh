@@ -20,7 +20,12 @@ while IFS= read -r line; do
         else
           sleep 300 &
         fi
-        printf '%s\n' "$!" > .fake-descendant.pid
+        descendant_pid=$!
+        if [[ $OSTYPE == msys* || $OSTYPE == cygwin* ]]; then
+          # The PowerShell verifier looks up the native Windows PID.
+          descendant_pid=$(<"/proc/$descendant_pid/winpid") || exit 1
+        fi
+        printf '%s\n' "$descendant_pid" > .fake-descendant.pid
         descendant_started=1
         if [[ -n ${SYMPHONY_MOCK_LIFETIME:-} ]]; then
           # All issue processes must reach initialization before any can finish.
@@ -70,7 +75,11 @@ while IFS= read -r line; do
         waiting_for_tool_response=1
         printf '%s\n' '{"id":"tool-1","method":"item/tool/call","params":{"tool":"not-implemented","arguments":{}}}'
       else
-        printf '{"method":"turn/completed","params":{"threadId":"thread-mock","turn":{"id":"turn-%s","status":"completed"}}}\n' "$turn_number"
+        status_field=',"status":"completed"'
+        if [[ $PWD == */MOCK-MISSING-STATUS ]]; then
+          status_field=''
+        fi
+        printf '{"method":"turn/completed","params":{"threadId":"thread-mock","turn":{"id":"turn-%s"%s}}}\n' "$turn_number" "$status_field"
         exit 0
       fi
       ;;
