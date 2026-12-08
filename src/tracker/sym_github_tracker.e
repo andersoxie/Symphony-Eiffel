@@ -12,15 +12,21 @@ inherit
 
 create
 	make,
+	make_with_logger,
 	make_with_runner
 
 feature {NONE} -- Initialization
 
 	make
+		do
+			make_with_logger ({SYM_LOGGER}.default_logger)
+		end
+
+	make_with_logger (a_logger: SYM_LOGGER)
 		local
 			request_runner: SYM_SHELL_RUNNER
 		do
-			create request_runner.make_with_output_limit (16_777_216)
+			create request_runner.make_with_output_limit_and_logger (16_777_216, a_logger)
 			make_with_runner (request_runner)
 		end
 
@@ -156,6 +162,7 @@ feature {NONE} -- Requests and atomic snapshots
 			end
 			if last_error /= Void then last_issues.wipe_out end
 		rescue
+			runner.logger.error_last_exception_type ("github_read_failed")
 			failed := True
 			retry
 		end

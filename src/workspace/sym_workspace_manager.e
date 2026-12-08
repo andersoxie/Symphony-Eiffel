@@ -5,13 +5,21 @@ class
 	SYM_WORKSPACE_MANAGER
 
 create
-	make
+	make,
+	make_with_logger
 
 feature {NONE} -- Initialization
 
 	make
 		do
-			create shell.make
+			make_with_logger ({SYM_LOGGER}.default_logger)
+		ensure
+			idle: workspace = Void and error = Void and warning = Void and not is_success
+		end
+
+	make_with_logger (a_logger: SYM_LOGGER)
+		do
+			create shell.make_with_logger (a_logger)
 		ensure
 			idle: workspace = Void and error = Void and warning = Void and not is_success
 		end
@@ -266,6 +274,7 @@ feature {NONE} -- Errors
 
 	mark_incomplete (a_path: PATH): BOOLEAN
 		local
+			caught: detachable EXCEPTION
 			file: PLAIN_TEXT_FILE
 			retried: BOOLEAN
 		do
@@ -277,7 +286,9 @@ feature {NONE} -- Errors
 				Result := True
 			end
 		rescue
+			caught := {EXCEPTION_MANAGER}.last_exception
 			if attached file as open_file and then not open_file.is_closed then open_file.close end
+			shell.logger.error_captured_exception ("workspace_mark_incomplete_failed", caught)
 			retried := True
 			retry
 		end
@@ -293,6 +304,7 @@ feature {NONE} -- Errors
 				Result := not file.exists
 			end
 		rescue
+			shell.logger.error_last_exception ("workspace_clear_incomplete_failed")
 			retried := True
 			retry
 		end
