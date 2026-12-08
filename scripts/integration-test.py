@@ -22,7 +22,14 @@ def verify_issue(events, workspace):
             raise ValueError(f"{workspace.name}: expected {count} {value} events, received {len(found)}.")
         return found
 
-    matching("event", "worker_completed", 1)
+    terminal_events = {"turn_completed", "turn_failed", "turn_cancelled", "worker_completed", "worker_failed"}
+    outcomes = [event["event"] for event in events if event["event"] in terminal_events]
+    if workspace.name == "MOCK-MISSING-STATUS":
+        expected = ["turn_completed", "turn_failed", "worker_failed"]
+    else:
+        expected = ["turn_completed", "turn_completed", "worker_completed"]
+    if outcomes != expected:
+        raise ValueError(f"{workspace.name}: expected {expected}, received {outcomes}.")
     if Path((workspace / ".fake-before-run").read_text().strip()) != workspace:
         raise ValueError(f"The hook for {workspace.name} ran in the wrong directory.")
     sessions = matching("event", "session_started", 2)
@@ -71,9 +78,10 @@ def main():
         run_dir = Path(temp)
         for name in ("WORKFLOW.md", "fake_codex.sh"):
             shutil.copyfile(FIXTURE / name, run_dir / name)
-        identifiers = [f"MOCK-{i}" for i in range(1, 5)]
-        seed = json.loads((FIXTURE / "issues.json").read_text())["issues"][0]
-        issues = [{**seed, "id": name.lower(), "identifier": name} for name in identifiers]
+        issues = json.loads((FIXTURE / "issues.json").read_text())["issues"]
+        for name in ("MOCK-2", "MOCK-3"):
+            issues.append({**issues[0], "id": name.lower(), "identifier": name})
+        identifiers = [issue["identifier"] for issue in issues]
         (run_dir / "issues.json").write_text(json.dumps({"issues": issues}))
         lifetime = run_dir / "mock-lifetime"
         os.mkfifo(lifetime)

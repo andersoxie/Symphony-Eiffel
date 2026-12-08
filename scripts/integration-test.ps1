@@ -13,7 +13,6 @@ if ([string]::IsNullOrWhiteSpace($Executable)) {
 }
 $Executable = (Resolve-Path -LiteralPath $Executable -ErrorAction Stop).Path
 $workflow = Join-Path $repositoryRoot 'tests/fixtures/integration/WORKFLOW.md'
-$descendantPidFile = Join-Path $repositoryRoot 'tests/fixtures/integration/workspaces/MOCK-1/.fake-descendant.pid'
 
 $rawLines = @(& $Executable --once $workflow 2>&1)
 $applicationExitCode = $LASTEXITCODE
@@ -24,7 +23,8 @@ if ($applicationExitCode -ne 0) {
     throw "Symphony integration run exited $applicationExitCode."
 }
 
-$events = @($lines | Where-Object { $_.TrimStart().StartsWith('{') } | ForEach-Object { $_ | ConvertFrom-Json })
+$allEvents = @($lines | Where-Object { $_.TrimStart().StartsWith('{') } | ForEach-Object { $_ | ConvertFrom-Json })
+$events = @($allEvents | Where-Object { $_.issue_identifier -ceq 'MOCK-1' })
 $sessions = @($events | Where-Object { $_.event -eq 'session_started' })
 $toolCalls = @($events | Where-Object { $_.event -eq 'unsupported_tool_call' })
 $unclassified = @($events | Where-Object { $_.event -eq 'other_message' })
@@ -46,15 +46,20 @@ if (($lines -join "`n") -match 'SYMPHONY_PROTOCOL_SECRET_SENTINEL') {
     throw 'An unclassified app-server payload was copied into application logs.'
 }
 if ($completed.Count -ne 1) { throw 'Expected a successful worker completion.' }
-if (@($events | Where-Object { $_.issue_identifier -eq 'MOCK-1' }).Count -eq 0) {
-    throw 'Expected the tracker issue identifier spelling to be preserved.'
+$terminalEvents = @($allEvents | Where-Object {
+    $_.issue_identifier -ceq 'MOCK-MISSING-STATUS' -and
+    $_.event -in 'turn_completed', 'turn_failed', 'turn_cancelled', 'worker_completed', 'worker_failed'
+} | Select-Object -ExpandProperty event)
+if (($terminalEvents -join ',') -ne 'turn_completed,turn_failed,worker_failed') {
+    throw "Expected a successful first turn and a failed worker after the second turn omitted its status. Got $terminalEvents."
 }
-if (-not (Test-Path -LiteralPath $descendantPidFile -PathType Leaf)) {
-    throw 'Fake app-server did not record its descendant process.'
-}
-$descendantProcessId = [int](Get-Content -LiteralPath $descendantPidFile -Raw).Trim()
-if ($null -ne (Get-Process -Id $descendantProcessId -ErrorAction SilentlyContinue)) {
-    throw "App-server descendant process $descendantProcessId survived session shutdown."
+foreach ($identifier in 'MOCK-1', 'MOCK-MISSING-STATUS') {
+    $descendantPidFile = Join-Path $repositoryRoot "tests/fixtures/integration/workspaces/$identifier/.fake-descendant.pid"
+    $descendantProcessId = [int](Get-Content -LiteralPath $descendantPidFile -Raw).Trim()
+    if ($descendantProcessId -le 0) { throw "Invalid descendant PID for $identifier." }
+    if ($null -ne (Get-Process -Id $descendantProcessId -ErrorAction SilentlyContinue)) {
+        throw "App-server descendant process $descendantProcessId for $identifier survived session shutdown."
+    }
 }
 
-Write-Host 'Mock app-server integration passed: two turns, one process, descendant containment, structured tool rejection.'
+Write-Host 'Mock integration passed for successful completion, missing turn status, descendant cleanup, and structured tool rejection.'
