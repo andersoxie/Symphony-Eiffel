@@ -283,9 +283,10 @@ feature {NONE} -- Event construction
 					code := 0xFFFD
 				end
 				inspect code
-				when 0 .. 31 then
-					escaped.append ("\u00")
-					escaped.append (code.to_natural_8.to_hex_string)
+				when 0 .. 31, 0x85, 0x2028, 0x2029 then
+						-- Keep Unicode line boundaries inside a single JSONL record.
+					escaped.append ("\u")
+					escaped.append (code.to_natural_16.to_hex_string)
 				when 0x22, 0x5C then
 					escaped.extend ('\')
 					escaped.extend (code.to_character_8)

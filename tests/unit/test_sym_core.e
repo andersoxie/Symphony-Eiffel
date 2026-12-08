@@ -100,6 +100,7 @@ feature -- Observability tests
 			message := wire_value.unescaped_string_32
 			message.append_code (0x1F4C1)
 			message.append_code (0xD800)
+			message.append ({STRING_32} "|\u0085\u2028\u2029|%/133/%/8232/%/8233/")
 			expected := {STRING_32} "%/128193/|%/65533/|%/65533/|%/128193/%/65533/"
 
 			create log_file.make_open_temporary
@@ -114,6 +115,9 @@ feature -- Observability tests
 
 			assert ("message contains scalar UTF-8 bytes", line.has_substring (
 				{UTF_CONVERTER}.utf_32_string_to_utf_8_string_8 (expected)))
+			assert ("literal escapes and Unicode line boundaries stay distinct",
+				line.has_substring ("|\\u0085\\u2028\\u2029|\u0085\u2028\u2029"))
+			expected.append ({STRING_32} "|\u0085\u2028\u2029|%/133/%/8232/%/8233/")
 			assert ("JSON message decodes to scalar values", is_rescue_event (line, "test_unicode", expected))
 		end
 
