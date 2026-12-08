@@ -6,21 +6,41 @@ class
 
 create
 	make,
-	make_with_output_limit
+	make_with_logger,
+	make_with_output_limit,
+	make_with_output_limit_and_logger
 
 feature {NONE} -- Initialization
 
 	make
 		do
-			make_with_output_limit (65_536)
+			make_with_logger ({SYM_LOGGER}.default_logger)
 		ensure
 			default_output_limit: output_limit = 65_536
+		end
+
+	make_with_logger (a_logger: SYM_LOGGER)
+		do
+			make_with_output_limit_and_logger (65_536, a_logger)
 		end
 
 	make_with_output_limit (a_limit: INTEGER)
 		require
 			positive_limit: a_limit > 0
 		do
+			make_with_output_limit_and_logger (a_limit, {SYM_LOGGER}.default_logger)
+		ensure
+			limit_set: output_limit = a_limit.max (1)
+			not_launched: not last_result.launched
+			not_timed_out: not last_result.timed_out
+			initial_exit_code: last_result.exit_code = -1
+		end
+
+	make_with_output_limit_and_logger (a_limit: INTEGER; a_logger: SYM_LOGGER)
+		require
+			positive_limit: a_limit > 0
+		do
+			logger := a_logger
 			output_limit := a_limit.max (1)
 			create last_result.make (False, False, -1, "", "")
 		ensure
@@ -31,6 +51,8 @@ feature {NONE} -- Initialization
 		end
 
 feature -- Access
+
+	logger: SYM_LOGGER
 
 	last_result: SYM_PROCESS_RESULT
 
@@ -88,41 +110,33 @@ feature -- Execution
 			executable_present: not a_executable.is_empty
 			positive_timeout: a_timeout_ms > 0
 		local
-			factory: PROCESS_FACTORY
 			process: PROCESS
 			capture: SYM_PROCESS_OUTPUT
+			caught: detachable EXCEPTION
 			timed_out, retried: BOOLEAN
 			timeout: INTEGER
 		do
 			if not retried then
 				last_output_truncated := False
-				if attached resolved_executable (a_executable, a_cwd) as executable then
-					create factory
-					process := factory.process_launcher (executable, a_arguments, a_cwd.name)
-					process.set_hidden (True)
-					process.set_separate_console (False)
-					process.enable_launch_in_new_process_group
-					create capture.make_with_limit (output_limit)
-					process.redirect_output_to_agent (agent capture.append_output)
-					process.redirect_error_to_agent (agent capture.append_error)
-					process.launch
-					if process.launched then
-						timeout := a_timeout_ms.max (1).min ({INTEGER}.max_value).to_integer_32
-						process.wait_for_exit_with_timeout (timeout)
-						if not process.has_exited then
-							timed_out := True
-							process.terminate_tree
-							process.wait_for_exit_with_timeout (5_000)
-						end
-						if process.has_exited then
-							create last_result.make (True, timed_out, process.exit_code, capture.output_snapshot, capture.error_snapshot)
-						else
-							create last_result.make (True, True, -1, capture.output_snapshot, capture.error_snapshot)
-						end
-						last_output_truncated := capture.has_overflowed
-					else
-						create last_result.make (False, False, -1, "", "process launch failed")
+				process := process_launcher (a_executable, a_arguments, a_cwd)
+				create capture.make_with_limit (output_limit)
+				process.redirect_output_to_agent (agent capture.append_output)
+				process.redirect_error_to_agent (agent capture.append_error)
+				process.launch
+				if process.launched then
+					timeout := a_timeout_ms.max (1).min ({INTEGER}.max_value).to_integer_32
+					process.wait_for_exit_with_timeout (timeout)
+					if not process.has_exited then
+						timed_out := True
+						process.terminate_tree
+						process.wait_for_exit_with_timeout (5_000)
 					end
+					if process.has_exited then
+						create last_result.make (True, timed_out, process.exit_code, capture.output_snapshot, capture.error_snapshot)
+					else
+						create last_result.make (True, True, -1, capture.output_snapshot, capture.error_snapshot)
+					end
+					last_output_truncated := capture.has_overflowed
 				else
 					create last_result.make (False, False, -1, "", "process launch failed")
 				end
@@ -130,11 +144,45 @@ feature -- Execution
 		ensure
 			result_recorded: last_result /= old last_result
 		rescue
+			caught := {EXCEPTION_MANAGER}.last_exception
 			if attached process as owned_process then terminate_after_exception (owned_process) end
 			last_output_truncated := False
 			create last_result.make (False, False, -1, "", "unexpected process launch failure")
+			logger.error_captured_exception_type ("shell_run_failed", caught)
 			retried := True
 			retry
+		end
+
+feature {SYM_CODEX_TRANSPORT} -- Process creation
+
+	process_launcher (a_executable: READABLE_STRING_GENERAL; a_arguments: ITERABLE [READABLE_STRING_GENERAL]; a_cwd: PATH): PROCESS
+			-- Configure a child in its own group and working directory.
+		require
+			executable_present: not a_executable.is_empty
+		local
+			args: ARRAYED_LIST [READABLE_STRING_GENERAL]
+			platform_process: SYM_PLATFORM_PROCESS
+		do
+			if {PLATFORM}.is_windows then
+				create platform_process.make (a_executable, a_arguments, a_cwd.name)
+			else
+				-- The Unix process library uses execv and changes the parent cwd
+				-- around fork. Let the child change directory and resolve PATH so
+				-- concurrent launches cannot change another worker's directory.
+				create args.make (5)
+				args.extend ("-c")
+				args.extend ("cd %"$1%" && shift && exec %"$@%"")
+				args.extend ("sh")
+				args.extend (a_cwd.absolute_path.name)
+				args.extend (a_executable)
+				across a_arguments as arg loop args.extend (arg.item) end
+				create platform_process.make ("/bin/sh", args, Void)
+			end
+			platform_process.set_logger (logger)
+			Result := platform_process
+			Result.set_hidden (True)
+			Result.set_separate_console (False)
+			Result.enable_launch_in_new_process_group
 		end
 
 feature {NONE} -- Exceptional process cleanup
@@ -150,6 +198,7 @@ feature {NONE} -- Exceptional process cleanup
 			end
 		rescue
 			-- Preserve the caller's generic error even if native cleanup raises.
+			logger.error_last_exception_type ("shell_termination_failed")
 			retried := True
 			retry
 		end
@@ -182,33 +231,6 @@ feature -- Shell selection
 			end
 		ensure
 			executable_present: not Result.is_empty
-		end
-
-feature {SYM_CODEX_TRANSPORT} -- Executable resolution
-
-	resolved_executable (a_executable: READABLE_STRING_GENERAL; a_cwd: PATH): detachable READABLE_STRING_GENERAL
-			-- Resolve a bare executable name before calling the Unix process launcher.
-		require
-			executable_present: not a_executable.is_empty
-		local
-			working_directory, directory, candidate: PATH
-			file: RAW_FILE
-		do
-			if {PLATFORM}.is_windows or else a_executable.has ('/') then
-				Result := a_executable
-			elseif attached environment.item ("PATH") as search_path then
-				working_directory := a_cwd.absolute_path
-				across search_path.split (':') as entry until Result /= Void loop
-					create directory.make_from_string (entry.item)
-					candidate := directory.absolute_path_in (working_directory).extended (a_executable)
-					create file.make_with_path (candidate)
-					if file.exists and then file.is_plain and then file.is_executable then
-						Result := candidate.name
-					end
-				end
-			end
-		ensure
-			executable_present_if_found: attached Result as executable implies not executable.is_empty
 		end
 
 feature {NONE} -- Shared environment

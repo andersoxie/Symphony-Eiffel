@@ -171,6 +171,7 @@ feature -- Service lifecycle
 			stop_requested: is_stop_requested
 		rescue
 			if locked then stop_lock.unlock end
+			logger.error_last_exception ("orchestrator_request_stop_failed")
 			retried := True
 			retry
 		end
@@ -200,7 +201,7 @@ feature {NONE} -- Workflow and preflight
 				must_replace_adapter := not attached effective_workflow as previous or else
 					not previous.signature.same_string (workflow.signature)
 				if must_replace_adapter or else tracker = Void then
-					candidate_adapter := factory.new_adapter (config)
+					candidate_adapter := factory.new_adapter_with_logger (config, logger)
 					if attached candidate_adapter as adapter then
 						if attached tracker as gateway then gateway.replace_adapter (adapter) else create tracker.make (adapter) end
 						effective_workflow := workflow
@@ -295,6 +296,7 @@ feature {NONE} -- Polling and dispatch
 				end
 			end
 		rescue
+			logger.error_last_exception ("orchestrator_launch_worker_failed")
 			failed := True
 			Result := Void
 			retry
@@ -538,7 +540,7 @@ feature {NONE} -- Workspace cleanup and shutdown
 			manager: SYM_WORKSPACE_MANAGER
 			context: SYM_LOG_CONTEXT
 		do
-			create manager.make
+			create manager.make_with_logger (logger)
 			manager.remove_for_issue (a_identifier, a_config)
 			create context.make_with_values (Void, a_identifier, Void)
 			if attached manager.warning as hook_warning then
@@ -603,6 +605,7 @@ feature {NONE} -- Workspace cleanup and shutdown
 				shutdown_workers
 			end
 		rescue
+			logger.error_last_exception ("orchestrator_shutdown_workers_failed")
 			retried := True
 			retry
 		end
@@ -644,6 +647,7 @@ feature {NONE} -- Queries and helpers
 			end
 		rescue
 			if locked then stop_lock.unlock end
+			logger.error_last_exception ("orchestrator_read_stop_requested_failed")
 			retried := True
 			retry
 		end
@@ -657,6 +661,7 @@ feature {NONE} -- Queries and helpers
 				request_stop
 			end
 		rescue
+			logger.error_last_exception ("orchestrator_request_stop_safely_failed")
 			retried := True
 			retry
 		end

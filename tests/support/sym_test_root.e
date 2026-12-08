@@ -22,6 +22,10 @@ feature {NONE} -- Initialization
 			core.test_sha_256
 			core.test_workspace_key_collision_resistance
 			core.test_jsonl_complete_line_limit
+			core.test_rescued_exception_logging
+			core.test_log_json_escaped_unicode
+			core.test_runner_logs_hook_callback_exception
+			core.test_runner_logs_workspace_marker_failure
 			core.test_config_defaults
 			core.test_blank_workspace_root_is_rejected
 			core.test_issue_codec_and_memory_tracker
@@ -55,19 +59,22 @@ feature {NONE} -- Initialization
 			github.test_empty_reads_and_secret_environment_names
 			github.test_codec_mapping_native_reference_and_pull_request_reset
 			github.test_codec_rejects_malformed_required_fields_and_recovers
+			github.test_replaced_tracker_logs_to_configured_sink
 
 			create process_output
 			process_output.test_default_capture_limit
 			process_output.test_capture_boundaries_and_independent_streams
 			process_output.test_overflow_is_sticky
 			process_output.test_snapshot_independence
+			process_output.test_named_executable_with_arguments_and_working_directory
 			process_output.test_shell_runner_large_output_and_overflow
 			process_output.test_shell_runner_timeout_and_reuse
+			process_output.test_shell_runner_stops_child_before_logging_launch_failure
 
 			create gateway
 			gateway.test_secret_names_survive_adapter_replacements
 
-			io.put_string ("37 Eiffel tests passed.%N")
+			io.put_string ("44 Eiffel tests passed.%N")
 		end
 
 end

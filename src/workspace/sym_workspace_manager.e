@@ -5,13 +5,21 @@ class
 	SYM_WORKSPACE_MANAGER
 
 create
-	make
+	make,
+	make_with_logger
 
 feature {NONE} -- Initialization
 
 	make
 		do
-			create shell.make
+			make_with_logger ({SYM_LOGGER}.default_logger)
+		ensure
+			idle: workspace = Void and error = Void and warning = Void and not is_success
+		end
+
+	make_with_logger (a_logger: SYM_LOGGER)
+		do
+			create shell.make_with_logger (a_logger)
 		ensure
 			idle: workspace = Void and error = Void and warning = Void and not is_success
 		end
@@ -46,7 +54,7 @@ feature -- Lifecycle
 			identifier_present: not a_identifier.is_empty
 			config_valid: a_config.is_valid
 		local
-			root_dir, issue_dir: DIRECTORY
+			issue_dir: DIRECTORY
 			p: detachable PATH
 			created_now: BOOLEAN
 			key: STRING_32
@@ -55,9 +63,7 @@ feature -- Lifecycle
 			workspace := Void
 			error := Void
 			warning := Void
-			create root_dir.make_with_path (a_config.workspace_root)
-			if not root_dir.exists then root_dir.recursive_create_dir end
-			if not root_dir.exists then
+			if not ensure_directory (a_config.workspace_root) then
 				set_error ("workspace_error", "Could not create workspace root")
 			else
 				key := safety.workspace_key (a_identifier)
@@ -233,6 +239,22 @@ feature -- Lifecycle
 			set_error ("workspace_remove_error", "Unexpected workspace cleanup failure")
 		end
 
+feature {NONE} -- Workspace directories
+
+	ensure_directory (a_path: PATH): BOOLEAN
+			-- Make each missing component and accept concurrent creation by another worker.
+		local
+			directory: DIRECTORY
+		do
+			create directory.make_with_path (a_path)
+			Result := directory.exists
+			if not Result and then a_path.entry /= Void and then ensure_directory (a_path.parent) then
+					-- FILE_UTILITIES handles mkdir failures. Only an existing directory is success.
+				{FILE_UTILITIES}.create_directory_path (a_path)
+				Result := directory.exists
+			end
+		end
+
 feature {NONE} -- Errors
 
 	incomplete_marker (a_path: PATH): PATH
@@ -252,6 +274,7 @@ feature {NONE} -- Errors
 
 	mark_incomplete (a_path: PATH): BOOLEAN
 		local
+			caught: detachable EXCEPTION
 			file: PLAIN_TEXT_FILE
 			retried: BOOLEAN
 		do
@@ -263,7 +286,9 @@ feature {NONE} -- Errors
 				Result := True
 			end
 		rescue
+			caught := {EXCEPTION_MANAGER}.last_exception
 			if attached file as open_file and then not open_file.is_closed then open_file.close end
+			shell.logger.error_captured_exception ("workspace_mark_incomplete_failed", caught)
 			retried := True
 			retry
 		end
@@ -279,6 +304,7 @@ feature {NONE} -- Errors
 				Result := not file.exists
 			end
 		rescue
+			shell.logger.error_last_exception ("workspace_clear_incomplete_failed")
 			retried := True
 			retry
 		end

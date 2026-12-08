@@ -82,10 +82,9 @@ static void *sym_process_group_create(long process_id) {
 	if (process_id <= 0) {
 		return NULL;
 	}
-	/* The Eiffel process library also calls setpgid(0, 0) in the child, but
-	 * the parent may return from launch before that child-side call runs.
-	 * Setting it from the parent closes that scheduling race. If the child
-	 * already exec'd, verification below accepts the group it established. */
+	/* The stock Unix launcher may return before its child calls setpgid.
+	 * Set the group here in that case. Linux posix_spawn establishes the
+	 * group before exec; verify it below when setpgid reports EACCES. */
 	if (setpgid((pid_t)process_id, (pid_t)process_id) == 0) {
 		return (void *)1;
 	}

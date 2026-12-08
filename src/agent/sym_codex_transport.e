@@ -5,12 +5,26 @@ class
 	SYM_CODEX_TRANSPORT
 
 create
-	make
+	make,
+	make_with_logger
 
 feature {NONE} -- Initialization
 
 	make
 		do
+			make_with_logger ({SYM_LOGGER}.default_logger)
+		ensure
+			not_running: not is_running
+			no_live_processes: not has_live_processes
+			no_process_id: process_id = Void
+			no_error: last_error = Void
+			no_message: last_message = Void
+			no_diagnostics: diagnostics.is_empty
+		end
+
+	make_with_logger (a_logger: SYM_LOGGER)
+		do
+			create shell.make_with_logger (a_logger)
 			create inbox.make
 			create json
 		ensure
@@ -67,7 +81,6 @@ feature -- Lifecycle
 			command_present: not a_command.is_empty
 			no_live_processes: not has_live_processes
 		local
-			factory: PROCESS_FACTORY
 			p: PROCESS
 			guard: SYM_PROCESS_GROUP_GUARD
 			args: ARRAYED_LIST [READABLE_STRING_GENERAL]
@@ -78,18 +91,12 @@ feature -- Lifecycle
 			containment_failed := False
 			if not safety.is_existing_workspace_directory (a_workspace_root, a_cwd) then
 				create last_error.make ("workspace_path_escape", "Codex cwd must be a per-issue workspace inside workspace.root")
-			elseif not attached shell.resolved_executable (shell.bash_executable, a_cwd) as executable then
-				create last_error.make ("codex_launch_error", "Failed to locate bash on PATH")
 			else
 				command := unset_prefix (a_secret_names) + "exec " + a_command.to_string_32
 				create args.make (2)
 				args.extend ("-lc")
 				args.extend (command)
-				create factory
-				p := factory.process_launcher (executable, args, a_cwd.canonical_path.name)
-				p.set_hidden (True)
-				p.set_separate_console (False)
-				p.enable_launch_in_new_process_group
+				p := shell.process_launcher (shell.bash_executable, args, a_cwd.canonical_path)
 				p.set_buffer_size (65_536)
 				p.redirect_input_to_stream
 				p.redirect_output_to_agent (agent inbox.append_stdout)
@@ -333,7 +340,7 @@ feature {NONE} -- Collaborators
 
 	safety: SYM_PATH_SAFETY once create Result end
 
-	shell: SYM_SHELL_RUNNER once create Result.make end
+	shell: SYM_SHELL_RUNNER
 
 	clock: SYM_CLOCK once create Result end
 

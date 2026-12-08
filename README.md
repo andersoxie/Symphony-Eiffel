@@ -28,41 +28,73 @@ must be a map and duplicate keys are rejected.
 ## Requirements
 
 - EiffelStudio 25.02 or newer, using the classic native compiler.
-- A supported C toolchain configured for EiffelStudio (Visual Studio C++ on Windows, or the
-  platform toolchain on Unix-like hosts).
+- A native C toolchain configured for EiffelStudio. Use GCC and Make on Ubuntu
+  (`sudo apt install build-essential`), or Visual Studio C++ on Windows.
 - The EiffelStudio `base`, `time`, `process`, `thread`, and `testing` libraries, plus the bundled
   contributed `json` and `eel` libraries. `symphony.ecf` resolves them through `$ISE_LIBRARY`.
-- PowerShell 5.1 or PowerShell 7+ to use the helper scripts.
+- Bash for the Ubuntu build and unit-test scripts, and Python 3 for the mock integration test.
+  The Windows scripts use PowerShell 5.1 or PowerShell 7+.
 - `bash` for launching Codex. On Windows, Git for Windows is the usual provider; set
   `SYMPHONY_BASH` to an explicit `bash.exe` when it is not discoverable.
-- A separately installed and authenticated Codex CLI whose `app-server` protocol matches this
-  client.
+- An authenticated Codex CLI whose `app-server` protocol matches this client. The Windows
+  quick start uses the CLI bundled with the Codex desktop app.
 - For `tracker.kind: github`, GitHub CLI (`gh`) on `PATH`, supporting `api --paginate --slurp`, with
   authentication configured separately for the selected GitHub host. The Git clone hook also needs
   access to the selected repository through Git's credentials.
 
-Check the two main tools before building:
+## Build and test
+
+### Ubuntu
+
+Use Ubuntu 22.04 LTS or later. The Linux process launcher requires glibc 2.34 or newer.
+Install the Linux edition of EiffelStudio for your CPU. For a 64-bit Intel or AMD host, set
+the following in Bash, adjusting the first line to the directory you unpacked. Eiffel Software
+lists the platform names and environment setup in its [Linux installation guide](https://www.eiffel.org/doc/eiffelstudio/Linux).
+
+```bash
+export ISE_EIFFEL="$HOME/Eiffel_25.02"
+export ISE_PLATFORM=linux-x86-64
+export ISE_LIBRARY="$ISE_EIFFEL"
+export PATH="$ISE_EIFFEL/studio/spec/$ISE_PLATFORM/bin:$PATH"
+ec -version
+```
+
+From the repository root, build Symphony, run the unit tests, and exercise the mock app-server.
+The mock dispatches four issues into separate workspaces, runs two turns per issue, and checks
+that each app-server and its child have exited. It and both example validations run locally
+without credentials.
+
+```bash
+bash scripts/build.sh
+bash scripts/test.sh
+python3 scripts/integration-test.py
+
+symphony=./.build/ubuntu/eiffel/EIFGENs/symphony/W_code/symphony
+"$symphony" --validate examples/WORKFLOW.md
+"$symphony" --validate examples/github/WORKFLOW.md
+```
+
+Use `bash scripts/build.sh --clean` for a fresh build. An optimized build with
+`bash scripts/build.sh --finalize` produces `.build/ubuntu/eiffel/EIFGENs/symphony/F_code/symphony`.
+
+### Windows
+
+From the repository root in PowerShell, run these commands one at a time. Each script uses
+the `RemoteSigned` execution policy for that invocation only.
 
 ```powershell
 ec -version
-codex --version
-```
-
-## Build and test
-
-From the repository root:
-
-```powershell
-./scripts/build.ps1
-./scripts/test.ps1
+powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File .\scripts\build.ps1
+powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File .\scripts\test.ps1
+powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File .\scripts\integration-test.ps1
 ```
 
 `build.ps1` creates a workbench build below `.build/eiffel`. Use `-Clean` for a fresh Eiffel project
 or `-Finalize` for an optimized final build:
 
 ```powershell
-./scripts/build.ps1 -Clean
-./scripts/build.ps1 -Finalize
+powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File .\scripts\build.ps1 -Clean
+powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File .\scripts\build.ps1 -Finalize
 ```
 
 The script prints the executable path. Typical Windows outputs are:
@@ -86,22 +118,18 @@ failures, including native C compiler failures that some Eiffel driver versions 
 their exit code. The `tests` target can also be opened in EiffelStudio and run from the AutoTest
 tool.
 
-The harness currently runs 37 tests. GitHub coverage includes configuration invalidation, fresh ID
+The harness currently runs 44 tests. GitHub coverage includes configuration invalidation, fresh ID
 refreshes, multiple pages, pull-request exclusion, failure/recovery sequences, malformed and
 duplicate records, truncated output, and secret-name retention across adapter replacement. Queued CLI
 outcomes keep those tracker tests independent of GitHub credentials and network access. Separate
 real-process checks verify larger output capture, overflow reset, timeout, child exit, and reuse.
 
-After building, run the credential-free app-server integration fixture with:
-
-```powershell
-./scripts/integration-test.ps1
-```
-
-It verifies two continuation turns on one app-server process, current-schema cumulative token
-events, rate-limit telemetry, safe handling of an unclassified payload, a structured response to an
-unsupported dynamic-tool request with a string request ID, and descendant-process containment even
-when the mock app-server leader exits first.
+The credential-free integration test verifies two continuation turns on one mock app-server process,
+current-schema cumulative token events, rate-limit telemetry, safe handling of an unclassified
+payload, a structured response to an unsupported dynamic-tool request with a string request ID,
+and descendant-process containment even when the mock app-server leader exits first. The fixture
+also finishes a helper before the main turn, replays a stale completion, and checks that declined
+command and file-change requests leave the active turn running.
 
 If configuration loading fails with `VD00` before Eiffel source is checked, verify that every
 library referenced by `symphony.ecf` exists and is readable. In particular, a damaged,
@@ -113,10 +141,19 @@ nonstandard location, or set `SYMPHONY_ECF` to a complete alternate project conf
 `symphony.ecf` directly in EiffelStudio still requires repairing the installation or file
 permissions; no machine-specific paths are stored in the checked-in configuration.
 
-On Windows, if the mock reports that the app-server exited before starting a session, check
-`bash --version` in the same execution context. A restricted Windows sandbox can prevent Git Bash
-from initializing with `0xC0000142` (exit code `-1073741502`). The mock integration must run in a host
-context that permits Git Bash to start; configuration validation does not exercise that boundary.
+If the Windows mock exits before the first turn, check Git Bash inside the worker. Older MSYS
+runtimes can exit with `0xC0000142` during startup in an MXC AppContainer. The Windows integration
+passed inside MXC with the x64 PortableGit 2.98.0-rc0 release candidate. [Git for Windows release notes](https://github.com/git-for-windows/git/releases/tag/v2.98.0-rc0.windows.1).
+
+Set `SYMPHONY_BASH` in the worker environment to the full path of the extracted `bin/bash.exe`.
+For example, with PortableGit extracted under `C:/Tools/PortableGit`, use the following workflow command.
+
+```yaml
+codex:
+  command: codex.exe app-server -c windows.sandbox=mxc -c shell_environment_policy.set.SYMPHONY_BASH=C:/Tools/PortableGit/bin/bash.exe
+```
+
+Run `scripts/integration-test.ps1` inside the worker to exercise shell startup, two turns, and child cleanup.
 
 ## Quick start
 
@@ -126,18 +163,40 @@ from an agent run to manual review.
 The example uses a local JSON tracker and creates a small Git repository for each new issue
 workspace. Inspect both files before running because workflow hooks are executable host commands.
 
-```powershell
-# Parse the workflow and validate configuration without polling, hooks, workspaces, or Codex.
-& ./.build/eiffel/EIFGENs/symphony/W_code/symphony.exe `
-  --validate ./examples/WORKFLOW.md
+On Ubuntu, use the executable produced by the Bash build. The same commands accept
+`examples/github/WORKFLOW.md` once the repository and GitHub CLI credentials are configured.
 
-# Perform one reconciliation/dispatch cycle, finish work started by that cycle, then exit.
-& ./.build/eiffel/EIFGENs/symphony/W_code/symphony.exe `
-  --once ./examples/WORKFLOW.md
-
-# Run continuously. WORKFLOW.md is used from the current directory when no path is supplied.
-& ./.build/eiffel/EIFGENs/symphony/W_code/symphony.exe ./examples/WORKFLOW.md
+```bash
+symphony=./.build/ubuntu/eiffel/EIFGENs/symphony/W_code/symphony
+"$symphony" --validate examples/WORKFLOW.md
+"$symphony" --once examples/WORKFLOW.md
+# For continuous polling, omit --once.
 ```
+
+On Windows, validate the example from the repository root in PowerShell.
+
+```powershell
+$symphony = ".\.build\eiffel\EIFGENs\symphony\W_code\symphony.exe"
+& $symphony --validate .\examples\WORKFLOW.md
+```
+
+In the same PowerShell window, select the CLI bundled with the Codex desktop app before
+starting the live demo. Putting its directory first on `PATH` gives it priority over an older
+npm installation. Repeat the selection when you open a new window.
+
+```powershell
+$codexApp = Get-AppxPackage -Name OpenAI.Codex
+$codexDir = Join-Path $codexApp.InstallLocation 'app\resources'
+$env:Path = "$codexDir;$env:Path"
+codex.exe --version
+
+& $symphony --once .\examples\WORKFLOW.md
+Get-Content -LiteralPath (Join-Path $env:TEMP 'symphony_workspaces\DEMO-1\GREETING.md')
+```
+
+For `DEMO-1`, look for `turn_completed` followed by `worker_completed` and check the greeting.
+The example allows one turn, so “Maximum turns reached while the issue remains active” is
+expected while the issue is still in `Todo`. To poll continuously, omit `--once`.
 
 An eligible issue in `examples/issues.json` causes `--once` to launch a real Codex session. Set its
 `dispatchable` field to `false` if you only want to exercise tracker polling.
@@ -148,6 +207,8 @@ issues with the `symphony` label. A fine-grained token needs access to the repos
 read** permission for polling. See GitHub's
 [repository issues API](https://docs.github.com/en/rest/issues/issues#list-repository-issues).
 
+Use the same PowerShell window and desktop CLI selection as for the local demo.
+
 ```powershell
 # Configure or check the GitHub CLI login for this host before polling.
 gh --version
@@ -155,22 +216,20 @@ gh auth login --hostname github.com
 gh auth status --hostname github.com
 
 # Configuration validation is local; it does not run gh or check credentials.
-& ./.build/eiffel/EIFGENs/symphony/W_code/symphony.exe `
-  --validate ./examples/github/WORKFLOW.md
+& $symphony --validate .\examples\github\WORKFLOW.md
 
 # Poll GitHub and launch Codex for eligible open issues.
-& ./.build/eiffel/EIFGENs/symphony/W_code/symphony.exe `
-  --once ./examples/github/WORKFLOW.md
+& $symphony --once .\examples\github\WORKFLOW.md
 ```
 
 The GitHub example clones the configured repository into a `repository` subdirectory of each new
 issue workspace. This leaves room for Symphony's workspace initialization marker. Review the hook
 and prompt before running; `--once` can create workspaces and start real Codex sessions.
 
-The verified checks are the build, the 37-test harness, local example validation, and the mock
-app-server integration. They do not establish live GitHub authentication, repository access, or
-compatibility with every installed Codex version. Check those with a disposable issue before
-running a production queue.
+The verified checks include the build, unit-test harness, local example validation, and mock
+app-server integration. The live Windows demo also produced `GREETING.md` using the desktop CLI
+and local JSON tracker. Verify GitHub authentication, repository access, and CLI compatibility
+with a disposable issue before running a production queue.
 
 ### CLI modes
 
@@ -406,8 +465,8 @@ body is the prompt template. Unknown top-level YAML keys are ignored for forward
 | `codex.read_timeout_ms` | `5000` | Positive handshake/read timeout |
 | `codex.stall_timeout_ms` | `300000` | Inactivity threshold used by the host policy; non-positive disables stall detection |
 
-Hook scripts run in the issue workspace. Windows uses noninteractive Windows PowerShell; other hosts
-use `sh -lc`. Keep cross-platform hooks to commands available in both shells, or maintain a
+Hook scripts run in the issue workspace. Ubuntu uses `sh -lc` and Windows uses noninteractive
+Windows PowerShell. Keep cross-platform hooks to commands available in both shells, or maintain a
 platform-specific workflow.
 
 ### Prompt syntax
@@ -441,10 +500,11 @@ The app-server protocol evolves with the Codex CLI; this project does not claim 
 every Codex release. For a deployment:
 
 1. Pin the Codex CLI version you validated and record `codex --version` with release artifacts.
-2. Generate that exact version's schema:
+2. Generate that version's schema. On Windows, use the PowerShell window where you selected
+   the desktop CLI. On other platforms, invoke `codex` by its installed name.
 
    ```powershell
-   codex app-server generate-json-schema --out .codex-schema
+   codex.exe app-server generate-json-schema --out .codex-schema
    ```
 
 3. Check `v2/ThreadStartParams.json` and `v2/TurnStartParams.json`, especially approval and sandbox
@@ -482,7 +542,10 @@ operator or an unimplemented tool.
   generated Codex schema before changing it.
 - Under the default `on-request` posture, an unexpected approval request is canceled and fails the
   headless run. A `never` policy is suitable only when the configured sandbox and environment make
-  unattended execution acceptable.
+  unattended execution acceptable. When a workflow explicitly sets both
+  `approval_policy.granular.sandbox_approval` and `approval_policy.granular.rules` to `false`,
+  Symphony declines command and file-change approval requests received during a turn. Codex
+  can continue the turn with the permissions it already has.
 - Tracker adapters may declare secret environment-variable names. Those names are removed from the
   Codex child environment and logs redact conventionally secret keys. The GitHub adapter declares
   `GH_TOKEN`, `GITHUB_TOKEN`, `GH_ENTERPRISE_TOKEN`, and `GITHUB_ENTERPRISE_TOKEN`; the other included
@@ -504,6 +567,11 @@ operator or an unimplemented tool.
 Structured logs are JSONL on stdout and include `timestamp`, `level`, `event`, `message`,
 `issue_id`, `issue_identifier`, `session_id`, and sanitized `fields`. Redirect stdout to a collector
 or append-only file appropriate for the host. Log sink failure does not change scheduling state.
+
+Rescue handlers report failures through the configured logger. The event names the failed
+operation and records the original exception description, falling back to its tag when empty.
+Handlers that may receive command text, tracker responses, or app-server payloads record the
+exception class.
 
 ## Deliberately unimplemented extensions
 
