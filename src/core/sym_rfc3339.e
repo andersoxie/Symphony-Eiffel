@@ -1,5 +1,5 @@
 note
-	description: "Strict-enough RFC 3339 instant parser used by tracker adapters."
+	description: "RFC 3339 instant parser used by tracker adapters."
 
 class
 	SYM_RFC3339
@@ -7,60 +7,26 @@ class
 feature -- Parsing
 
 	parsed (a_text: READABLE_STRING_GENERAL): detachable DATE_TIME
+			-- UTC instant represented by `a_text', if valid.
 		local
-			s, base, fraction: STRING_32
-			y, mo, d, h, mi: INTEGER
-			sec: DOUBLE
-			zone_index, dot_index, sign, offset_minutes: INTEGER
+			s: STRING_32
+			zone, hours, minutes, offset: INTEGER
 		do
 			s := a_text.to_string_32.twin
 			s.left_adjust
 			s.right_adjust
-			if s.count >= 20 and then s [5] = '-' and then s [8] = '-' and then
-				s [11] = 'T' and then s [14] = ':' and then s [17] = ':'
-			then
-				zone_index := zone_start (s)
-				if zone_index > 19 then
-					base := s.substring (1, zone_index - 1)
-					dot_index := base.index_of ('.', 19)
-					if dot_index > 0 then
-						fraction := base.substring (dot_index + 1, base.count)
-						base := base.substring (1, dot_index - 1)
-					else
-						create fraction.make_empty
-					end
-					if valid_digits (base.substring (1, 4)) and valid_digits (base.substring (6, 7)) and
-						valid_digits (base.substring (9, 10)) and valid_digits (base.substring (12, 13)) and
-						valid_digits (base.substring (15, 16)) and valid_digits (base.substring (18, 19)) and
-						(fraction.is_empty or else valid_digits (fraction))
-					then
-						y := base.substring (1, 4).to_integer
-						mo := base.substring (6, 7).to_integer
-						d := base.substring (9, 10).to_integer
-						h := base.substring (12, 13).to_integer
-						mi := base.substring (15, 16).to_integer
-						sec := base.substring (18, 19).to_integer.to_double
-						if not fraction.is_empty then
-							sec := sec + ("0." + fraction.to_string_8).to_double
-						end
-						if date_time_valid (y, mo, d, h, mi, sec) then
-							create Result.make_fine (y, mo, d, h, mi, sec)
-							if s [zone_index] /= 'Z' and s [zone_index] /= 'z' and then
-								s.count = zone_index + 5 and then s [zone_index + 3] = ':' and then
-								valid_digits (s.substring (zone_index + 1, zone_index + 2)) and then
-								valid_digits (s.substring (zone_index + 4, zone_index + 5))
-							then
-								if s [zone_index] = '+' then sign := 1 else sign := -1 end
-								offset_minutes := s.substring (zone_index + 1, zone_index + 2).to_integer * 60 +
-									s.substring (zone_index + 4, zone_index + 5).to_integer
-								if offset_minutes <= 23 * 60 + 59 then
-									Result.minute_add (-sign * offset_minutes)
-								else
-									Result := Void
-								end
-							elseif s [zone_index] /= 'Z' and s [zone_index] /= 'z' then
-								Result := Void
-							end
+			if s.count >= 20 then
+				if s [s.count] = 'Z' or s [s.count] = 'z' then
+					Result := parsed_local (s, s.count - 1)
+				elseif s.count >= 25 then
+					zone := s.count - 5
+					if (s [zone] = '+' or s [zone] = '-') and then matches (s, zone + 1, "00:00") then
+						hours := s.substring (zone + 1, zone + 2).to_integer
+						minutes := s.substring (zone + 4, s.count).to_integer
+						if hours < 24 and minutes < 60 and then attached parsed_local (s, zone - 1) as value then
+							offset := hours * 60 + minutes
+							if s [zone] = '-' then offset := -offset end
+							Result := normalized_utc (value, offset)
 						end
 					end
 				end
@@ -69,39 +35,95 @@ feature -- Parsing
 			empty_text_not_parsed: a_text.is_empty implies Result = Void
 			attached_result_is_valid:
 				attached Result as value implies
-					date_time_valid (value.year, value.month, value.day, value.hour,
-						value.minute, value.fine_second)
+					value.is_correct_date_time (value.year, value.month, value.day, value.hour,
+						value.minute, value.fine_second, False)
 		end
 
-feature {NONE} -- Validation
+feature {NONE} -- Implementation
 
-	zone_start (s: STRING_32): INTEGER
-		local
-			i: INTEGER
+	normalized_utc (value: DATE_TIME; offset: INTEGER): detachable DATE_TIME
+			-- Apply the offset in place and return the UTC value if its year fits four digits.
 		do
-			from i := 20 until i > s.count or Result > 0 loop
-				if s [i] = 'Z' or s [i] = 'z' or s [i] = '+' or s [i] = '-' then Result := i end
-				i := i + 1
+				-- DATE_TIME cannot represent a negative year, even temporarily.
+			if value.year /= 0 or else value.month /= 1 or else value.day /= 1 or else
+				value.hour * 60 + value.minute >= offset
+			then
+				value.minute_add (-offset)
+				if value.year <= 9999 then Result := value end
 			end
 		end
 
-	valid_digits (s: READABLE_STRING_GENERAL): BOOLEAN
+	parsed_local (s: STRING_32; last: INTEGER): detachable DATE_TIME
+			-- Calendar and clock fields up to `last', before applying the zone.
+		require
+			has_base: 19 <= last and last <= s.count
 		local
-			i: INTEGER
+			base: STRING_8
+			seconds: DOUBLE
+			parser: DATE_TIME_PARSER
+			constants: DATE_CONSTANTS
 		do
-			Result := not s.is_empty
-			from i := 1 until i > s.count or not Result loop
-				Result := s [i] >= '0' and s [i] <= '9'
-				i := i + 1
+				-- DATE_TIME_PARSER reads field values without enforcing widths or separators.
+			if matches (s, 1, "0000-00-00T00:00:00") and then
+				(last = 19 or else (last > 20 and then s [20] = '.' and then
+					across 21 |..| last as i all s [i.item].is_digit end))
+			then
+				base := s.substring (1, 19).to_string_8
+					-- The time library accepts a space as a separator but has no literal T code.
+				base [11] := ' '
+				create parser.make (base_format.value)
+				create constants
+				parser.set_day_array (constants.days_text)
+				parser.set_month_array (constants.months_text)
+				parser.set_source_string (base)
+				parser.parse
+				if parser.is_date_time then
+					seconds := parser.fine_second
+					if last > 19 then
+						seconds := seconds + fractional_second (s, last)
+					end
+					if seconds >= 0 and seconds < 60 then
+						create Result.make_fine (parser.year, parser.month, parser.day, parser.hour, parser.minute, seconds)
+					end
+				end
 			end
 		end
 
-	date_time_valid (y, mo, d, h, mi: INTEGER; sec: DOUBLE): BOOLEAN
+	base_format: DATE_TIME_CODE_STRING
+		once
+			create Result.make ("yyyy-[0]mm-[0]dd [0]hh:[0]mi:[0]ss")
+		end
+
+	fractional_second (s: STRING_32; last: INTEGER): DOUBLE
+			-- Value of the decimal digits at positions 21 through `last'.
 		local
-			v: DATE_TIME_VALIDITY_CHECKER
+			first, stop: INTEGER
 		do
-			create v
-			Result := v.is_correct_date_time (y, mo, d, h, mi, sec, False)
+				-- Nine digits fit in INTEGER. Scale each group before adding the next
+				-- so a long fraction cannot overflow the decimal conversion.
+			from stop := last until stop < 21 loop
+				first := (stop - 8).max (21)
+				Result := (s.substring (first, stop).to_integer + Result) / (10.0 ^ (stop - first + 1))
+				stop := first - 1
+			end
+		end
+
+	matches (s: STRING_32; start: INTEGER; pattern: STRING_8): BOOLEAN
+			-- Does `s' match `pattern' at `start', with 0 standing for an ASCII digit?
+		require
+			valid_start: start >= 1
+		local
+			i: INTEGER
+		do
+			Result := s.count - start + 1 >= pattern.count
+			from i := 1 until i > pattern.count or not Result loop
+				if pattern [i] = '0' then
+					Result := s [start + i - 1].is_digit
+				else
+					Result := s [start + i - 1] = pattern [i]
+				end
+				i := i + 1
+			end
 		end
 
 end

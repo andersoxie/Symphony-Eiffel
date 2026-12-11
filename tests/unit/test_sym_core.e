@@ -358,14 +358,35 @@ feature -- Model/adapter tests
 	test_rfc3339_offsets
 		local
 			p: SYM_RFC3339
-			a, b: detachable DATE_TIME
+			expected: DATE_TIME
+			long_fraction: STRING_8
 		do
 			create p
-			a := p.parsed ("2026-08-15T12:30:10.250Z")
-			b := p.parsed ("2026-08-15T14:30:10.250+02:00")
-			assert ("valid timestamps", a /= Void and b /= Void)
-			if attached a as av and attached b as bv then assert ("same instant", av.is_equal (bv)) end
+			create expected.make_fine (2024, 2, 29, 23, 45, 10.25)
+			assert ("fractional UTC", p.parsed (" 2024-02-29T23:45:10.250z ") ~ expected)
+			assert ("positive offset crosses midnight", p.parsed ("2024-03-01T00:15:10.25+00:30") ~ expected)
+			assert ("negative offset", p.parsed ("2024-02-29T22:45:10.25-01:00") ~ expected)
 			assert ("invalid timestamp", p.parsed ("not-a-time") = Void)
+			assert ("invalid leap day", p.parsed ("2023-02-29T12:30:10Z") = Void)
+			assert ("invalid hour", p.parsed ("2024-02-29T24:30:10Z") = Void)
+			assert ("space in place of T", p.parsed ("2024-02-29 12:30:10Z") = Void)
+			assert ("slash in place of hyphen", p.parsed ("2024/02/29T12:30:10Z") = Void)
+			assert ("unpadded hour", p.parsed ("2024-02-29T2:30:10+00:00") = Void)
+			assert ("non-ASCII digit", p.parsed ({STRING_32} "2024-02-29T12:30:1%/65296/Z") = Void)
+			assert ("empty fraction", p.parsed ("2024-02-29T12:30:10.Z") = Void)
+			create long_fraction.make_filled ('9', 314)
+			assert ("fraction outside representable seconds", p.parsed ("2024-02-29T12:30:59." + long_fraction + "Z") = Void)
+			long_fraction.fill_with ('0')
+			assert ("long fractional UTC", p.parsed ("2024-02-29T23:45:10.25" + long_fraction + "Z") ~ expected)
+			assert ("trailing characters", p.parsed ("2024-02-29T12:30:10Zx") = Void)
+			assert ("invalid offset minute", p.parsed ("2024-02-29T12:30:10+00:60") = Void)
+			assert ("missing zone", p.parsed ("2024-02-29T12:30:10.25") = Void)
+			assert ("unrepresentable UTC year", p.parsed ("0000-01-01T00:00:00+00:01") = Void)
+			assert ("UTC year exceeds four digits", p.parsed ("9999-12-31T23:59:00-00:01") = Void)
+			create expected.make (2024, 2, 29, 12, 30, 10)
+			assert ("whole seconds UTC", p.parsed ("2024-02-29T12:30:10Z") ~ expected)
+			create expected.make (0, 1, 1, 0, 0, 0)
+			assert ("earliest UTC date", p.parsed ("0000-01-01T01:00:00+01:00") ~ expected)
 		end
 
 feature -- Scheduling policy tests
