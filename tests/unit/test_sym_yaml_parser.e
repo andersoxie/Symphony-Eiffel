@@ -1,5 +1,5 @@
 note
-	description: "Focused tests for the native Symphony YAML subset parser."
+	description: "Workflow front matter parsing and reloads with the EiffelStudio YAML library."
 	license: "Apache-2.0"
 	testing: "execution/serial/symphony"
 
@@ -10,6 +10,67 @@ inherit
 	EQA_TEST_SET
 
 feature -- Tests
+
+	test_generated_workflow_and_reload
+		local
+			root, tracker: YAML_MAPPING
+			writer: YAML_WRITER
+			state: STRING_32
+			workflow_file: RAW_FILE
+			store: SYM_WORKFLOW_STORE
+			original_workflow: detachable SYM_WORKFLOW
+			original_config: detachable SYM_CONFIG
+		do
+			state := {STRING_32} "P%/229/g%/229/r"
+			create tracker.make
+			tracker.put_string ("memory", "kind")
+			tracker.put (create {YAML_SEQUENCE}.make_from_string_list (<<state>>), "active_states")
+			tracker.put (create {YAML_SEQUENCE}.make_from_string_list (<<"Done">>), "terminal_states")
+			create root.make
+			root.put (tracker, "tracker")
+			create writer.make
+			writer.write_document (create {YAML_DOCUMENT}.make (root))
+			create workflow_file.make_open_temporary
+			workflow_file.put_string ({UTF_CONVERTER}.utf_32_string_to_utf_8_string_8 (writer.output))
+			workflow_file.put_string ("---%NOriginal prompt%N")
+			workflow_file.close
+
+			create store.make (workflow_file.path)
+			original_workflow := store.workflow
+			original_config := store.config
+			assert ("generated workflow loaded", store.is_ready and store.changed and store.last_error = Void)
+			assert ("UTF-8 state", attached original_config and then original_config.is_active_state (state))
+			assert ("prompt separated", attached original_workflow and then original_workflow.prompt_template.same_string ("Original prompt"))
+
+			workflow_file.open_write
+			workflow_file.put_string ("---%Ntracker:%N  kind: memory%N  kind: github%N---%N")
+			workflow_file.close
+			store.reload
+			assert ("duplicate key", attached store.last_error as duplicate and then duplicate.code.same_string ("workflow_parse_error"))
+			assert ("duplicate keeps prior pair", not store.changed and store.workflow = original_workflow and store.config = original_config)
+
+			workflow_file.open_write
+			workflow_file.put_string ("---%N- memory%N---%N")
+			workflow_file.close
+			store.reload
+			assert ("non-map root", attached store.last_error as failure and then failure.code.same_string ("workflow_front_matter_not_a_map"))
+			assert ("non-map keeps prior pair", not store.changed and store.workflow = original_workflow and store.config = original_config)
+
+			workflow_file.open_write
+			workflow_file.put_string ("---%Ntracker:%N  kind: memory%N  active_states: [Todo,%N    Review]%N  terminal_states: [Done]%Nagent: {max_turns: 3}%N---%NNew prompt%N")
+			workflow_file.close
+			store.reload
+			workflow_file.delete
+			assert ("recovered", store.is_ready and store.changed and store.last_error = Void)
+			assert ("workflow replaced", attached store.workflow as w and then w /= original_workflow and then w.prompt_template.same_string ("New prompt"))
+			assert ("config replaced", attached store.config as c and then c /= original_config and then
+				c.max_turns = 3 and then c.is_active_state ("Review") and then not c.is_active_state (state))
+		rescue
+			if attached workflow_file as f then
+				if not f.is_closed then f.close end
+				if f.exists then f.delete end
+			end
+		end
 
 	test_workflow_shaped_document
 		local
@@ -42,6 +103,12 @@ feature -- Tests
 			assert ("empty clip", attached p.root as empty_root and then attached empty_root.string_item ("empty_clip") as empty_value and then empty_value.same_string (""))
 			p.parse ("folded_keep: >+%N  one%N%N%Nnext: value")
 			assert ("fold keep", attached p.root as keep_root and then attached keep_root.string_item ("folded_keep") as folded_keep and then folded_keep.same_string ("one%N%N%N"))
+			p.parse ("# empty document%N")
+			assert ("empty map", attached p.root as empty and then empty.is_empty)
+			p.parse ("items:%N  -%N    kind: memory%N  - # empty%N  - kind: github%Nnext: 1")
+			assert ("sequence of maps and null", attached p.root as doc and then doc.has_key ("next") and then
+				attached doc.array_item ("items") as items and then items.count = 3 and then
+				items.i_th (1).is_object and then items.i_th (2).is_null and then items.i_th (3).is_object)
 		end
 
 	test_scalars_and_flow_collections
@@ -69,6 +136,15 @@ feature -- Tests
 				assert ("nested flow", attached r.array_item ("flow") as flow and then flow.count = 3 and then attached {JSON_OBJECT} flow.i_th (2) as inner and then attached inner.number_item ("two") as two and then two.integer_64_item = 2)
 			else
 				assert ("root object", False)
+			end
+			p.parse ("'empty': # no value%R%Nnext: {labels: [on, off, 'true', '42', 1.5, 2026-01-02],%R%N  icon: %"\U0001F4C1%"}")
+			assert ("empty value", attached p.root as doc and then attached doc.item ("empty") as v and then v.is_null)
+			if attached p.root as doc and then attached doc.object_item ("next") as sibling then
+				assert ("workflow strings", attached sibling.array_item ("labels") as labels and then
+					labels.count = 6 and then across labels as label all label.item.is_string end)
+				assert ("Unicode escape", attached sibling.string_item ("icon") as icon and then icon.same_string ({STRING_32} "%/128193/"))
+			else
+				assert ("missing sibling", False)
 			end
 		end
 
@@ -113,6 +189,24 @@ feature -- Tests
 			assert_invalid_with (p, "indicator")
 			p.parse ("a: |%N    first%N  less")
 			assert_invalid_with (p, "indentation")
+			p.parse ("a: {b: 1, 'b': 2}")
+			assert_invalid_with (p, "duplicate")
+			p.parse ("a: [one}")
+			assert_invalid_with (p, "delimiter")
+			p.parse ("a: {]")
+			assert_invalid_with (p, "key")
+			p.parse ("a: 9223372036854775808")
+			assert_invalid_with (p, "64-bit")
+			p.parse ("a: %"bad\q%"")
+			assert_invalid_with (p, "escape")
+			p.parse ("a: %"\uD800%"")
+			assert_invalid_with (p, "unicode")
+			p.parse ("a: 1%N...%Nb: 2")
+			assert_invalid_with (p, "after")
+			p.parse ("a: &shared [one, two]%Nb: *shared")
+			assert_invalid_with (p, "anchors")
+			p.parse ("a: 1")
+			assert ("recovered", p.is_valid and p.error_message.is_empty and not p.has_non_mapping_root)
 		end
 
 feature {NONE} -- Assertions

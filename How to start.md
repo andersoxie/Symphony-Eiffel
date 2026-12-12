@@ -13,6 +13,8 @@ read-only from Symphony's perspective.
 
 ### 1. Build and run the local demo
 
+Set up the [EiffelStudio YAML library](README.md#yaml-library) before building on either platform.
+
 On Ubuntu, install the native EiffelStudio toolchain as described in the
 [Ubuntu build instructions](README.md#ubuntu). Run these commands in Bash from the repository root.
 

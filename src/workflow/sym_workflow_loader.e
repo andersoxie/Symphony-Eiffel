@@ -59,7 +59,7 @@ feature -- Loading
 						yaml_text := content.substring (first_line_end (content) + 1, closing_start - 1)
 						yaml.parse (yaml_text)
 						if not yaml.is_valid or else not attached yaml.root as r then
-							if yaml.error_message.has_substring ("document root must be a map") then
+							if yaml.has_non_mapping_root then
 								set_error ("workflow_front_matter_not_a_map", yaml.error_message)
 							else
 								set_error ("workflow_parse_error", yaml.error_message)
