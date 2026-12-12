@@ -13,17 +13,18 @@ operator surface. It is not a general distributed workflow engine or a hosted co
 
 | Area | Included |
 | --- | --- |
-| Workflow | Markdown plus native YAML front matter, typed defaults, strict prompt rendering, reload support |
+| Workflow | Markdown with EiffelStudio YAML front matter, typed defaults, strict prompt rendering, reload support |
 | Trackers | `github` for repository issues; `json_file` for local production/automation; `memory` for deterministic tests |
 | Execution | Per-issue local workspaces, lifecycle hooks, Codex app-server over stdio JSONL |
 | Policy | Active/terminal states, required labels, global/per-state concurrency, retry backoff |
 | Observability | Structured JSONL events with issue and session context; secret-looking fields redacted |
 
-The native YAML reader intentionally supports the workflow-oriented subset: indented maps and
-lists, inline `[]`/`{}`, quoted and plain scalars, booleans, null, decimal integers, comments, and
-literal/folded block strings with chomping. Anchors, aliases, tags, timestamps, floating-point
-coercion, complex keys, and multiline flow collections are not supported. The front-matter root
-must be a map and duplicate keys are rejected.
+Symphony uses the EiffelStudio YAML library to read workflow front matter. The document must
+be a mapping with unique string keys. Collections can use block or flow style, including
+multiline `[]` and `{}`. Literal and folded strings preserve YAML chomping for hook scripts.
+Only plain `true`, `false`, nulls and signed 64-bit decimal integers become typed values.
+Quoted values, dates, floating-point text and words such as `on` and `off` remain strings.
+Workflow values cannot use anchors, aliases or tags. Nesting is limited to 100 levels.
 
 ## Requirements
 
@@ -32,6 +33,7 @@ must be a map and duplicate keys are rejected.
   (`sudo apt install build-essential`), or Visual Studio C++ on Windows.
 - The EiffelStudio `base`, `time`, `process`, `thread`, and `testing` libraries, plus the bundled
   contributed `json` and `eel` libraries. `symphony.ecf` resolves them through `$ISE_LIBRARY`.
+- The [EiffelStudio YAML library](#yaml-library), with `SYMPHONY_YAML` set to the directory containing `yaml.ecf`.
 - Bash for the Ubuntu build and unit-test scripts, and Python 3 for the mock integration test.
   The Windows scripts use PowerShell 5.1 or PowerShell 7+.
 - `bash` for launching Codex. On Windows, Git for Windows is the usual provider; set
@@ -43,6 +45,30 @@ must be a map and duplicate keys are rejected.
   access to the selected repository through Git's credentials.
 
 ## Build and test
+
+### YAML library
+
+EiffelStudio 25.02 predates the contributed
+[YAML parser and generator](https://github.com/EiffelSoftware/es-libraries/tree/a293361e6d4a725ca339a483ecfe4ba173501ed9/Src/contrib/library/text/parser/yaml).
+To get the revision tested with Symphony, run these commands once from the repository root
+in PowerShell or Bash. The dependency stays in the ignored `.build` directory.
+
+```text
+git clone --filter=blob:none --sparse https://github.com/EiffelSoftware/es-libraries.git .build/es-libraries
+git -C .build/es-libraries sparse-checkout set Src/contrib/library/text/parser/yaml/library
+git -C .build/es-libraries checkout --detach a293361e6d4a725ca339a483ecfe4ba173501ed9
+```
+
+Set `SYMPHONY_YAML` in the shell that starts the compiler or EiffelStudio. If you already
+have the library, use its `library` directory in place of the path below.
+
+```powershell
+$env:SYMPHONY_YAML = (Resolve-Path .build/es-libraries/Src/contrib/library/text/parser/yaml/library).Path
+```
+
+```bash
+export SYMPHONY_YAML="$PWD/.build/es-libraries/Src/contrib/library/text/parser/yaml/library"
+```
 
 ### Ubuntu
 
@@ -118,7 +144,7 @@ failures, including native C compiler failures that some Eiffel driver versions 
 their exit code. The `tests` target can also be opened in EiffelStudio and run from the AutoTest
 tool.
 
-The harness currently runs 44 tests. GitHub coverage includes configuration invalidation, fresh ID
+The harness currently runs 45 tests. GitHub coverage includes configuration invalidation, fresh ID
 refreshes, multiple pages, pull-request exclusion, failure/recovery sequences, malformed and
 duplicate records, truncated output, and secret-name retention across adapter replacement. Queued CLI
 outcomes keep those tracker tests independent of GitHub credentials and network access. Separate
