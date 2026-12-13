@@ -1,10 +1,10 @@
 ---
-# Read-only GitHub Issues profile; see README.md for configuration and lifecycle.
-# Authenticate gh on the host; polling uses gh api --paginate --slurp.
+# GitHub Issues profile with host-side completion comments. See README.md.
+# Authenticate gh 2.48.0 or newer on the host; polling uses gh api --paginate --slurp.
 # GitHub uses native open/closed states. Eligible open issues can run again
 # while they retain every required label, including after a successful turn.
 # Remove the symphony label for review; preserve workspace results before closing.
-# Polling does not post comments, publish pull requests, or close issues.
+# Each successful attempt can add a comment. Disable comment_on_completion for read-only use.
 # --validate checks local configuration only; --once can start real Codex sessions.
 tracker:
   kind: github
@@ -12,6 +12,7 @@ tracker:
     repository: YOUR-OWNER/YOUR-REPO
     hostname: github.com
     request_timeout_ms: 30000
+    comment_on_completion: true
   required_labels: [symphony]
   active_states: [open]
   terminal_states: [closed]
@@ -63,7 +64,9 @@ Labels: {{ issue.labels | json }}
 
 Review the issue and repository instructions before editing. The checkout is in the repository
 subdirectory of the current issue workspace; make changes and run checks there. Make the smallest
-coherent change that satisfies the issue and run the most relevant available checks. Summarize the
-files changed, verification performed, and any remaining blocker.
-Do not claim the issue is complete when verification failed. Leave GitHub comments, issue closure,
-and pull-request publication to the operator.
+coherent change that satisfies the issue and run the most relevant available checks.
+
+Write a concise final answer suitable for a comment on this issue. Summarize the changes, checks
+and their results, and any remaining blockers. Exclude credentials, private data and raw logs.
+Do not claim success if verification failed. Symphony handles the comment on the host. Do not
+post comments, change issue state or labels, or publish pull requests yourself.

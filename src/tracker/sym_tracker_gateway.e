@@ -113,6 +113,22 @@ feature -- Reads
 				create {SYM_ERROR}.make ("tracker_request", "Unexpected tracker adapter failure"))
 		end
 
+feature -- Completion
+
+	report_completion (a_config: SYM_CONFIG; a_issue: SYM_ISSUE; a_text: STRING_32)
+			-- Serialize with reads and adapter replacement.
+		local
+			locked: BOOLEAN
+		do
+			mutex.lock
+			locked := True
+			adapter.report_completion (a_config, a_issue, a_text)
+			mutex.unlock
+			locked := False
+		rescue
+			if locked then mutex.unlock end
+		end
+
 feature {NONE} -- Implementation
 
 	retain_secret_names (a_names: ITERABLE [STRING_32])

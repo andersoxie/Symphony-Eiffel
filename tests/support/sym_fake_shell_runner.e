@@ -36,6 +36,9 @@ feature -- Observation
 
 	arguments: ARRAYED_LIST [STRING_32]
 
+	body_file: detachable RAW_FILE
+			-- Closed file with the bytes seen by the simulated --body-file command.
+
 	cwd: PATH
 
 	timeouts: ARRAYED_LIST [INTEGER_64]
@@ -73,17 +76,26 @@ feature -- Queued outcomes
 feature -- Execution
 
 	run (a_executable: READABLE_STRING_GENERAL; a_arguments: ITERABLE [READABLE_STRING_GENERAL]; a_cwd: PATH; a_timeout_ms: INTEGER_64)
+		local
+			file: RAW_FILE
 		do
 			call_count := call_count + 1
-			if attached next_exception as failure then
-				next_exception := Void
-				failure.raise
-			end
 			executable := a_executable.to_string_32.twin
 			create arguments.make (10)
 			across a_arguments as c loop arguments.extend (c.item.to_string_32.twin) end
 			cwd := a_cwd
 			timeouts.extend (a_timeout_ms)
+			body_file := Void
+			if arguments.count >= 2 and then arguments [arguments.count - 1].same_string ("--body-file") then
+				create file.make_open_read (arguments.last)
+				file.read_stream (file.count)
+				file.close
+				body_file := file
+			end
+			if attached next_exception as failure then
+				next_exception := Void
+				failure.raise
+			end
 			last_output_truncated := False
 			if results.is_empty then
 				create last_result.make (False, False, -1, "", "No queued fake process outcome")

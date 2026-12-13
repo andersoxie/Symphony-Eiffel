@@ -14,7 +14,8 @@ feature {NONE} -- Initialization
 	make_success (
 		a_message, a_session_id: READABLE_STRING_GENERAL;
 		a_turn_count: INTEGER;
-		a_latest_issue: detachable SYM_ISSUE
+		a_latest_issue: detachable SYM_ISSUE;
+		a_final_answer: detachable STRING_32
 	)
 			-- Successful normal worker exit.
 		require
@@ -22,6 +23,7 @@ feature {NONE} -- Initialization
 		do
 			initialize (True, False, False, Void, a_message, a_session_id,
 				a_turn_count, a_latest_issue)
+			final_answer := a_final_answer
 		ensure
 			successful: is_success
 			not_retryable: not should_retry
@@ -132,6 +134,9 @@ feature -- Details
 	error: detachable SYM_ERROR
 
 	message: STRING_32
+
+	final_answer: detachable STRING_32
+			-- Optional report for the tracker. Never include it in the logged status message.
 
 	session_id: STRING_32
 			-- Last observed `<thread_id>-<turn_id>', empty before the first turn starts.

@@ -71,6 +71,10 @@ feature -- Configuration lifecycle
 			p.replace (create {JSON_NUMBER}.make_real (0.5), "request_timeout_ms")
 			tracker.validate_config (config (p, "open", "closed"))
 			assert ("fractional timeout rejected", tracker.last_error /= Void)
+			p := provider ("Owner/Repo")
+			p.put_string ("true", "comment_on_completion")
+			tracker.validate_config (config (p, "open", "closed"))
+			assert ("comment opt-in must be boolean", tracker.last_error /= Void)
 			tracker.validate_config (config (provider ("Owner/Repo"), "Todo", "closed"))
 			assert ("unsupported active state rejected", tracker.last_error /= Void)
 			tracker.validate_config (config (provider ("Owner/Repo"), "open", "Done"))
@@ -81,6 +85,90 @@ feature -- Configuration lifecycle
 			p.put_integer (2_147_483_647, "request_timeout_ms")
 			tracker.validate_config (config (p, " OPEN ", "CLOSED"))
 			assert ("process max and normalized states accepted", tracker.last_error = Void)
+		end
+
+feature -- Completion comments
+
+	test_comment_requires_opt_in_across_reloads
+		local
+			runner: SYM_FAKE_SHELL_RUNNER
+			tracker, replacement: SYM_GITHUB_TRACKER
+			gateway: SYM_TRACKER_GATEWAY
+			p: JSON_OBJECT
+			original, enabled: SYM_CONFIG
+			issue: SYM_ISSUE
+		do
+			create runner.make
+			create tracker.make_with_runner (runner)
+			p := provider ("Owner/Repo")
+			original := config (p, "open", "closed")
+			tracker.validate_config (original)
+			create gateway.make (tracker)
+			runner.enqueue_success (snapshot (<<page (<<record (101, 42, "open")>>)>>))
+			issue := gateway.fetch_issues_by_states (strings (<<"open">>)).issues.first
+			gateway.report_completion (original, issue, "default")
+			p.put_boolean (True, "comment_on_completion")
+			enabled := config (p, "open", "closed")
+			create replacement.make_with_runner (runner)
+			replacement.validate_config (enabled)
+			gateway.replace_adapter (replacement)
+			gateway.report_completion (original, issue, "dispatched before opt-in")
+			gateway.report_completion (enabled, issue, " %N ")
+			p.replace_with_string ("Other/Repo", "repository")
+			replacement.validate_config (config (p, "open", "closed"))
+			gateway.report_completion (enabled, issue, "different repository")
+			p.replace_with_string ("Owner/Repo", "repository")
+			p.replace_with_boolean (False, "comment_on_completion")
+			replacement.validate_config (config (p, "open", "closed"))
+			gateway.report_completion (enabled, issue, "finished after opt-out")
+			assert ("only the original read ran", runner.call_count = 1)
+		end
+
+	test_comment_failure_cleanup_and_recovery
+		local
+			runner: SYM_FAKE_SHELL_RUNNER
+			tracker: SYM_GITHUB_TRACKER
+			gateway: SYM_TRACKER_GATEWAY
+			p, source: JSON_OBJECT
+			c: SYM_CONFIG
+			issue: SYM_ISSUE
+			answer: STRING_32
+		do
+			create runner.make
+			create tracker.make_with_runner (runner)
+			p := provider ("Owner/Repo")
+			p.put_string ("GitHub.Example.Com", "hostname")
+			p.put_boolean (True, "comment_on_completion")
+			p.put_integer (12_345, "request_timeout_ms")
+			c := config (p, "open", "closed")
+			tracker.validate_config (c)
+			create gateway.make (tracker)
+			source := record (101, 42, "open")
+			source.put_string ("https://github.com/other/repo/issues/9", "html_url")
+			runner.enqueue_success (snapshot (<<page (<<source>>)>>))
+			issue := gateway.fetch_issues_by_states (strings (<<"open">>)).issues.first
+			runner.enqueue (create {SYM_PROCESS_RESULT}.make (True, False, 1, "", "private CLI error"))
+			gateway.report_completion (c, issue, "first")
+			assert ("nonzero exit removes body", attached runner.body_file as failed and then not failed.exists)
+			runner.raise_on_next_run (create {DEVELOPER_EXCEPTION})
+			gateway.report_completion (c, issue, "second")
+			assert ("exception removes new body", attached runner.body_file as raised and then
+				raised.last_string.same_string ("second") and then not raised.exists)
+			assert ("failed comments preserve read", tracker.last_error = Void and then tracker.last_issues.first = issue)
+
+			answer := {STRING_32} "## Result %/9731/%N%N--repo other/repo $(echo) %"quoted%""
+			runner.enqueue_success ("")
+			gateway.report_completion (c, issue, answer)
+			assert ("one call per report", runner.call_count = 4 and runner.pending_count = 0)
+			assert ("configured host command", runner.executable.same_string ("gh") and then
+				runner.cwd.is_equal (c.workflow_path.parent) and then runner.timeouts.last = 12_345)
+			assert ("target uses decoded issue and configured repository", runner.arguments.count = 7 and then
+				runner.arguments [1].same_string ("issue") and then runner.arguments [2].same_string ("comment") and then
+				runner.arguments [3].same_string ("42") and then runner.arguments [4].same_string ("--repo") and then
+				runner.arguments [5].same_string ("github.example.com/owner/repo") and then runner.arguments [6].same_string ("--body-file"))
+			assert ("fresh UTF-8 body removed after success", attached runner.body_file as sent and then
+				sent.path.is_absolute and then sent.last_string.same_string ({UTF_CONVERTER}.utf_32_string_to_utf_8_string_8 (answer)) and then
+				not sent.exists)
 		end
 
 feature -- Snapshot lifecycle

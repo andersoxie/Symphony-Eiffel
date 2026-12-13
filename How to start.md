@@ -5,10 +5,10 @@ Use Symphony as a **task queue for Codex**:
 `GitHub Issues or issues.json → Symphony → separate workspace per issue → Codex edits and tests files`
 
 From the repository root, [WORKFLOW.md](WORKFLOW.md) runs Symphony on its own GitHub issues.
-The tracker reads issues. Separate Windows hooks can push commits and open draft PRs.
+Windows hooks can push commits and open draft PRs.
 See the [Windows execution example](README.md#run-symphony-on-itself-windows) for setup.
-For a first run without publication, pass the [local JSON demo](examples/WORKFLOW.md) or
-the [generic GitHub workflow](examples/github/WORKFLOW.md) explicitly.
+For a first run without publication, pass the [local JSON demo](examples/WORKFLOW.md) explicitly.
+The [generic GitHub workflow](examples/github/WORKFLOW.md) posts the final answer as an issue comment.
 
 ## Quick start
 
@@ -95,10 +95,14 @@ tracker:
     repository: YOUR-OWNER/YOUR-REPO
     hostname: github.com
     request_timeout_ms: 30000
+    comment_on_completion: true
   required_labels: [symphony]
   active_states: [open]
   terminal_states: [closed]
 ```
+
+Give the host permission to write issue comments, or set `comment_on_completion: false` for
+read-only access. Each successful attempt can add a new comment visible to issue readers.
 
 Create or select an open issue with the `symphony` label, a clear description, and acceptance
 criteria. Review the workflow's hooks and prompt, then run it with `--validate` followed by
@@ -138,7 +142,7 @@ is suitable for review without making it terminal.
 
 When ready, omit `--once` to poll continuously. An issue that remains eligible can run repeatedly,
 even after a successful attempt. `max_turns` limits one worker attempt. The demo and generic GitHub
-example leave publication to the operator. With the default workflow, check the draft PR and
+example leave PR creation to the operator. With the default workflow, check the draft PR and
 the hook results before closing the issue.
 
 ## Svensk arbetsguide
@@ -154,7 +158,7 @@ Symphony sköter körningarna och du granskar resultatet.
 | Arbetsinstruktioner | `WORKFLOW.md` innehåller körinställningar och instruktionen som Codex får tillsammans med ärendet. |
 | Arbetskatalog | Varje ärende får en separat, tillfällig arbetskatalog. En hook kan klona projektets Git-repo i en underkatalog. |
 | Utförande | Symphony startar en separat installerad och autentiserad Codex CLI genom `codex app-server` och hanterar samtidighet och återförsök. |
-| Uppföljning | Strukturerade JSONL-loggar visar körningarna. Du eller en extern integration sköter ärendestatus, kommentarer och PR-publicering. |
+| Uppföljning | Strukturerade JSONL-loggar visar körningarna. GitHub-exemplet publicerar Codex slutsvar som en kommentar i ärendet. |
 
 Eiffel är orkestratorns implementationsspråk. Uppdragen kan även gälla exempelvis C#/.NET eller
 Python, om projektets bygg- och testverktyg finns på kördatorn. Jira och Linear har ännu inga
@@ -271,7 +275,8 @@ Kör sedan:
 
 ### 5. Överlämna till granskning innan ärendet avslutas
 
-Båda produktionsadaptrarna är skrivskyddade ur Symphonys perspektiv. En avslutad Codex-körning
+GitHub-exemplet kräver skrivrättighet för att kommentera ärenden. Sätt
+`tracker.provider.comment_on_completion` till `false` för enbart läsning. En avslutad körning
 ändrar inte ärendets status. I kontinuerlig drift kan ett ärende som fortfarande är valbart
 köras igen, även efter ett lyckat försök. `max_turns` begränsar ett enskilt arbetsförsök.
 
@@ -292,7 +297,7 @@ finns i arbetskatalogen räcker inte; kopiera resultatet eller pusha det till et
 Standardflödets PowerShell-skript kan publicera en verifierad ändring som en PR kopplad till
 ärendet. Kontrollera om `workspace_hook_failed` finns i loggen även när arbetet avslutats med
 `worker_completed`. Ta bort etiketten `symphony` under granskningen. Den inbyggda adaptern
-läser bara ärenden.
+ändrar inte ärendets status.
 
 För Jira behövs fortfarande en separat adapter eller en integration som exporterar ärenden till
 JSON-kön. En sådan integration behöver även hantera överlämning till granskning och säkra

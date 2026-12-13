@@ -51,6 +51,9 @@ feature -- Session state
 
 	turn_count: INTEGER
 
+	final_answer: detachable STRING_32
+			-- Answer from the last successful turn, kept separate from log events.
+
 	last_error: detachable SYM_ERROR
 
 	last_event: detachable SYM_AGENT_EVENT
@@ -89,6 +92,7 @@ feature -- Lifecycle
 			request, params, capabilities, client_info: JSON_OBJECT
 		do
 			last_error := Void
+			final_answer := Void
 			transport.start (a_config.codex_command, a_workspace.path, a_config.workspace_root, a_secret_names)
 			if attached transport.last_error as e then
 				fail ("startup_failed", e)
@@ -150,6 +154,7 @@ feature -- Turns
 			input: JSON_ARRAY
 		do
 			last_error := Void
+			final_answer := Void
 			if not is_started then
 				create last_error.make ("codex_session_error", "Cannot start a turn before the session handshake")
 			else
@@ -279,7 +284,9 @@ feature {NONE} -- Streaming
 		local
 			done: BOOLEAN
 			method: detachable STRING_32
+			answer: SYM_TURN_ANSWER
 		do
+			create answer.make (thread_id, turn_id)
 			from until done loop
 				transport.next_message (a_config.turn_timeout_ms)
 				if attached transport.last_error as e then
@@ -291,6 +298,7 @@ feature {NONE} -- Streaming
 					if attached method as name and then name.same_string ("turn/completed") then
 						if is_active_turn_notification (m, name) then
 							if turn_completed_successfully (m) then
+								final_answer := answer.text
 								emit ("turn_completed", Void)
 							else
 								create last_error.make ("codex_turn_failed", "turn/completed reported a non-completed status")
@@ -305,6 +313,9 @@ feature {NONE} -- Streaming
 							done := True
 						end
 					else
+						if attached method as name and then name.same_string ("item/completed") and then not has_request_id (m) then
+							answer.record_item (m)
+						end
 						handle_async_message (m, a_config)
 						if last_error /= Void then done := True end
 					end

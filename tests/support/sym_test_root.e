@@ -22,6 +22,7 @@ feature {NONE} -- Initialization
 			core.test_sha_256
 			core.test_workspace_key_collision_resistance
 			core.test_jsonl_complete_line_limit
+			core.test_turn_answer_selection
 			core.test_rescued_exception_logging
 			core.test_log_json_escaped_unicode
 			core.test_runner_logs_hook_callback_exception
@@ -53,6 +54,8 @@ feature {NONE} -- Initialization
 			create github
 			github.test_configuration_invalidates_previous_source
 			github.test_configuration_boundaries
+			github.test_comment_requires_opt_in_across_reloads
+			github.test_comment_failure_cleanup_and_recovery
 			github.test_paginated_snapshot_and_process_arguments
 			github.test_refresh_failure_empty_recovery_and_missing_issue
 			github.test_transport_and_payload_failures_are_atomic
@@ -74,7 +77,7 @@ feature {NONE} -- Initialization
 			create gateway
 			gateway.test_secret_names_survive_adapter_replacements
 
-			io.put_string ("44 Eiffel tests passed.%N")
+			io.put_string ("47 Eiffel tests passed.%N")
 		end
 
 end
