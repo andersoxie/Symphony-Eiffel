@@ -466,8 +466,11 @@ body is the prompt template. Unknown top-level YAML keys are ignored for forward
 | `codex.stall_timeout_ms` | `300000` | Inactivity threshold used by the host policy; non-positive disables stall detection |
 
 Hook scripts run in the issue workspace. Ubuntu uses `sh -lc` and Windows uses noninteractive
-Windows PowerShell. Keep cross-platform hooks to commands available in both shells, or maintain a
-platform-specific workflow.
+Windows PowerShell. `SYMPHONY_WORKFLOW_DIR` points to the directory containing the selected
+workflow, so hooks can load scripts from the host checkout. `SYMPHONY_RUN_SUCCEEDED` is `1`
+only when `after_run` starts after a successful, uncancelled attempt whose refreshed issue
+is still active and dispatchable with the required labels. All other hooks receive `0`.
+The value describes the attempt at hook launch. It does not certify the agent's tests.
 
 ### Prompt syntax
 

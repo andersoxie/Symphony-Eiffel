@@ -105,7 +105,7 @@ feature -- Lifecycle
 								if safety.is_existing_workspace_directory (a_config.workspace_root, path) then issue_dir.recursive_delete end
 							else
 								emit_hook_event ("after_create", "started", Void)
-								shell.run_hook (hook, path, a_config.hook_timeout_ms)
+								shell.run_workflow_hook (hook, path, a_config, False)
 								if shell.last_result.is_success and then safety.is_existing_workspace_directory (a_config.workspace_root, path) then
 									if clear_incomplete (path) then
 										create workspace.make (path, key, True)
@@ -155,7 +155,7 @@ feature -- Lifecycle
 				set_error ("workspace_path_escape", "Workspace became a symbolic link or moved outside the configured root")
 			elseif attached a_config.before_run_hook as hook and then not strings.is_blank (hook) then
 				emit_hook_event ("before_run", "started", Void)
-				shell.run_hook (hook, a_workspace.path, a_config.hook_timeout_ms)
+				shell.run_workflow_hook (hook, a_workspace.path, a_config, False)
 				Result := shell.last_result.is_success and then safety.is_existing_workspace_directory (a_config.workspace_root, a_workspace.path)
 				if not shell.last_result.is_success then
 					set_hook_error ("before_run", shell.last_result)
@@ -169,7 +169,7 @@ feature -- Lifecycle
 			warning_cleared: warning = Void
 		end
 
-	run_after_run (a_workspace: SYM_WORKSPACE; a_config: SYM_CONFIG)
+	run_after_run (a_workspace: SYM_WORKSPACE; a_config: SYM_CONFIG; a_succeeded: BOOLEAN)
 			-- Best effort by contract.
 		require
 			config_valid: a_config.is_valid
@@ -178,7 +178,7 @@ feature -- Lifecycle
 			if attached a_config.after_run_hook as hook and then not strings.is_blank (hook) then
 				if safety.is_existing_workspace_directory (a_config.workspace_root, a_workspace.path) then
 					emit_hook_event ("after_run", "started", Void)
-					shell.run_hook (hook, a_workspace.path, a_config.hook_timeout_ms)
+					shell.run_workflow_hook (hook, a_workspace.path, a_config, a_succeeded)
 					if not shell.last_result.is_success then
 						set_hook_warning ("after_run", shell.last_result)
 						emit_hook_event ("after_run", "failed", warning)
@@ -213,7 +213,7 @@ feature -- Lifecycle
 					else
 						if attached a_config.before_remove_hook as hook and then not strings.is_blank (hook) then
 							emit_hook_event ("before_remove", "started", Void)
-							shell.run_hook (hook, path, a_config.hook_timeout_ms)
+							shell.run_workflow_hook (hook, path, a_config, False)
 							if not shell.last_result.is_success then
 								set_hook_warning ("before_remove", shell.last_result)
 								emit_hook_event ("before_remove", "failed", warning)
