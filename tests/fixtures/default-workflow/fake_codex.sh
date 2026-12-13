@@ -1,0 +1,28 @@
+#!/usr/bin/env bash
+set -eu
+
+# Exercise the real workflow's Bash expansion, including installations under Program Files.
+[[ ${!#} == "shell_environment_policy.set.SYMPHONY_BASH=$(cygpath -m "${SYMPHONY_BASH:-$BASH}")" ]]
+while IFS= read -r line; do
+  case "$line" in
+    *'"method":"initialize"'*)
+      echo '{"id":1,"result":{"serverInfo":{"name":"offline","version":"mock"}}}' ;;
+    *'"method":"thread/start"'*)
+      echo '{"id":2,"result":{"thread":{"id":"offline"}}}' ;;
+    *'"method":"turn/start"'*)
+      [[ "$line" == *'symphony-eiffel#37'* && "$line" == *'.symphony-publish.json'* ]]
+      echo '{"id":3,"result":{"turn":{"id":"one"}}}'
+      status=completed
+      if [[ $MOCK_RUN != retry ]]; then
+        echo "$MOCK_RUN" > repository/selected.txt
+        echo 'leave this local' > repository/unrelated.txt
+        printf '{"attempt":"%s","files":["selected.txt"],"title":"Fix issue","summary":"Updated file","tests":"Passed"}' \
+          "$(<repository/.git/symphony-attempt)" > .symphony-publish.json
+        if [[ $MOCK_RUN == failed ]]; then status=failed; fi
+        if [[ $MOCK_RUN == unlabelled ]]; then
+          sed -i 's/\["symphony"\]/[]/' ../../issues.json
+        fi
+      fi
+      printf '{"method":"turn/completed","params":{"threadId":"offline","turn":{"id":"one","status":"%s"}}}\n' "$status" ;;
+  esac
+done
