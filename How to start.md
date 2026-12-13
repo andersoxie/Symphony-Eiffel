@@ -6,8 +6,8 @@ Use Symphony as a **task queue for Codex**:
 
 [WORKFLOW.md](examples/WORKFLOW.md) defines configuration and agent instructions. Use the
 [local JSON demo](examples/issues.json) for a first run, then the
-[GitHub Issues workflow](examples/github/WORKFLOW.md) for repository tasks. Both trackers are
-read-only from Symphony's perspective.
+[GitHub Issues workflow](examples/github/WORKFLOW.md) for repository tasks. The local queue is
+read-only. The GitHub example posts the final Codex answer as an issue comment.
 
 ## Quick start
 
@@ -94,10 +94,14 @@ tracker:
     repository: YOUR-OWNER/YOUR-REPO
     hostname: github.com
     request_timeout_ms: 30000
+    comment_on_completion: true
   required_labels: [symphony]
   active_states: [open]
   terminal_states: [closed]
 ```
+
+Give the host permission to write issue comments, or set `comment_on_completion: false` for
+read-only access. Each successful attempt can add a new comment visible to issue readers.
 
 Create or select an open issue with the `symphony` label, a clear description, and acceptance
 criteria. Review the workflow's hooks and prompt, then run it with `--validate` followed by
@@ -137,8 +141,7 @@ is suitable for review without making it terminal.
 
 When ready, omit `--once` to poll continuously. An issue that remains eligible can run repeatedly,
 even after a successful attempt. `max_turns` limits one worker attempt, not the issue's total
-lifetime. Symphony does not automatically change issue states, post comments, or publish PRs.
-Handle those actions manually or through a separately configured workflow.
+lifetime. Symphony leaves issue states and PR publication to the operator.
 
 ## Svensk arbetsguide
 
@@ -153,7 +156,7 @@ Symphony sköter körningarna och du granskar resultatet.
 | Arbetsinstruktioner | `WORKFLOW.md` innehåller körinställningar och instruktionen som Codex får tillsammans med ärendet. |
 | Arbetskatalog | Varje ärende får en separat, tillfällig arbetskatalog. En hook kan klona projektets Git-repo i en underkatalog. |
 | Utförande | Symphony startar en separat installerad och autentiserad Codex CLI genom `codex app-server` och hanterar samtidighet och återförsök. |
-| Uppföljning | Strukturerade JSONL-loggar visar körningarna. Du eller en extern integration sköter ärendestatus, kommentarer och PR-publicering. |
+| Uppföljning | Strukturerade JSONL-loggar visar körningarna. GitHub-exemplet publicerar Codex slutsvar som en kommentar i ärendet. |
 
 Eiffel är orkestratorns implementationsspråk. Uppdragen kan även gälla exempelvis C#/.NET eller
 Python, om projektets bygg- och testverktyg finns på kördatorn. Jira och Linear har ännu inga
@@ -264,7 +267,8 @@ Kör sedan:
 
 ### 5. Överlämna till granskning innan ärendet avslutas
 
-Båda produktionsadaptrarna är skrivskyddade ur Symphonys perspektiv. En avslutad Codex-körning
+GitHub-exemplet kräver skrivrättighet för att kommentera ärenden. Sätt
+`tracker.provider.comment_on_completion` till `false` för enbart läsning. En avslutad körning
 ändrar inte ärendets status. I kontinuerlig drift kan ett ärende som fortfarande är valbart
 köras igen, även efter ett lyckat försök. `max_turns` begränsar ett enskilt arbetsförsök.
 
@@ -284,8 +288,8 @@ finns i arbetskatalogen räcker inte; kopiera resultatet eller pusha det till et
 
 GitHub Issues kan nu vara den direkta uppdragskällan. Nästa integrationssteg kan vara en separat,
 uttryckligt konfigurerad återrapportering som bevarar resultat, länkar en PR till rätt ärende och
-stoppar fortsatt körning under granskning. Den inbyggda adaptern skriver inte kommentarer,
-ändrar inte status och publicerar inte PR:er.
+stoppar fortsatt körning under granskning. Den inbyggda adaptern ändrar inte status och
+publicerar inte PR:er.
 
 För Jira behövs fortfarande en separat adapter eller en integration som exporterar ärenden till
 JSON-kön. En sådan integration behöver även hantera överlämning till granskning och säkra

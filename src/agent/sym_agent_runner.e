@@ -269,19 +269,19 @@ feature {NONE} -- Turn loop
 							refreshed_issue := issue_by_id (refresh.issues, a_issue.id)
 							if not attached refreshed_issue as latest then
 								create Result.make_success ("Issue was not returned by the tracker refresh",
-									session_id_for (a_client), a_client.turn_count, Void)
+									session_id_for (a_client), a_client.turn_count, Void, Void)
 							elseif a_config.is_terminal_state (latest.state) then
 								create Result.make_terminal ("Issue reached a terminal state",
 									session_id_for (a_client), a_client.turn_count, latest)
 							elseif not a_config.is_active_state (latest.state) then
 								create Result.make_success ("Issue is no longer in an active state",
-									session_id_for (a_client), a_client.turn_count, latest)
+									session_id_for (a_client), a_client.turn_count, latest, Void)
 							elseif not is_routable (latest, a_config) then
 								create Result.make_success (routability_message (latest, a_config),
-									session_id_for (a_client), a_client.turn_count, latest)
+									session_id_for (a_client), a_client.turn_count, latest, Void)
 							elseif turn_number >= a_config.max_turns then
 								create Result.make_success ("Maximum turns reached while the issue remains active",
-									session_id_for (a_client), a_client.turn_count, latest)
+									session_id_for (a_client), a_client.turn_count, latest, a_client.final_answer)
 							else
 								current_issue := latest
 								turn_number := turn_number + 1

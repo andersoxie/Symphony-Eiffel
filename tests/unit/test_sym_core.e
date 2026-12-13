@@ -37,6 +37,8 @@ feature -- Hash/path tests
 			end
 		end
 
+feature -- App-server messages
+
 	test_jsonl_complete_line_limit
 		local
 			inbox: SYM_JSONL_INBOX
@@ -48,6 +50,56 @@ feature -- Hash/path tests
 			inbox.append_stdout (oversized)
 			assert ("complete oversized line rejected", inbox.has_overflowed)
 			assert ("oversized line not queued", inbox.next_line = Void)
+		end
+
+	test_turn_answer_selection
+		local
+			answer: SYM_TURN_ANSWER
+			notification, params, item, moderation, display: JSON_OBJECT
+		do
+			create answer.make ("main", "second")
+			create notification.make_empty
+			create params.make_empty
+			create item.make_empty
+			notification.put (params, "params")
+			params.put_string ("main", "threadId")
+			params.put_string ("second", "turnId")
+			params.put (item, "item")
+			item.put_string ("agentMessage", "type")
+			item.put_string ("legacy", "text")
+			answer.record_item (notification)
+			assert ("legacy message accepted", attached answer.text as legacy and then legacy.same_string ("legacy"))
+			item.put_string ("final_answer", "phase")
+			item.replace_with_string ("result", "text")
+			answer.record_item (notification)
+
+			item.replace_with_string ("unrelated", "text")
+			params.replace_with_string ("helper", "threadId")
+			answer.record_item (notification)
+			params.replace_with_string ("main", "threadId")
+			params.replace_with_string ("first", "turnId")
+			answer.record_item (notification)
+			params.replace_with_string ("second", "turnId")
+			item.replace_with_string ("commandExecution", "type")
+			answer.record_item (notification)
+			item.replace_with_string ("agentMessage", "type")
+			item.put_string ("async", "delivery")
+			answer.record_item (notification)
+			item.replace (Void, "delivery")
+			item.replace_with_string ("commentary", "phase")
+			answer.record_item (notification)
+			item.replace (Void, "phase")
+			answer.record_item (notification)
+			assert ("only active final answer retained", attached answer.text as text and then text.same_string ("result"))
+
+			create moderation.make_empty
+			create display.make_empty
+			display.put_string ("hide", "mode")
+			moderation.put (display, "display")
+			item.put (moderation, "moderation")
+			item.replace_with_string ("final_answer", "phase")
+			answer.record_item (notification)
+			assert ("hidden answer invalidates previous text", answer.text = Void)
 		end
 
 feature -- Observability tests

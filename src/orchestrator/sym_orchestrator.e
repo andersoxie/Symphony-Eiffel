@@ -354,6 +354,14 @@ feature {NONE} -- Worker completion
 					claimed.remove (a_issue_id)
 					if finished.is_failure then logger.error ("worker_terminal_cleanup_failed", finished.message, context) else logger.info ("worker_terminal", finished.message, context) end
 				elseif finished.is_success then
+					-- Report only after joining a normally completed worker for the same issue.
+					if attached finished.final_answer as answer and then attached finished.latest_issue as latest and then
+						latest.identifier.same_string (a_entry.workspace_identifier) and then
+						attached effective_config as current_config and then policy.is_candidate (latest, current_config) and then
+						attached tracker as gateway
+					then
+						gateway.report_completion (a_entry.config, latest, answer)
+					end
 					completed.force (True, a_issue_id)
 					if a_schedule_retries and attached effective_config as config then
 						schedule_continuation_retry (a_issue_id, a_entry.issue.identifier,

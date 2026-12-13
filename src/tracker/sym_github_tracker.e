@@ -1,5 +1,5 @@
 note
-	description: "Read-only GitHub Issues tracker using the authenticated GitHub CLI."
+	description: "GitHub Issues polling and optional completion comments through the host GitHub CLI."
 
 class
 	SYM_GITHUB_TRACKER
@@ -7,7 +7,8 @@ class
 inherit
 	SYM_TRACKER_ADAPTER
 		redefine
-			secret_environment_names
+			secret_environment_names,
+			report_completion
 		end
 
 create
@@ -73,6 +74,7 @@ feature -- Configuration
 		do
 			-- Revalidation invalidates the old source even when the new config fails.
 			is_configured := False
+			comment_on_completion := False
 			last_error := Void
 			last_issues.wipe_out
 			create repository.make_empty
@@ -104,10 +106,16 @@ feature -- Configuration
 						invalid_config ("GitHub provider.request_timeout_ms must be an integer from 1 through 2147483647")
 					end
 				end
+				if provider.has_key ("comment_on_completion") and then
+					not attached {JSON_BOOLEAN} provider.item ("comment_on_completion")
+				then
+					invalid_config ("GitHub provider.comment_on_completion must be a boolean")
+				end
 				if not supported_states (a_config.active_states) or else not supported_states (a_config.terminal_states) then
 					invalid_config ("GitHub tracker states must use open or closed")
 				end
 				if last_error = Void then
+					comment_on_completion := json.boolean (provider, "comment_on_completion", False)
 					request_directory := a_config.workflow_path.parent
 					is_configured := True
 				end
@@ -135,7 +143,83 @@ feature -- Reads
 			if not a_ids.is_empty then read_and_filter (Void, a_ids) end
 		end
 
+feature -- Completion
+
+	report_completion (a_config: SYM_CONFIG; a_issue: SYM_ISSUE; a_text: STRING_32)
+			-- Both the dispatch workflow and the current adapter must allow comments.
+			-- Use only the decoded issue number and validated host/repo, never html_url.
+		local
+			context: SYM_LOG_CONTEXT
+			failed: BOOLEAN
+		do
+			if not failed and then is_configured and then comment_on_completion and then
+				a_config.tracker_kind.is_case_insensitive_equal (kind) and then
+				json.boolean (a_config.tracker_provider, "comment_on_completion", False) and then
+				attached a_issue.native_ref as ref and then
+				attached json.string (ref, "hostname") as host and then hostname.same_string (host) and then
+				attached json.string (ref, "repository") as repo and then repository.same_string (repo) and then
+				attached json.integer_64 (ref, "number") as number and then number.item > 0 and then
+				a_issue.identifier.same_string (hostname + "/" + repository + "#" + number.item.out) and then
+				not strings.is_blank (a_text)
+			then
+				create context.make_with_values (a_issue.id, a_issue.identifier, Void)
+				if post_comment (number.item, a_text) then
+					runner.logger.info ("github_comment_posted", "Posted the Codex final answer", context)
+				else
+					runner.logger.warning ("github_comment_failed", "Could not post the Codex final answer", context)
+				end
+			end
+		rescue
+			runner.logger.error_last_exception_type ("github_comment_failed")
+			failed := True
+			retry
+		end
+
 feature {NONE} -- Requests and atomic snapshots
+
+	post_comment (a_number: INTEGER_64; a_text: STRING_32): BOOLEAN
+			-- Keep the answer out of command lines and the agent's reusable checkout.
+		local
+			body: RAW_FILE
+			args: ARRAYED_LIST [READABLE_STRING_GENERAL]
+			environment: EXECUTION_ENVIRONMENT
+		do
+			create environment
+			if attached environment.temporary_directory_path as temp then
+				create body.make_open_temporary_with_prefix (temp.extended ("symphony-comment-").name)
+				body.put_string (strings.utf_8 (a_text))
+				body.flush
+				body.close
+				create args.make (7)
+				args.extend ("issue")
+				args.extend ("comment")
+				args.extend (a_number.out)
+				args.extend ("--repo")
+				args.extend (hostname + "/" + repository)
+				args.extend ("--body-file")
+				args.extend (body.path.absolute_path.name)
+				runner.run ("gh", args, request_directory, request_timeout_ms)
+				Result := runner.last_result.is_success
+				remove_comment_body (body)
+			end
+		rescue
+			if attached body as file then remove_comment_body (file) end
+		end
+
+	remove_comment_body (a_file: RAW_FILE)
+			-- A cleanup failure cannot undo an already posted comment.
+		local
+			failed: BOOLEAN
+		do
+			if not failed then
+				if not a_file.is_closed then a_file.close end
+				if a_file.path_exists then a_file.delete end
+			end
+		rescue
+			runner.logger.error_last_exception_type ("github_comment_cleanup_failed")
+			failed := True
+			retry
+		end
 
 	read_and_filter (a_states, a_ids: detachable LIST [STRING_32])
 		local
@@ -316,6 +400,8 @@ feature {NONE} -- Validation and filtering
 feature {NONE} -- Storage
 
 	is_configured: BOOLEAN
+
+	comment_on_completion: BOOLEAN
 
 	request_directory: PATH
 

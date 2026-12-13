@@ -118,11 +118,12 @@ failures, including native C compiler failures that some Eiffel driver versions 
 their exit code. The `tests` target can also be opened in EiffelStudio and run from the AutoTest
 tool.
 
-The harness currently runs 44 tests. GitHub coverage includes configuration invalidation, fresh ID
-refreshes, multiple pages, pull-request exclusion, failure/recovery sequences, malformed and
-duplicate records, truncated output, and secret-name retention across adapter replacement. Queued CLI
-outcomes keep those tracker tests independent of GitHub credentials and network access. Separate
-real-process checks verify larger output capture, overflow reset, timeout, child exit, and reuse.
+The harness currently runs 47 tests. GitHub coverage includes completion comments, configuration
+invalidation, fresh ID refreshes, multiple pages, pull-request exclusion, failure and recovery,
+malformed and duplicate records, truncated output, and secret-name retention across adapter
+replacement. Queued CLI outcomes keep those tracker tests independent of GitHub credentials and
+network access. Separate real-process checks verify larger output capture, overflow reset,
+timeout, child exit, and reuse.
 
 The credential-free integration test verifies two continuation turns on one mock app-server process,
 current-schema cumulative token events, rate-limit telemetry, safe handling of an unclassified
@@ -203,8 +204,9 @@ An eligible issue in `examples/issues.json` causes `--once` to launch a real Cod
 
 For GitHub Issues, start with [`examples/github/WORKFLOW.md`](examples/github/WORKFLOW.md). Replace
 `YOUR-OWNER/YOUR-REPO` in both the provider and clone hook, authenticate `gh` separately, and select
-issues with the `symphony` label. A fine-grained token needs access to the repository with **Issues:
-read** permission for polling. See GitHub's
+issues with the `symphony` label. **The example posts the Codex final answer as an issue comment.**
+Grant the host **Issues: write** for comments, or set `comment_on_completion: false` for polling
+with **Issues: read**. See GitHub's
 [repository issues API](https://docs.github.com/en/rest/issues/issues#list-repository-issues).
 
 Use the same PowerShell window and desktop CLI selection as for the local demo.
@@ -260,6 +262,7 @@ tracker:
     repository: YOUR-OWNER/YOUR-REPO
     hostname: github.com
     request_timeout_ms: 30000
+    comment_on_completion: true
   required_labels: [symphony]
   active_states: [open]
   terminal_states: [closed]
@@ -270,6 +273,7 @@ tracker:
 | `repository` | yes | none | Repository in `owner/repo` form, normalized to lowercase |
 | `hostname` | no | `github.com` | GitHub host as a DNS name; no scheme, port, or path; normalized to lowercase |
 | `request_timeout_ms` | no | `30000` | Integer from `1` through `2147483647`, covering the complete `gh` request |
+| `comment_on_completion` | no | `false` | Post the final Codex answer on the issue after a successful attempt |
 
 Configure states using GitHub's `open` and `closed` names. The example dispatches open issues and
 treats closed issues as terminal. Terminal workspaces can be deleted during startup cleanup or
@@ -341,10 +345,21 @@ update the clone URL in `after_create`. Changing `hostname` does not rewrite the
 Request failures expose sanitized categories and messages; captured `gh` stdout and stderr are not
 copied into errors or logs. Malformed responses fail the whole operation without a partial result.
 
-The adapter is read-only and exposes no provider-native agent tools. State updates, comments, and
-pull-request links require a separately authorized external process or an explicitly configured
-agent workflow using `gh`. The supplied example only asks the agent to implement, test, and report;
-it does not post comments or close issues automatically.
+### Completion comments
+
+The GitHub example enables `tracker.provider.comment_on_completion`. After a successful worker
+exit, the host runs `gh issue comment` for the configured repository and issue number. It passes
+the last turn's answer verbatim in a temporary UTF-8 file and removes the file after the call.
+For older models that omit the message phase, Symphony uses the last synchronous agent message.
+Only enable this for issues whose readers may see the answer. The agent receives no extra tools
+or permissions. Symphony leaves labels, issue state and pull requests alone.
+
+Each eligible attempt can produce one comment, even when Codex reports a blocker or failed checks.
+Failed or cancelled runs, missing or blank answers, and issues that disappear, close or lose a
+required label at refresh are skipped. The host logs `github_comment_posted` or
+`github_comment_failed` without the answer or CLI output. A failed comment does not trigger a
+retry. A separate `github_comment_cleanup_failed` event means the temporary file may remain.
+Remove the `symphony` label for review to avoid repeated runs and comments.
 
 ## `json_file` tracker
 
@@ -580,7 +595,7 @@ The following are optional or provider-specific Symphony SPEC surfaces and are n
 - Human-oriented dashboard or terminal status UI beyond structured logs
 - HTTP status/control server, `server.port`, and CLI `--port`
 - SSH/remote worker pools and per-host scheduling
-- Provider-native app-server tools or tracker write tools
+- Provider-native app-server tools or agent-controlled tracker writes
 - Additional network tracker adapters such as Linear or Jira
 - GitHub Projects board statuses and task-list checkbox synchronization
 - WebSocket or Unix-socket app-server transports
