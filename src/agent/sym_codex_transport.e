@@ -344,6 +344,6 @@ feature {NONE} -- Collaborators
 
 	clock: SYM_CLOCK once create Result end
 
-	environment: EXECUTION_ENVIRONMENT once create Result end
+	environment: SYM_PROCESS_ENVIRONMENT once create Result end
 
 end

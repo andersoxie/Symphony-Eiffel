@@ -235,7 +235,7 @@ feature -- Shell selection
 
 feature {NONE} -- Shared environment
 
-	environment: EXECUTION_ENVIRONMENT once create Result end
+	environment: SYM_PROCESS_ENVIRONMENT once create Result end
 
 invariant
 	positive_output_limit: output_limit > 0
