@@ -10,6 +10,7 @@ create
 feature {NONE} -- Initialization
 
 	make (a_issue_id, a_identifier, a_workspace_identifier: READABLE_STRING_GENERAL;
+		a_workspace_config: SYM_CONFIG;
 		a_attempt: INTEGER; a_due_at_ms: INTEGER_64; a_error: detachable READABLE_STRING_GENERAL)
 		require
 			issue_id_present: not a_issue_id.is_empty
@@ -20,6 +21,7 @@ feature {NONE} -- Initialization
 			issue_id := a_issue_id.to_string_32.twin
 			identifier := a_identifier.to_string_32.twin
 			workspace_identifier := a_workspace_identifier.to_string_32.twin
+			workspace_config := a_workspace_config
 			attempt := a_attempt
 			due_at_ms := a_due_at_ms
 			if attached a_error as v then error := v.to_string_32.twin end
@@ -27,6 +29,7 @@ feature {NONE} -- Initialization
 			issue_id_set: issue_id.same_string_general (a_issue_id)
 			identifier_set: identifier.same_string_general (a_identifier)
 			workspace_identifier_set: workspace_identifier.same_string_general (a_workspace_identifier)
+			workspace_config_set: workspace_config = a_workspace_config
 			attempt_set: attempt = a_attempt
 			due_at_set: due_at_ms = a_due_at_ms
 			error_set:
@@ -42,7 +45,10 @@ feature -- Access
 			-- Best-effort current human identifier for status.
 
 	workspace_identifier: STRING_32
-			-- Immutable identifier of the workspace owned by the failed attempt.
+			-- Immutable identifier of the workspace owned by the previous attempt.
+
+	workspace_config: SYM_CONFIG
+			-- Dispatch-time root and hooks for cleanup, retained across workflow reloads.
 
 	attempt: INTEGER
 

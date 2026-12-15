@@ -240,7 +240,7 @@ feature {NONE} -- Polling and dispatch
 					issues := policy.sorted_for_dispatch (read.issues)
 					across issues as issue_cursor until running.count >= config.max_concurrent_agents loop
 						if can_dispatch_candidate (issue_cursor.item, config) then
-							dispatch (issue_cursor.item, 0, workflow, config, gateway,
+							dispatch (issue_cursor.item, Void, workflow, config, gateway,
 								a_schedule_retries)
 						end
 					end
@@ -257,26 +257,37 @@ feature {NONE} -- Polling and dispatch
 				running_in_state (a_issue.state) < a_config.state_limit (a_issue.state)
 		end
 
-	dispatch (a_issue: SYM_ISSUE; a_attempt: INTEGER; a_workflow: SYM_WORKFLOW;
+	dispatch (a_issue: SYM_ISSUE; a_retry: detachable SYM_RETRY_ENTRY; a_workflow: SYM_WORKFLOW;
 		a_config: SYM_CONFIG; a_tracker: SYM_TRACKER_GATEWAY; a_schedule_retries: BOOLEAN)
 		local
 			worker: detachable SYM_AGENT_WORKER
 			entry: SYM_RUNNING_ENTRY
+			attempt: INTEGER
 			attempt_ref: detachable INTEGER_64_REF
 			context: SYM_LOG_CONTEXT
 		do
-			if a_attempt > 0 then create attempt_ref; attempt_ref.set_item (a_attempt) end
+			if attached a_retry as pending then
+				attempt := pending.attempt
+				create attempt_ref
+				attempt_ref.set_item (attempt)
+			end
 			create context.make_with_values (a_issue.id, a_issue.identifier, Void)
 			claimed.force (True, a_issue.id)
 			retries.remove (a_issue.id)
 			worker := launched_worker (a_issue, attempt_ref, a_workflow, a_config, a_tracker)
 			if attached worker as active_worker then
-				create entry.make (a_issue, active_worker, a_attempt, a_config)
+				create entry.make (a_issue, active_worker, attempt, a_config)
 				running.force (entry, a_issue.id)
 				logger.info ("issue_dispatched", "Started agent worker", context)
 			elseif a_schedule_retries then
-				schedule_failure_retry (a_issue.id, a_issue.identifier, a_issue.identifier,
-					next_attempt (a_attempt), "failed to spawn agent", a_config)
+					-- A failed launch never transferred workspace ownership to the new configuration.
+				if attached a_retry as previous then
+					schedule_failure_retry (a_issue.id, a_issue.identifier, previous.workspace_identifier,
+						previous.workspace_config, next_attempt (attempt), "failed to spawn agent", a_config.max_retry_backoff_ms)
+				else
+					schedule_failure_retry (a_issue.id, a_issue.identifier, a_issue.identifier,
+						a_config, 1, "failed to spawn agent", a_config.max_retry_backoff_ms)
+				end
 			else
 				claimed.remove (a_issue.id)
 				logger.error ("worker_launch_failed", "Failed to spawn agent", context)
@@ -344,7 +355,7 @@ feature {NONE} -- Worker completion
 			elseif not a_entry.forced_reason.is_empty then
 				if a_entry.forced_retry and a_schedule_retries and attached effective_config as config then
 					schedule_failure_retry (a_issue_id, a_entry.issue.identifier, a_entry.workspace_identifier,
-						next_attempt (a_entry.retry_attempt), a_entry.forced_reason, config)
+						a_entry.config, next_attempt (a_entry.retry_attempt), a_entry.forced_reason, config.max_retry_backoff_ms)
 				else
 					claimed.remove (a_issue_id)
 				end
@@ -362,16 +373,16 @@ feature {NONE} -- Worker completion
 						report_completion (gateway, a_entry.config, latest, answer, context)
 					end
 					completed.force (True, a_issue_id)
-					if a_schedule_retries and attached effective_config as config then
+					if a_schedule_retries and effective_config /= Void then
 						schedule_continuation_retry (a_issue_id, a_entry.issue.identifier,
-							a_entry.workspace_identifier, config)
+							a_entry.workspace_identifier, a_entry.config)
 					else
 						claimed.remove (a_issue_id)
 					end
 					logger.info ("worker_completed", finished.message, context)
 				elseif a_schedule_retries and finished.should_retry and attached effective_config as config then
 					schedule_failure_retry (a_issue_id, a_entry.issue.identifier, a_entry.workspace_identifier,
-						next_attempt (a_entry.retry_attempt), finished.message, config)
+						a_entry.config, next_attempt (a_entry.retry_attempt), finished.message, config.max_retry_backoff_ms)
 					logger.warning ("worker_failed_retrying", finished.message, context)
 				else
 					claimed.remove (a_issue_id)
@@ -381,7 +392,7 @@ feature {NONE} -- Worker completion
 				message := "Worker terminated without an outcome"
 				if a_schedule_retries and attached effective_config as config then
 					schedule_failure_retry (a_issue_id, a_entry.issue.identifier, a_entry.workspace_identifier,
-						next_attempt (a_entry.retry_attempt), message, config)
+						a_entry.config, next_attempt (a_entry.retry_attempt), message, config.max_retry_backoff_ms)
 				else
 					claimed.remove (a_issue_id)
 				end
@@ -475,26 +486,26 @@ feature {NONE} -- Reconciliation
 feature {NONE} -- Retry queue
 
 	schedule_continuation_retry (a_issue_id, a_identifier, a_workspace_identifier: STRING_32;
-		a_config: SYM_CONFIG)
+		a_workspace_config: SYM_CONFIG)
 		do
-			schedule_retry (a_issue_id, a_identifier, a_workspace_identifier, 1,
+			schedule_retry (a_issue_id, a_identifier, a_workspace_identifier, a_workspace_config, 1,
 				policy.continuation_delay_ms, Void)
 		end
 
 	schedule_failure_retry (a_issue_id, a_identifier, a_workspace_identifier: STRING_32;
-		a_attempt: INTEGER; a_error: READABLE_STRING_GENERAL; a_config: SYM_CONFIG)
+		a_workspace_config: SYM_CONFIG; a_attempt: INTEGER; a_error: READABLE_STRING_GENERAL; a_backoff_cap_ms: INTEGER_64)
 		do
-			schedule_retry (a_issue_id, a_identifier, a_workspace_identifier, a_attempt,
-				policy.failure_delay_ms (a_attempt, a_config.max_retry_backoff_ms), a_error)
+			schedule_retry (a_issue_id, a_identifier, a_workspace_identifier, a_workspace_config, a_attempt,
+				policy.failure_delay_ms (a_attempt, a_backoff_cap_ms), a_error)
 		end
 
 	schedule_retry (a_issue_id, a_identifier, a_workspace_identifier: STRING_32;
-		a_attempt: INTEGER; a_delay_ms: INTEGER_64; a_error: detachable READABLE_STRING_GENERAL)
+		a_workspace_config: SYM_CONFIG; a_attempt: INTEGER; a_delay_ms: INTEGER_64; a_error: detachable READABLE_STRING_GENERAL)
 		local
 			entry: SYM_RETRY_ENTRY
 			context: SYM_LOG_CONTEXT
 		do
-			create entry.make (a_issue_id, a_identifier, a_workspace_identifier, a_attempt,
+			create entry.make (a_issue_id, a_identifier, a_workspace_identifier, a_workspace_config, a_attempt,
 				clock.monotonic_milliseconds + a_delay_ms, a_error)
 			retries.force (entry, a_issue_id)
 			claimed.force (True, a_issue_id)
@@ -526,22 +537,23 @@ feature {NONE} -- Retry queue
 						read := gateway.fetch_issues_by_ids (single_id (id_cursor.item))
 						if attached read.error as tracker_error then
 							schedule_failure_retry (id_cursor.item, entry.identifier, entry.workspace_identifier,
-								entry.attempt + 1, "retry refresh failed: " + tracker_error.out, config)
+								entry.workspace_config, entry.attempt + 1, "retry refresh failed: " + tracker_error.out,
+								config.max_retry_backoff_ms)
 						else
 							issue := issue_by_id (read.issues, id_cursor.item)
 							if not attached issue as current_issue then
 								claimed.remove (id_cursor.item)
 							elseif config.is_terminal_state (current_issue.state) then
-								cleanup_workspace (entry.workspace_identifier, config)
+								cleanup_workspace (entry.workspace_identifier, entry.workspace_config)
 								claimed.remove (id_cursor.item)
 							elseif not config.is_active_state (current_issue.state) or else not policy.is_routable (current_issue, config) then
 								claimed.remove (id_cursor.item)
 							elseif running.count >= config.max_concurrent_agents or else running_in_state (current_issue.state) >= config.state_limit (current_issue.state) then
 								schedule_failure_retry (id_cursor.item, current_issue.identifier,
-									entry.workspace_identifier, entry.attempt + 1,
-									"no available orchestrator slots", config)
+									entry.workspace_identifier, entry.workspace_config, entry.attempt + 1,
+									"no available orchestrator slots", config.max_retry_backoff_ms)
 							else
-								dispatch (current_issue, entry.attempt, workflow, config, gateway, True)
+								dispatch (current_issue, entry, workflow, config, gateway, True)
 							end
 						end
 					end

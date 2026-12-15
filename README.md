@@ -76,6 +76,7 @@ python3 scripts/integration-test.py
 
 symphony=./.build/ubuntu/eiffel/EIFGENs/symphony/W_code/symphony
 python3 scripts/test-workspace-cleanup.py "$symphony"
+python3 scripts/test-retry-workspace.py "$symphony"
 "$symphony" --validate examples/WORKFLOW.md
 "$symphony" --validate examples/github/WORKFLOW.md
 ```
@@ -93,6 +94,7 @@ ec -version
 powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File .\scripts\build.ps1
 powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File .\scripts\test.ps1
 powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File .\scripts\integration-test.ps1
+python scripts/test-retry-workspace.py .\.build\eiffel\EIFGENs\symphony\W_code\symphony.exe
 ```
 
 `build.ps1` creates a workbench build below `.build/eiffel`. Use `-Clean` for a fresh Eiffel project
@@ -627,6 +629,8 @@ operator or an unimplemented tool.
 - Terminal cleanup removes read-only Git objects. If a file is locked, startup logs
   `workspace_cleanup_failed` for that issue and continues. The next startup attempts cleanup
   again if the issue is still terminal. Cleanup leaves link targets and their permissions alone.
+- If an issue becomes terminal while waiting for a retry, cleanup uses the workspace root
+  and removal hook of its previous worker, even after the workflow reloads.
 - Never configure `workspace.root` as a repository root, home directory, drive root, or shared data
   directory. Terminal-issue reconciliation may delete an issue workspace recursively.
 - `WORKFLOW.md` is trusted executable configuration. Hooks run on the host, outside the Codex
