@@ -139,7 +139,7 @@ and descendant-process containment even when the mock app-server leader exits fi
 also finishes a helper before the main turn, replays a stale completion, and checks that declined
 command and file-change requests leave the active turn running. It exercises overlapping
 request IDs, rejection of an unknown request, and exits during `initialize`, `thread/start`
-and `turn/start`.
+and `turn/start`. The Windows suite also verifies workspace cleanup and CLI discovery.
 
 If configuration loading fails with `VD00` before Eiffel source is checked, verify that every
 library referenced by `symphony.ecf` exists and is readable. In particular, a damaged,
@@ -190,8 +190,8 @@ python scripts/test-default-workflow.py
 
 For live execution, configure Git author and push credentials and sign in to Codex. Authenticate
 the host's `gh` account with permission to read issues, write comments (**Issues: write**)
-and create pull requests. Make sure Git Bash can find
-`codex.exe` on `PATH`. For the desktop CLI, use the [PowerShell setup in the local demo](#local-json-demo).
+and create pull requests. The runner uses `codex.exe` on Git Bash's `PATH` first and
+looks for the [installed desktop CLI](#local-json-demo) if it is missing.
 The workflow passes the selected Git Bash path to the MXC worker. For a separate PortableGit
 installation, set `$env:SYMPHONY_BASH` to its full `bin\bash.exe` path before starting Symphony.
 
@@ -251,9 +251,13 @@ $symphony = ".\.build\eiffel\EIFGENs\symphony\W_code\symphony.exe"
 & $symphony --validate .\examples\WORKFLOW.md
 ```
 
-In the same PowerShell window, select the CLI bundled with the Codex desktop app before
-starting the live demo. Putting its directory first on `PATH` gives it priority over an older
-npm installation. Repeat the selection when you open a new window.
+On Windows, a workflow command beginning with `codex.exe` uses the executable on Git Bash's
+`PATH`. If it is missing, Symphony looks up the installed Codex desktop app and adds its CLI
+directory to the child process's `PATH`. An early exit with `phase=initialize` and
+`exit_code=127` means you should check whether Git Bash can find the configured command.
+
+The demo uses `codex app-server`. To give the desktop CLI priority over an older npm
+installation, run these commands in the same PowerShell window as the demo.
 
 ```powershell
 $codexApp = Get-AppxPackage -Name OpenAI.Codex

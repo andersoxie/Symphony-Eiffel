@@ -123,7 +123,14 @@ feature {NONE} -- Launch
 			if not safety.is_existing_workspace_directory (a_workspace_root, a_cwd) then
 				create last_error.make ("workspace_path_escape", "Codex cwd must be a per-issue workspace inside workspace.root")
 			else
-				command := unset_prefix (a_secret_names) + "exec " + a_command.to_string_32
+				command := unset_prefix (a_secret_names)
+				if {PLATFORM}.is_windows and then (a_command.same_string ("codex.exe") or else
+					a_command.starts_with ("codex.exe ") or else a_command.starts_with ("codex.exe%T"))
+				then
+					command.append_string_general (windows_codex_lookup)
+				end
+				command.append_string_general ("exec ")
+				command.append_string_general (a_command)
 				create args.make (2)
 				args.extend ("-lc")
 				args.extend (command)
@@ -330,6 +337,14 @@ feature {NONE} -- Message wait implementation
 		end
 
 feature {NONE} -- Child environment
+
+	windows_codex_lookup: STRING = "if ! type -P codex.exe >/dev/null; then %
+		%symphony_codex=$(powershell.exe -NoProfile -NonInteractive -Command %
+		%'(Get-AppxPackage -Name OpenAI.Codex).InstallLocation' </dev/null | cygpath -u -f -); %
+		%[[ $symphony_codex == /* && -x $symphony_codex/app/resources/codex.exe ]] || exit 127; %
+		%PATH=$symphony_codex/app/resources:$PATH; fi; "
+			-- Resolve the current desktop package only when Git Bash cannot find codex.exe.
+			-- Keep the lookup inside the filtered child and leave JSONL stdin for the server.
 
 	filtered_environment (a_secret_names: ITERABLE [STRING_32]): HASH_TABLE [READABLE_STRING_GENERAL, READABLE_STRING_GENERAL]
 		do
