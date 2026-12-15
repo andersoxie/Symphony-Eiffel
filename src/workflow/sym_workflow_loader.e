@@ -33,33 +33,26 @@ feature -- Loading
 
 	load (a_path: PATH)
 		local
-			f: RAW_FILE
-			content, yaml_text, prompt_8: STRING_8
+			yaml_text, prompt_8: STRING_8
 			config: JSON_OBJECT
-			closing_start, body_start: INTEGER
+			yaml_start, closing_start, body_start: INTEGER
 			prompt_32: STRING_32
 		do
 			workflow := Void
 			error := Void
-			create f.make_with_path (a_path)
-			if not f.exists or else not f.is_plain then
-				set_error ("missing_workflow_file", "Cannot read workflow file: " + a_path.name)
-			elseif not f.is_readable then
-				set_error ("missing_workflow_file", "Workflow file is not readable: " + a_path.name)
-			else
-				f.open_read
-				f.read_stream (f.count)
-				content := f.last_string
-				f.close
-				if starts_with_front_matter (content) then
-					closing_start := closing_marker_start (content)
-					if closing_start = 0 then
+			if attached file_content (a_path) as content then
+				if is_marker (content, 1) then
+					yaml_start := line_end_after (content, 1)
+					from closing_start := yaml_start until closing_start > content.count or else is_marker (content, closing_start) loop
+						closing_start := line_end_after (content, closing_start)
+					end
+					if closing_start > content.count then
 						set_error ("workflow_parse_error", "YAML front matter is missing its closing --- marker")
 					else
-						yaml_text := content.substring (first_line_end (content) + 1, closing_start - 1)
+						yaml_text := content.substring (yaml_start, closing_start - 1)
 						yaml.parse (yaml_text)
 						if not yaml.is_valid or else not attached yaml.root as r then
-							if yaml.error_message.has_substring ("document root must be a map") then
+							if yaml.has_non_mapping_root then
 								set_error ("workflow_front_matter_not_a_map", yaml.error_message)
 							else
 								set_error ("workflow_parse_error", yaml.error_message)
@@ -86,47 +79,60 @@ feature -- Loading
 			complete_result: (workflow /= Void) /= (error /= Void)
 			loaded_path_preserved: attached workflow as loaded implies
 				loaded.path.is_equal (a_path.canonical_path)
+		end
+
+feature {NONE} -- File access
+
+	file_content (a_path: PATH): detachable STRING_8
+			-- A writer can lock or replace the file between the metadata check and open.
+			-- Report one failed load and leave the next attempt to the workflow store.
+		local
+			f: RAW_FILE
+			failed: BOOLEAN
+			size: INTEGER
+		do
+			if failed then
+				Result := Void
+				set_error ("missing_workflow_file", "Cannot read workflow file: " + a_path.name)
+			else
+				create f.make_with_path (a_path)
+				if not f.exists or else not f.is_plain or else not f.is_readable then
+					set_error ("missing_workflow_file", "Cannot read workflow file: " + a_path.name)
+				else
+					f.open_read
+					size := f.count
+					f.read_stream (size)
+					f.close
+					if f.last_string.count = size then
+						Result := f.last_string
+					else
+						set_error ("missing_workflow_file", "Incomplete read of workflow file: " + a_path.name)
+					end
+				end
+			end
 		rescue
 			if attached f as open_file and then open_file.is_open_read then open_file.close end
-			workflow := Void
-			set_error ("missing_workflow_file", "Unexpected I/O error while reading WORKFLOW.md")
+			failed := True
+			retry
 		end
 
 feature {NONE} -- Front matter splitting
 
-	starts_with_front_matter (s: STRING_8): BOOLEAN
+	is_marker (s: STRING_8; a_start: INTEGER): BOOLEAN
+			-- Is this line exactly "---"?
 		do
-			Result := s.count >= 3 and then s.substring (1, 3).same_string ("---") and then
-				(s.count = 3 or else s [4] = '%N' or else s [4] = '%R')
-		end
-
-	first_line_end (s: STRING_8): INTEGER
-		do
-			Result := s.index_of ('%N', 1)
-			if Result = 0 then Result := s.count end
-		end
-
-	closing_marker_start (s: STRING_8): INTEGER
-		local
-			i, start, stop: INTEGER
-			line: STRING_8
-		do
-			from i := first_line_end (s) + 1 until i > s.count or Result > 0 loop
-				start := i
-				stop := s.index_of ('%N', start)
-				if stop = 0 then stop := s.count + 1 end
-				line := s.substring (start, stop - 1)
-				if line.ends_with ("%R") then line.remove_tail (1) end
-				if line.same_string ("---") then Result := start else i := stop + 1 end
-			end
+			Result := a_start + 2 <= s.count and then s.same_characters ("---", 1, 3, a_start) and then
+				(a_start + 2 = s.count or else s [a_start + 3] = '%N' or else s [a_start + 3] = '%R')
 		end
 
 	line_end_after (s: STRING_8; a_start: INTEGER): INTEGER
-		local
-			i: INTEGER
+			-- Advance over LF, CRLF or CR without changing the prompt or file signature.
 		do
-			i := s.index_of ('%N', a_start)
-			if i = 0 then Result := s.count + 1 else Result := i + 1 end
+			from Result := a_start until Result > s.count or else s [Result] = '%N' or else s [Result] = '%R' loop
+				Result := Result + 1
+			end
+			if Result <= s.count and then s [Result] = '%R' then Result := Result + 1 end
+			if Result <= s.count and then s [Result] = '%N' then Result := Result + 1 end
 		end
 
 	decoded_utf_8 (s: STRING_8): STRING_32
