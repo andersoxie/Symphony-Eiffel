@@ -31,6 +31,9 @@ feature {NONE} -- Document and collection boundaries
 
 	depth: INTEGER
 
+	continuation_indent: INTEGER
+			-- Minimum indentation inside the enclosing block entry.
+
 	flow_end: CHARACTER_32
 			-- Expected closing delimiter, or zero in block context.
 
@@ -40,7 +43,7 @@ feature {NONE} -- Document and collection boundaries
 	parse_value (a_indent: INTEGER): detachable YAML_VALUE
 		local
 			outer_end: CHARACTER_32
-			outer_count, start_column: INTEGER
+			outer_count, start_column, start_line: INTEGER
 		do
 			skip_blanks_and_comments
 			if at_end or else (depth = 0 and then is_document_end) then
@@ -63,6 +66,7 @@ feature {NONE} -- Document and collection boundaries
 				outer_end := flow_end
 				outer_count := flow_key_count
 				start_column := column
+				start_line := line
 				if current_char = '[' then
 					flow_end := ']'
 				elseif current_char = '{' then
@@ -84,7 +88,11 @@ feature {NONE} -- Document and collection boundaries
 				elseif attached {YAML_STRING} Result as key then
 					skip_blanks
 					if not at_end and then current_char = ':' then
-						Result := block_mapping (key, start_column - 1)
+						if line /= start_line then
+							add_error ("map key must be on one line")
+						else
+							Result := block_mapping (key, start_column - 1)
+						end
 					end
 				end
 				depth := depth - 1
@@ -94,12 +102,29 @@ feature {NONE} -- Document and collection boundaries
 	parse_flow_key: detachable YAML_STRING
 			-- Count only keys with a separator. Reject malformed keys before the flow loop retries.
 		do
-			Result := Precursor
-			skip_blanks
-			if not attached Result as key or else key.value.is_empty or else at_end or else current_char /= ':' then
-				add_error ("expected a key and ':' in flow mapping")
+			Result := mapping_key
+			if not has_error then flow_key_count := flow_key_count + 1 end
+		end
+
+	mapping_key: YAML_STRING
+			-- A sequence marker or node property must never become part of a setting name.
+		local
+			start_line: INTEGER
+		do
+			start_line := line
+			if is_sequence_item or else ({STRING_32} "!&*|>[{").has (current_char) then
+				add_error ("expected a string map key")
+				create Result.make_plain ("")
 			else
-				flow_key_count := flow_key_count + 1
+				inspect current_char
+				when '%'' then Result := parse_single_quoted_scalar
+				when '"' then Result := parse_double_quoted_scalar
+				else create Result.make_plain (plain_text (flow_end /= '%U'))
+				end
+				skip_blanks
+				if line /= start_line or else Result.value.is_empty or else at_end or else current_char /= ':' then
+					add_error ("expected a single-line map key and ':'")
+				end
 			end
 		end
 
@@ -149,7 +174,7 @@ feature {NONE} -- Block collections
 				-- The library dispatches "- " but treats a dash alone on a line as text.
 				Result := parse_block_sequence (a_indent)
 			else
-				text := plain_text
+				text := plain_text (False)
 				Result := resolve_scalar (text, flow_end = '%U' and then not at_end and then current_char = ':')
 			end
 		end
@@ -175,27 +200,43 @@ feature {NONE} -- Block collections
 	block_value (a_indent: INTEGER): YAML_VALUE
 			-- Read past ':' or '-'. An empty entry must not consume its sibling.
 		local
-			start_line, indent: INTEGER
+			start_line, indent, outer_indent: INTEGER
+			is_pair, inline_value: BOOLEAN
 		do
+			is_pair := current_char = ':'
 			start_line := line
 			advance (1)
 			skip_blanks_and_comments
-			if line = start_line then indent := a_indent else indent := column - 1 end
-			if not at_end and then (line = start_line or indent > a_indent) and then attached parse_value (indent) as v then
+			inline_value := line = start_line
+			indent := column - 1
+			outer_indent := continuation_indent
+			continuation_indent := a_indent + 1
+				-- Only an empty mapping value can introduce an indentless sequence.
+			if not at_end and then (inline_value or else indent > a_indent or else
+				(is_pair and then indent = a_indent and then is_sequence_item)) and then
+				attached parse_value (a_indent) as v
+			then
 				Result := v
+				if is_pair and then inline_value and then
+					((attached {YAML_MAPPING} v as map and then not map.is_flow_style) or else
+					(attached {YAML_SEQUENCE} v as seq and then not seq.is_flow_style))
+				then
+					add_error ("nested block collection must start on a new line")
+				end
 			else
 				create {YAML_NULL} Result
 			end
+			continuation_indent := outer_indent
 		end
 
-	plain_text: STRING_32
+	plain_text (a_flow_key: BOOLEAN): STRING_32
 			-- Punctuation in unquoted commands is significant outside flow collections.
 		do
 			create Result.make (32)
 			from until
 				at_end or else current_char = '%N' or else current_char = '%R' or else
 				(current_char = '#' and then (Result.is_empty or else peek_char (-1).is_space)) or else
-				(current_char = ':' and then (at_position (position + 1) or else peek_char (1).is_space)) or else
+				(current_char = ':' and then (a_flow_key or else at_position (position + 1) or else peek_char (1).is_space)) or else
 				(flow_end /= '%U' and then ({STRING_32} ",[]{}").has (current_char))
 			loop
 				Result.append_character (current_char)
@@ -224,13 +265,7 @@ feature {NONE} -- Block collections
 					elseif column - 1 > a_indent then
 						add_error ("unexpected indentation in map")
 					else
-						inspect current_char
-						when '%'' then key := parse_single_quoted_scalar
-						when '"' then key := parse_double_quoted_scalar
-						else create key.make_plain (plain_text)
-						end
-						skip_blanks
-						if at_end then add_error ("expected ':' after map key") end
+						key := mapping_key
 					end
 				end
 			end
@@ -286,7 +321,11 @@ feature {NONE} -- Workflow scalar types
 					advance (1)
 				end
 			end
-			if not closed then add_error ("unterminated quoted string") end
+			if not closed then
+				add_error ("unterminated quoted string")
+			elseif not at_end and then current_char = '#' then
+				add_error ("expected whitespace before a comment")
+			end
 		end
 
 	append_quoted_break (a_text: STRING_32; a_escaped: BOOLEAN)
@@ -302,6 +341,9 @@ feature {NONE} -- Workflow scalar types
 				end
 			elseif not a_escaped then
 				a_text.append_character (' ')
+			end
+			if not at_end and then current_indent < continuation_indent then
+				add_error ("insufficient indentation in quoted string")
 			end
 		end
 

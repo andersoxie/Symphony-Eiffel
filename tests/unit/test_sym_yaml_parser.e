@@ -13,7 +13,7 @@ feature -- Tests
 
 	test_generated_workflow_and_reload
 		local
-			root, tracker: YAML_MAPPING
+			root, tracker, hooks: YAML_MAPPING
 			writer: YAML_WRITER
 			state: STRING_32
 			workflow_file: RAW_FILE
@@ -28,6 +28,9 @@ feature -- Tests
 			tracker.put (create {YAML_SEQUENCE}.make_from_string_list (<<"Done">>), "terminal_states")
 			create root.make
 			root.put (tracker, "tracker")
+			create hooks.make
+			hooks.put_string ("echo original", "before_run")
+			root.put (hooks, "hooks")
 			create writer.make
 			writer.write_document (create {YAML_DOCUMENT}.make (root))
 			create workflow_file.make_open_temporary
@@ -50,6 +53,16 @@ feature -- Tests
 			assert ("duplicate keeps prior pair", not store.changed and store.workflow = original_workflow and store.config = original_config)
 
 			workflow_file.open_write
+			workflow_file.put_string ("---%Ntracker: {kind: memory, active_states: [Todo], terminal_states: [Done]}%N")
+			workflow_file.put_string ("hooks:%N  after_run: echo after%N  - before_run: echo changed%N---%N")
+			workflow_file.close
+			store.reload
+			assert ("mixed map and sequence", attached store.last_error as mixed and then mixed.code.same_string ("workflow_parse_error"))
+			assert ("bad hook keeps prior pair", not store.changed and store.workflow = original_workflow and store.config = original_config)
+			assert ("prior hook still active", attached store.config as kept and then
+				attached kept.before_run_hook as before and then before.same_string ("echo original"))
+
+			workflow_file.open_write
 			workflow_file.put_string ("---%N- memory%N---%N")
 			workflow_file.close
 			store.reload
@@ -65,7 +78,7 @@ feature -- Tests
 			assert ("recovered", store.is_ready and store.changed and store.last_error = Void)
 			assert ("workflow replaced", attached store.workflow as w and then w /= original_workflow and then w.prompt_template.same_string ("New prompt"))
 			assert ("config replaced", attached store.config as c and then c /= original_config and then
-				c.max_turns = 3 and then c.is_active_state ("Review") and then not c.is_active_state (state))
+				c.max_turns = 3 and then c.is_active_state ("Review") and then not c.is_active_state (state) and then c.before_run_hook = Void)
 			assert ("provider path survives config copy", attached store.config as c and then
 				attached c.tracker_provider.string_item ("path") as path and then path.same_string ({STRING_32} "%/128193//issues.json"))
 			assert ("provider key survives config copy", attached store.config as c and then
@@ -137,6 +150,10 @@ feature -- Tests
 			assert ("sequence of maps and null", attached p.root as doc and then doc.has_key ("next") and then
 				attached doc.array_item ("items") as items and then items.count = 3 and then
 				items.i_th (1).is_object and then items.i_th (2).is_null and then items.i_th (3).is_object)
+			p.parse ("states:%N- Todo%N- Active%N-next: ok%N'- literal': ok")
+			assert ("indentless sequence and dash keys", attached p.root as doc and then
+				attached doc.array_item ("states") as states and then states.count = 2 and then
+				doc.has_key ("-next") and then doc.has_key ("- literal"))
 		end
 
 	test_scalars_and_flow_collections
@@ -233,6 +250,20 @@ feature -- Tests
 			assert_invalid_with (p, "after")
 			p.parse ("a: &shared [one, two]%Nb: *shared")
 			assert_invalid_with (p, "anchors")
+			p.parse ("a: 1%N&anchor b: 2")
+			assert_invalid_with (p, "key")
+			p.parse ("hooks: {!tag before_run: echo ignored}")
+			assert_invalid_with (p, "key")
+			p.parse ("hooks: {before_run # missing colon: echo ignored}")
+			assert_invalid_with (p, "key")
+			p.parse ("hooks: before_run: echo inline")
+			assert_invalid_with (p, "block")
+			p.parse ("hooks:%N  before_run: %"echo first%N  after_run: echo second%"")
+			assert_invalid_with (p, "indentation")
+			p.parse ("hooks: {%"before%N    run%": echo second}")
+			assert_invalid_with (p, "key")
+			p.parse ("hooks: {before_run: %"echo hi%"#missing space%N}")
+			assert_invalid_with (p, "whitespace")
 			p.parse ("a: 1")
 			assert ("recovered", p.is_valid and p.error_message.is_empty and not p.has_non_mapping_root)
 		end
