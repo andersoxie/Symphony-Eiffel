@@ -66,7 +66,7 @@ feature {NONE} -- Implementation
 				-- DATE_TIME_PARSER reads field values without enforcing widths or separators.
 			if matches (s, 1, "0000-00-00T00:00:00") and then
 				(last = 19 or else (last > 20 and then s [20] = '.' and then
-					across 21 |..| last as i all s [i.item].is_digit end))
+					across 21 |..| last as i all is_ascii_digit (s [i.item]) end))
 			then
 				base := s.substring (1, 19).to_string_8
 					-- The time library accepts a space as a separator but has no literal T code.
@@ -108,6 +108,12 @@ feature {NONE} -- Implementation
 			end
 		end
 
+	is_ascii_digit (c: CHARACTER_32): BOOLEAN
+			-- RFC 3339 permits only ASCII digits in numeric fields.
+		do
+			Result := c >= '0' and c <= '9'
+		end
+
 	matches (s: STRING_32; start: INTEGER; pattern: STRING_8): BOOLEAN
 			-- Does `s' match `pattern' at `start', with 0 standing for an ASCII digit?
 		require
@@ -118,7 +124,7 @@ feature {NONE} -- Implementation
 			Result := s.count - start + 1 >= pattern.count
 			from i := 1 until i > pattern.count or not Result loop
 				if pattern [i] = '0' then
-					Result := s [start + i - 1].is_digit
+					Result := is_ascii_digit (s [start + i - 1])
 				else
 					Result := s [start + i - 1] = pattern [i]
 				end
