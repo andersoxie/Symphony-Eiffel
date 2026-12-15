@@ -10,8 +10,8 @@ is the tracker, workspaces and hooks run on the local host, and structured JSON 
 operator surface. It is not a general distributed workflow engine or a hosted control plane.
 
 **Running from the repository root without a workflow path selects [Symphony's own Windows
-workflow](WORKFLOW.md).** It can push changes and open draft pull requests for
-`andersoxie/Symphony-Eiffel`. See the [execution example](#run-symphony-on-itself-windows)
+workflow](WORKFLOW.md).** It can post the final answer on an issue, push changes and open draft
+pull requests for `andersoxie/Symphony-Eiffel`. See the [execution example](#run-symphony-on-itself-windows)
 or choose the [local JSON demo](#local-json-demo) explicitly.
 
 ## Supported profile
@@ -175,7 +175,7 @@ Use a trusted checkout and queue. The hooks run on the host with your credential
 the issue checkout's Git metadata.
 
 Build the current source, then validate locally. The optional Python 3 test exercises the hooks
-with local Git, a simulated Codex turn and a mock GitHub CLI.
+and completion comments with local Git, simulated Codex turns and a mock GitHub CLI.
 
 ```powershell
 powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File .\scripts\build.ps1
@@ -184,8 +184,9 @@ $symphony = ".\.build\eiffel\EIFGENs\symphony\W_code\symphony.exe"
 python scripts/test-default-workflow.py
 ```
 
-For live execution, configure Git author and push credentials, authenticate `gh` with permission
-to read issues and create pull requests, and sign in to Codex. Make sure Git Bash can find
+For live execution, configure Git author and push credentials and sign in to Codex. Authenticate
+the host's `gh` account with permission to read issues, write comments (**Issues: write**)
+and create pull requests. Make sure Git Bash can find
 `codex.exe` on `PATH`. For the desktop CLI, use the [PowerShell setup in the local demo](#local-json-demo).
 The workflow passes the selected Git Bash path to the MXC worker. For a separate PortableGit
 installation, set `$env:SYMPHONY_BASH` to its full `bin\bash.exe` path before starting Symphony.
@@ -194,7 +195,7 @@ installation, set `$env:SYMPHONY_BASH` to its full `bin\bash.exe` path before st
 gh auth status --hostname github.com
 gh issue list --repo andersoxie/Symphony-Eiffel --state open --label symphony
 
-# Live dispatch. An eligible issue can result in a push and a draft PR against main.
+# Live dispatch can post an issue comment, push a branch and open a draft PR against main.
 & $symphony --once
 ```
 
@@ -203,6 +204,11 @@ directory and selects `codex/issue-37`. Codex runs the applicable Windows checks
 publication by listing the verified files and test results in `.symphony-publish.json`. After
 a successful turn, the host checks the request, commits the listed changes, rechecks GitHub
 eligibility, pushes the branch and creates or updates a draft PR.
+
+After the hook, Symphony posts the final answer on #37 if the issue is still eligible.
+This can happen even when Codex requested no changes or PR creation failed. Set
+`tracker.provider.comment_on_completion` to `false` to disable comments. The publishing
+hooks run independently of that setting.
 
 Check for `workspace_hook_failed` even if you see `worker_completed`. The two events report
 different outcomes. To find the last published PR for this example, run
@@ -410,13 +416,14 @@ copied into errors or logs. Malformed responses fail the whole operation without
 
 ### Completion comments
 
-The GitHub example enables `tracker.provider.comment_on_completion`. Once the `after_run` hook
-finishes and the worker exits successfully, the host checks the workflow file against the
-active configuration. Unreadable files and edits awaiting reload suppress the comment.
+The root Windows workflow and the GitHub example enable `tracker.provider.comment_on_completion`.
+Once the `after_run` hook finishes and the worker exits successfully, the host checks the
+workflow file against the active configuration. Unreadable files and edits awaiting reload
+suppress the comment.
 The host fetches the individual issue by number. Its ID and number must still match, and it
 must meet the routing rules from both dispatch and completion. The host then runs
-`gh issue comment`. It passes
-the last turn's answer verbatim in a temporary UTF-8 file and removes the file after the call.
+`gh issue comment` with the last turn's answer in a temporary UTF-8 file and removes the file
+after the call.
 For older models that omit the message phase, Symphony uses the last synchronous agent message.
 Only enable this for issues whose readers may see the answer. The agent receives no extra tools
 or permissions. The tracker leaves labels and issue state alone. The

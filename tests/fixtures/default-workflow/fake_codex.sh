@@ -13,16 +13,19 @@ while IFS= read -r line; do
       [[ "$line" == *'symphony-eiffel#37'* && "$line" == *'.symphony-publish.json'* ]]
       echo '{"id":3,"result":{"turn":{"id":"one"}}}'
       status=completed
-      if [[ $MOCK_RUN != retry ]]; then
+      if [[ $MOCK_RUN == failed || $MOCK_RUN == unlabelled || $MOCK_RUN == push ]]; then
         echo "$MOCK_RUN" > repository/selected.txt
         echo 'leave this local' > repository/unrelated.txt
         printf '{"attempt":"%s","files":["selected.txt"],"title":"Fix issue","summary":"Updated file","tests":"Passed"}' \
           "$(<repository/.git/symphony-attempt)" > .symphony-publish.json
         if [[ $MOCK_RUN == failed ]]; then status=failed; fi
         if [[ $MOCK_RUN == unlabelled ]]; then
-          sed -i 's/\["symphony"\]/[]/' ../../issues.json
+          : > ../../unlabelled
         fi
       fi
+      icon='📁'
+      if [[ $MOCK_RUN == retry ]]; then icon='\ud83d\udcc1'; fi
+      printf '{"method":"item/completed","params":{"threadId":"offline","turnId":"one","item":{"type":"agentMessage","phase":"final_answer","text":"OFFLINE_ANSWER %s"}}}\n' "$icon"
       printf '{"method":"turn/completed","params":{"threadId":"offline","turn":{"id":"one","status":"%s"}}}\n' "$status" ;;
   esac
 done

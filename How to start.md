@@ -5,7 +5,8 @@ Use Symphony as a **task queue for Codex**:
 `GitHub Issues or issues.json → Symphony → separate workspace per issue → Codex edits and tests files`
 
 From the repository root, [WORKFLOW.md](WORKFLOW.md) runs Symphony on its own GitHub issues.
-Windows hooks can push commits and open draft PRs.
+The host posts the final Codex answer on an eligible issue. Windows hooks can also push
+commits and open draft PRs. The host's `gh` account needs permission to write issue comments.
 See the [Windows execution example](README.md#run-symphony-on-itself-windows) for setup.
 For a first run without publication, pass the [local JSON demo](examples/WORKFLOW.md) explicitly.
 The [generic GitHub workflow](examples/github/WORKFLOW.md) posts the final answer as an issue comment.
@@ -158,7 +159,7 @@ Symphony sköter körningarna och du granskar resultatet.
 | Arbetsinstruktioner | `WORKFLOW.md` innehåller körinställningar och instruktionen som Codex får tillsammans med ärendet. |
 | Arbetskatalog | Varje ärende får en separat, tillfällig arbetskatalog. En hook kan klona projektets Git-repo i en underkatalog. |
 | Utförande | Symphony startar en separat installerad och autentiserad Codex CLI genom `codex app-server` och hanterar samtidighet och återförsök. |
-| Uppföljning | Strukturerade JSONL-loggar visar körningarna. GitHub-exemplet publicerar Codex slutsvar som en kommentar i ärendet. |
+| Uppföljning | Strukturerade JSONL-loggar visar körningarna. Både standardflödet och GitHub-exemplet publicerar Codex slutsvar som en kommentar i ärendet. |
 
 Eiffel är orkestratorns implementationsspråk. Uppdragen kan även gälla exempelvis C#/.NET eller
 Python, om projektets bygg- och testverktyg finns på kördatorn. Jira och Linear har ännu inga
@@ -200,8 +201,8 @@ validering eller ett mocktest bekräftar inte åtkomst till GitHub.
 ### 4. Koppla flödet till ett riktigt projekt
 
 Från repots rot använder Symphony [WORKFLOW.md](WORKFLOW.md) när du utelämnar sökvägen.
-På Windows kör `& $symphony --validate` en lokal kontroll. **`& $symphony --once` kan pusha
-ändringar och skapa en PR som utkast** för öppna ärenden med etiketten `symphony` i
+På Windows kör `& $symphony --validate` en lokal kontroll. **`& $symphony --once` kan publicera
+en kommentar, pusha ändringar och skapa en PR som utkast** för öppna ärenden med etiketten `symphony` i
 `andersoxie/Symphony-Eiffel`. Läs [körningsexemplet](README.md#run-symphony-on-itself-windows)
 och granska [publiceringsskriptet](scripts/Publish-SymphonyIssue.ps1) före körning.
 
@@ -275,8 +276,9 @@ Kör sedan:
 
 ### 5. Överlämna till granskning innan ärendet avslutas
 
-GitHub-exemplet kräver skrivrättighet för att kommentera ärenden. Sätt
-`tracker.provider.comment_on_completion` till `false` för enbart läsning. En avslutad körning
+Både standardflödet och GitHub-exemplet kräver skrivrättighet för att kommentera ärenden.
+Sätt `tracker.provider.comment_on_completion` till `false` för att stänga av kommentarerna.
+Det påverkar inte standardflödets separata publiceringsskript. En avslutad körning
 ändrar inte ärendets status. I kontinuerlig drift kan ett ärende som fortfarande är valbart
 köras igen, även efter ett lyckat försök. `max_turns` begränsar ett enskilt arbetsförsök.
 
