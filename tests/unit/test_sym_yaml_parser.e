@@ -62,6 +62,16 @@ feature -- Tests
 			assert ("prior hook still active", attached store.config as kept and then
 				attached kept.before_run_hook as before and then before.same_string ("echo original"))
 
+			across <<"hooks: {before_run: %"echo first\0echo second%"}", "codex: {command: %"app\u0000-server%"}">> as invalid loop
+				workflow_file.open_write
+				workflow_file.put_string ("---%Ntracker: {kind: memory, active_states: [Todo], terminal_states: [Done]}%N")
+				workflow_file.put_string (invalid.item + "%N---%N")
+				workflow_file.close
+				store.reload
+				assert ("NUL in native command", attached store.last_error as nul and then nul.code.same_string ("invalid_config"))
+				assert ("NUL keeps prior pair", not store.changed and store.workflow = original_workflow and store.config = original_config)
+			end
+
 			workflow_file.open_write
 			workflow_file.put_string ("---%N- memory%N---%N")
 			workflow_file.close
