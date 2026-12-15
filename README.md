@@ -123,7 +123,7 @@ failures, including native C compiler failures that some Eiffel driver versions 
 their exit code. The `tests` target can also be opened in EiffelStudio and run from the AutoTest
 tool.
 
-The harness currently runs 47 tests. GitHub coverage includes completion comments, configuration
+The harness currently runs 48 tests. GitHub coverage includes completion comments, configuration
 invalidation, fresh ID refreshes, multiple pages, pull-request exclusion, failure and recovery,
 malformed and duplicate records, truncated output, and secret-name retention across adapter
 replacement. Queued CLI outcomes keep those tracker tests independent of GitHub credentials and
@@ -410,8 +410,12 @@ copied into errors or logs. Malformed responses fail the whole operation without
 
 ### Completion comments
 
-The GitHub example enables `tracker.provider.comment_on_completion`. After a successful worker
-exit, the host runs `gh issue comment` for the configured repository and issue number. It passes
+The GitHub example enables `tracker.provider.comment_on_completion`. Once the `after_run` hook
+finishes and the worker exits successfully, the host checks the workflow file against the
+active configuration. Unreadable files and edits awaiting reload suppress the comment.
+The host fetches the individual issue by number. Its ID and number must still match, and it
+must meet the routing rules from both dispatch and completion. The host then runs
+`gh issue comment`. It passes
 the last turn's answer verbatim in a temporary UTF-8 file and removes the file after the call.
 For older models that omit the message phase, Symphony uses the last synchronous agent message.
 Only enable this for issues whose readers may see the answer. The agent receives no extra tools
@@ -420,7 +424,8 @@ or permissions. The tracker leaves labels and issue state alone. The
 
 Each eligible attempt can produce one comment, even when Codex reports a blocker or failed checks.
 Failed or cancelled runs, missing or blank answers, and issues that disappear, close or lose a
-required label at refresh are skipped. The host logs `github_comment_posted` or
+required label at refresh are skipped. A failed final read logs `github_comment_refresh_failed`
+and skips the comment. The host logs `github_comment_posted` or
 `github_comment_failed` without the answer or CLI output. A failed comment does not trigger a
 retry. A separate `github_comment_cleanup_failed` event means the temporary file may remain.
 Remove the `symphony` label for review to avoid repeated runs and comments.
