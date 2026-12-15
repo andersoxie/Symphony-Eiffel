@@ -14,6 +14,23 @@ if ([string]::IsNullOrWhiteSpace($Executable)) {
 $Executable = (Resolve-Path -LiteralPath $Executable -ErrorAction Stop).Path
 $workflow = Join-Path $repositoryRoot 'tests/fixtures/integration/WORKFLOW.md'
 
+if ($env:OS -eq 'Windows_NT') {
+    # A writer may have the workflow locked even after the readability check succeeds.
+    $lock = [IO.File]::Open($workflow, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::None)
+    $savedPreference = $ErrorActionPreference
+    try {
+        $ErrorActionPreference = 'Continue'
+        $lockedOutput = @(& $Executable --validate $workflow 2>&1)
+        $lockedExitCode = $LASTEXITCODE
+    } finally {
+        $ErrorActionPreference = $savedPreference
+        $lock.Dispose()
+    }
+    if ($lockedExitCode -ne 2 -or ($lockedOutput -join ' ') -notmatch 'missing_workflow_file') {
+        throw "Expected a workflow read error while locked. Got exit $lockedExitCode and $lockedOutput."
+    }
+}
+
 $rawLines = @(& $Executable --once $workflow 2>&1)
 $applicationExitCode = $LASTEXITCODE
 $lines = @($rawLines | ForEach-Object { $_.ToString() })

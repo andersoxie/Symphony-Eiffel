@@ -33,6 +33,8 @@ feature -- Parsing
 
 	cloned (a_value: JSON_VALUE): JSON_VALUE
 			-- Structurally independent JSON value.
+			-- Copy the encoded bytes directly. Re-encoding with EiffelStudio 25.02
+			-- corrupts characters above U+FFFF in both keys and string values.
 		local
 			object_copy: JSON_OBJECT
 			array_copy: JSON_ARRAY
@@ -40,7 +42,7 @@ feature -- Parsing
 			if attached {JSON_OBJECT} a_value as object_value then
 				create object_copy.make_empty
 				across object_value as cursor loop
-					object_copy.put (cloned (cursor.item), create {JSON_STRING}.make_from_string_32 (cursor.key.unescaped_string_32))
+					object_copy.put (cloned (cursor.item), create {JSON_STRING}.make_from_escaped_json_string (cursor.key.item.twin))
 				end
 				Result := object_copy
 			elseif attached {JSON_ARRAY} a_value as array_value then
@@ -48,7 +50,7 @@ feature -- Parsing
 				across array_value as cursor loop array_copy.extend (cloned (cursor.item)) end
 				Result := array_copy
 			elseif attached {JSON_STRING} a_value as string_value then
-				create {JSON_STRING} Result.make_from_string_32 (string_value.unescaped_string_32)
+				create {JSON_STRING} Result.make_from_escaped_json_string (string_value.item.twin)
 			elseif attached {JSON_NUMBER} a_value as number_value then
 				if number_value.is_integer then
 					create {JSON_NUMBER} Result.make_integer (number_value.integer_64_item)
