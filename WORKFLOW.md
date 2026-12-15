@@ -1,7 +1,8 @@
 ---
 # Default Windows workflow for Symphony-Eiffel itself. See README.md for setup.
 # --validate checks local configuration only. With --once or continuous polling,
-# the host hooks can commit, push and open draft PRs. Authenticate git, gh and Codex.
+# the host can comment on issues, commit, push and open draft PRs.
+# Authenticate git, gh (including permission to write issue comments) and Codex.
 # Remove the symphony label during review to stop further dispatch.
 tracker:
   kind: github
@@ -9,6 +10,7 @@ tracker:
     repository: andersoxie/Symphony-Eiffel
     hostname: github.com
     request_timeout_ms: 30000
+    comment_on_completion: true
   required_labels: [symphony]
   active_states: [open]
   terminal_states: [closed]
@@ -104,5 +106,7 @@ List individual changed, new or deleted files relative to the repository with fo
 Exclude unrelated files, secrets, logs and build output. Use a single-line title starting with a
 letter, at most 120 characters, without double quotes. The host adds the issue number.
 
-Summarize the changes, verification and blockers. Say whether you requested publication.
+The host posts your final answer to the issue after a successful run if the issue is still
+eligible. Keep credentials and private details out of it. Summarize the changes, verification
+and blockers. Say whether you requested publication.
 The host runs after your turn and records the PR URL in repository/.git/symphony-pr-url.
