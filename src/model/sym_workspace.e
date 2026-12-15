@@ -24,6 +24,8 @@ feature {NONE} -- Initialization
 
 feature -- Access
 
+	incomplete_marker_name: STRING = ".symphony-incomplete"
+
 	path: PATH
 
 	workspace_key: STRING_32

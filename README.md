@@ -75,6 +75,7 @@ bash scripts/test.sh
 python3 scripts/integration-test.py
 
 symphony=./.build/ubuntu/eiffel/EIFGENs/symphony/W_code/symphony
+python3 scripts/test-workspace-cleanup.py "$symphony"
 "$symphony" --validate examples/WORKFLOW.md
 "$symphony" --validate examples/github/WORKFLOW.md
 ```
@@ -123,7 +124,7 @@ failures, including native C compiler failures that some Eiffel driver versions 
 their exit code. The `tests` target can also be opened in EiffelStudio and run from the AutoTest
 tool.
 
-The harness currently runs 48 tests. GitHub coverage includes completion comments, configuration
+The harness currently runs 49 tests. GitHub coverage includes completion comments, configuration
 invalidation, fresh ID refreshes, multiple pages, pull-request exclusion, failure and recovery,
 malformed and duplicate records, truncated output, and secret-name retention across adapter
 replacement. Queued CLI outcomes keep those tracker tests independent of GitHub credentials and
@@ -623,6 +624,9 @@ operator or an unimplemented tool.
   `before_run`, and after `before_remove` immediately before deletion.
 - Newly created workspaces are marked incomplete until `after_create` succeeds. A later attempt
   resets a directory that still has the marker rather than silently reusing partial initialization.
+- Terminal cleanup removes read-only Git objects. If a file is locked, startup logs
+  `workspace_cleanup_failed` for that issue and continues. The next startup attempts cleanup
+  again if the issue is still terminal. Cleanup leaves link targets and their permissions alone.
 - Never configure `workspace.root` as a repository root, home directory, drive root, or shared data
   directory. Terminal-issue reconciliation may delete an issue workspace recursively.
 - `WORKFLOW.md` is trusted executable configuration. Hooks run on the host, outside the Codex
