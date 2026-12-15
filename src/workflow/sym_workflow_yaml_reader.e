@@ -9,6 +9,7 @@ inherit
 	YAML_PARSER
 		redefine
 			parse_document, parse_value, parse_plain_or_mapping, parse_block_sequence, parse_flow_key,
+			parse_single_quoted_scalar, parse_double_quoted_scalar,
 			resolve_scalar, parse_escape_sequence, skip_blanks_and_comments, add_error
 		end
 
@@ -236,6 +237,73 @@ feature {NONE} -- Block collections
 		end
 
 feature {NONE} -- Workflow scalar types
+
+	parse_single_quoted_scalar: YAML_STRING
+		do
+			create Result.make_single_quoted (quoted_text ('%''))
+		end
+
+	parse_double_quoted_scalar: YAML_STRING
+		do
+			create Result.make_double_quoted (quoted_text ('"'))
+		end
+
+	quoted_text (a_quote: CHARACTER_32): STRING_32
+			-- Fold physical breaks while we can still distinguish them from decoded escapes.
+		local
+			c: CHARACTER_32
+			blanks: INTEGER
+			closed: BOOLEAN
+		do
+			create Result.make (50)
+			advance (1)
+			from until at_end or closed loop
+				c := current_char
+				if c = a_quote then
+					advance (1)
+					if c = '%'' and then not at_end and then current_char = '%'' then
+						Result.append_character (c)
+						advance (1)
+						blanks := 0
+					else
+						closed := True
+					end
+				elseif c = '\' and then a_quote = '"' then
+					if peek_char (1) = '%N' then
+						advance (1)
+						append_quoted_break (Result, True)
+					else
+						Result.append_character (parse_escape_sequence)
+					end
+					blanks := 0
+				elseif c = '%N' then
+					Result.remove_tail (blanks)
+					append_quoted_break (Result, False)
+					blanks := 0
+				else
+					Result.append_character (c)
+					if c = ' ' or c = '%T' then blanks := blanks + 1 else blanks := 0 end
+					advance (1)
+				end
+			end
+			if not closed then add_error ("unterminated quoted string") end
+		end
+
+	append_quoted_break (a_text: STRING_32; a_escaped: BOOLEAN)
+			-- Empty continuation lines each contribute one LF. Ignore indentation.
+		do
+			advance_line
+			skip_blanks
+			if not at_end and then current_char = '%N' then
+				from until at_end or else current_char /= '%N' loop
+					a_text.append_character ('%N')
+					advance_line
+					skip_blanks
+				end
+			elseif not a_escaped then
+				a_text.append_character (' ')
+			end
+		end
 
 	parse_escape_sequence: CHARACTER_32
 			-- The library accepts unknown escapes and invalid hex as literal data.

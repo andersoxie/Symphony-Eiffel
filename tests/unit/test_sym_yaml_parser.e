@@ -83,6 +83,15 @@ feature -- Tests
 			assert_before_run ("|-%N    echo first%N    echo second", "%N", script, Void)
 		end
 
+	test_quoted_hook_line_breaks
+		do
+			assert_before_run ("%"echo%N    second%"", "%N", "echo second", "second%N")
+			assert_before_run ("'echo   %R%N    it''s folded'", "%R%N", "echo it's folded", Void)
+			assert_before_run ("%"echo %T%R    first%R  %R    echo second%"", "%R", "echo first%Necho second", Void)
+			assert_before_run ("%"echo fi\%N    rst\nnext\r\ %N    end%"", "%N", "echo first%Nnext%R  end", Void)
+			assert_before_run ("%"echo \%N    first\%N%N    echo second%"", "%N", "echo first%Necho second", Void)
+		end
+
 	test_workflow_shaped_document
 		local
 			p: SYM_YAML_PARSER

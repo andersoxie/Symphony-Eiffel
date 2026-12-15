@@ -22,6 +22,9 @@ operator surface. It is not a general distributed workflow engine or a hosted co
 Symphony uses the EiffelStudio YAML library to read workflow front matter. The document must
 be a mapping with unique string keys. Collections can use block or flow style, including
 multiline `[]` and `{}`. Literal and folded strings preserve YAML chomping for hook scripts.
+In single- and double-quoted hooks, an ordinary line break folds to a space. Use a literal
+block (`|`) for separate commands or end a double-quoted line with a backslash to join
+the lines without adding a space.
 Only plain `true`, `false`, nulls and signed 64-bit decimal integers become typed values.
 Quoted values, dates, floating-point text and words such as `on` and `off` remain strings.
 Workflow values cannot use anchors, aliases or tags. Nesting is limited to 100 levels.
@@ -144,7 +147,7 @@ failures, including native C compiler failures that some Eiffel driver versions 
 their exit code. The `tests` target can also be opened in EiffelStudio and run from the AutoTest
 tool.
 
-The harness currently runs 46 tests. GitHub coverage includes configuration invalidation, fresh ID
+The harness currently runs 47 tests. GitHub coverage includes configuration invalidation, fresh ID
 refreshes, multiple pages, pull-request exclusion, failure/recovery sequences, malformed and
 duplicate records, truncated output, and secret-name retention across adapter replacement. Queued CLI
 outcomes keep those tracker tests independent of GitHub credentials and network access. Separate
