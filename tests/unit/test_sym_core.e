@@ -359,11 +359,13 @@ feature -- Model/adapter tests
 		local
 			p: SYM_RFC3339
 			expected: DATE_TIME
-			long_fraction: STRING_8
+			padded, long_fraction: STRING_8
 		do
 			create p
 			create expected.make_fine (2024, 2, 29, 23, 45, 10.25)
-			assert ("fractional UTC", p.parsed (" 2024-02-29T23:45:10.250z ") ~ expected)
+			padded := " 2024-02-29T23:45:10.250z "
+			assert ("fractional UTC", p.parsed (padded) ~ expected)
+			assert ("input preserved", padded.same_string (" 2024-02-29T23:45:10.250z "))
 			assert ("positive offset crosses midnight", p.parsed ("2024-03-01T00:15:10.25+00:30") ~ expected)
 			assert ("negative offset", p.parsed ("2024-02-29T22:45:10.25-01:00") ~ expected)
 			assert ("invalid timestamp", p.parsed ("not-a-time") = Void)
@@ -372,11 +374,13 @@ feature -- Model/adapter tests
 			assert ("space in place of T", p.parsed ("2024-02-29 12:30:10Z") = Void)
 			assert ("slash in place of hyphen", p.parsed ("2024/02/29T12:30:10Z") = Void)
 			assert ("unpadded hour", p.parsed ("2024-02-29T2:30:10+00:00") = Void)
+			assert ("non-ASCII byte rejected", p.parsed ("2026-08-15T12:30:10Z%/233/") = Void)
+			assert ("non-ASCII padding rejected", p.parsed ({STRING_32} "%/8195/2024-02-29T12:30:10Z") = Void)
 			assert ("full-width zero in seconds", p.parsed ({STRING_32} "2024-02-29T12:30:1%/65296/Z") = Void)
 			assert ("Vai zero in seconds", p.parsed ({STRING_32} "2024-02-29T12:30:1%/42528/.20+00:30") = Void)
 			assert ("non-ASCII digit in fraction", p.parsed ({STRING_32} "2024-02-29T12:30:10.2%/65296/Z") = Void)
 			assert ("non-ASCII digit in offset", p.parsed ({STRING_32} "2024-02-29T12:30:10+00:3%/65296/") = Void)
-			assert ("valid wide string after invalid digits", p.parsed ({STRING_32} "2024-03-01T00:15:10.25+00:30") ~ expected)
+			assert ("valid wide string after invalid digits", p.parsed ({STRING_32} "2024-03-01T01:45:10.250+02:00") ~ expected)
 			assert ("empty fraction", p.parsed ("2024-02-29T12:30:10.Z") = Void)
 			create long_fraction.make_filled ('9', 314)
 			assert ("fraction outside representable seconds", p.parsed ("2024-02-29T12:30:59." + long_fraction + "Z") = Void)

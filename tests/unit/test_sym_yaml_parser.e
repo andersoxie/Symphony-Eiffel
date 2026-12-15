@@ -1,5 +1,5 @@
 note
-	description: "Focused tests for the native Symphony YAML subset parser."
+	description: "Workflow front matter parsing and reloads with the EiffelStudio YAML library."
 	license: "Apache-2.0"
 	testing: "execution/serial/symphony"
 
@@ -10,6 +10,123 @@ inherit
 	EQA_TEST_SET
 
 feature -- Tests
+
+	test_generated_workflow_and_reload
+		local
+			root, tracker, hooks: YAML_MAPPING
+			writer: YAML_WRITER
+			state: STRING_32
+			workflow_file: RAW_FILE
+			store: SYM_WORKFLOW_STORE
+			original_workflow: detachable SYM_WORKFLOW
+			original_config: detachable SYM_CONFIG
+		do
+			state := {STRING_32} "P%/229/g%/229/r"
+			create tracker.make
+			tracker.put_string ("memory", "kind")
+			tracker.put (create {YAML_SEQUENCE}.make_from_string_list (<<state>>), "active_states")
+			tracker.put (create {YAML_SEQUENCE}.make_from_string_list (<<"Done">>), "terminal_states")
+			create root.make
+			root.put (tracker, "tracker")
+			create hooks.make
+			hooks.put_string ("echo original", "before_run")
+			root.put (hooks, "hooks")
+			create writer.make
+			writer.write_document (create {YAML_DOCUMENT}.make (root))
+			create workflow_file.make_open_temporary
+			workflow_file.put_string ({UTF_CONVERTER}.utf_32_string_to_utf_8_string_8 (writer.output))
+			workflow_file.put_string ("---%NOriginal prompt%N")
+			workflow_file.close
+
+			create store.make (workflow_file.path)
+			original_workflow := store.workflow
+			original_config := store.config
+			assert ("generated workflow loaded", store.is_ready and store.changed and store.last_error = Void)
+			assert ("UTF-8 state", attached original_config and then original_config.is_active_state (state))
+			assert ("prompt separated", attached original_workflow and then original_workflow.prompt_template.same_string ("Original prompt"))
+
+			workflow_file.open_write
+			workflow_file.put_string ("---%Ntracker:%N  kind: memory%N  kind: github%N---%N")
+			workflow_file.close
+			store.reload
+			assert ("duplicate key", attached store.last_error as duplicate and then duplicate.code.same_string ("workflow_parse_error"))
+			assert ("duplicate keeps prior pair", not store.changed and store.workflow = original_workflow and store.config = original_config)
+
+			workflow_file.open_write
+			workflow_file.put_string ("---%Ntracker: {kind: memory, active_states: [Todo], terminal_states: [Done]}%N")
+			workflow_file.put_string ("hooks:%N  after_run: echo after%N  - before_run: echo changed%N---%N")
+			workflow_file.close
+			store.reload
+			assert ("mixed map and sequence", attached store.last_error as mixed and then mixed.code.same_string ("workflow_parse_error"))
+			assert ("bad hook keeps prior pair", not store.changed and store.workflow = original_workflow and store.config = original_config)
+			assert ("prior hook still active", attached store.config as kept and then
+				attached kept.before_run_hook as before and then before.same_string ("echo original"))
+
+			across <<"hooks: {before_run: %"echo first\0echo second%"}", "codex: {command: %"app\u0000-server%"}">> as invalid loop
+				workflow_file.open_write
+				workflow_file.put_string ("---%Ntracker: {kind: memory, active_states: [Todo], terminal_states: [Done]}%N")
+				workflow_file.put_string (invalid.item + "%N---%N")
+				workflow_file.close
+				store.reload
+				assert ("NUL in native command", attached store.last_error as nul and then nul.code.same_string ("invalid_config"))
+				assert ("NUL keeps prior pair", not store.changed and store.workflow = original_workflow and store.config = original_config)
+			end
+
+			workflow_file.open_write
+			workflow_file.put_string ("---%N- memory%N---%N")
+			workflow_file.close
+			store.reload
+			assert ("non-map root", attached store.last_error as failure and then failure.code.same_string ("workflow_front_matter_not_a_map"))
+			assert ("non-map keeps prior pair", not store.changed and store.workflow = original_workflow and store.config = original_config)
+
+			workflow_file.delete
+			store.reload_if_changed
+			assert ("missing during reload", attached store.last_error as missing and then missing.code.same_string ("missing_workflow_file"))
+			assert ("missing keeps prior pair", not store.changed and store.workflow = original_workflow and store.config = original_config)
+
+			workflow_file.open_write
+			workflow_file.put_string ("---%Ntracker:%N  kind: memory%N  active_states: [Todo,%N    Review]%N  terminal_states: [Done]%N")
+			workflow_file.put_string ("  provider: {path: %"\U0001F4C1/issues.json%", labels: {%"\U0001F4C1%": Todo}}%Nagent: {max_turns: 3}%N---%NNew prompt%N")
+			workflow_file.close
+			store.reload
+			workflow_file.delete
+			assert ("recovered", store.is_ready and store.changed and store.last_error = Void)
+			assert ("workflow replaced", attached store.workflow as w and then w /= original_workflow and then w.prompt_template.same_string ("New prompt"))
+			assert ("config replaced", attached store.config as c and then c /= original_config and then
+				c.max_turns = 3 and then c.is_active_state ("Review") and then not c.is_active_state (state) and then c.before_run_hook = Void)
+			assert ("provider path survives config copy", attached store.config as c and then
+				attached c.tracker_provider.string_item ("path") as path and then path.same_string ({STRING_32} "%/128193//issues.json"))
+			assert ("provider key survives config copy", attached store.config as c and then
+				attached c.tracker_provider.object_item ("labels") as labels and then labels.count = 1 and then
+				across labels as entry all entry.key.same_string ({STRING_32} "%/128193/") end)
+		rescue
+			if attached workflow_file as f then
+				if not f.is_closed then f.close end
+				if f.exists then f.delete end
+			end
+		end
+
+	test_block_hook_line_breaks
+		local
+			script: STRING_32
+		do
+			script := "echo first%Necho second"
+			assert_before_run ("|-%N    echo first%R    echo second", "%N", script, "first%Nsecond%N")
+			assert_before_run ("|-%R    echo first%R    echo second", "%R", script, Void)
+			assert_before_run ("|-%R%N    echo first%R%N    echo second", "%R%N", script, Void)
+			assert_before_run ("|-%N    echo first%N    echo second", "%N", script, Void)
+			assert_before_run ("|-%N    first%N      %N    %T%N    last", "%N", "first%N  %N%T%Nlast", Void)
+			assert_before_run (">-%N    first%N    %Tsecond%N    last", "%N", "first%N%Tsecond%Nlast", Void)
+		end
+
+	test_quoted_hook_line_breaks
+		do
+			assert_before_run ("%"echo%N    second%"", "%N", "echo second", "second%N")
+			assert_before_run ("'echo   %R%N    it''s folded'", "%R%N", "echo it's folded", Void)
+			assert_before_run ("%"echo %T%R    first%R  %R    echo second%"", "%R", "echo first%Necho second", Void)
+			assert_before_run ("%"echo fi\%N    rst\nnext\r\ %N    end%"", "%N", "echo first%Nnext%R  end", Void)
+			assert_before_run ("%"echo \%N    first\%N%N    echo second%"", "%N", "echo first%Necho second", Void)
+		end
 
 	test_workflow_shaped_document
 		local
@@ -42,6 +159,16 @@ feature -- Tests
 			assert ("empty clip", attached p.root as empty_root and then attached empty_root.string_item ("empty_clip") as empty_value and then empty_value.same_string (""))
 			p.parse ("folded_keep: >+%N  one%N%N%Nnext: value")
 			assert ("fold keep", attached p.root as keep_root and then attached keep_root.string_item ("folded_keep") as folded_keep and then folded_keep.same_string ("one%N%N%N"))
+			p.parse ("# empty document%N")
+			assert ("empty map", attached p.root as empty and then empty.is_empty)
+			p.parse ("items:%N  -%N    kind: memory%N  - # empty%N  - kind: github%Nnext: 1")
+			assert ("sequence of maps and null", attached p.root as doc and then doc.has_key ("next") and then
+				attached doc.array_item ("items") as items and then items.count = 3 and then
+				items.i_th (1).is_object and then items.i_th (2).is_null and then items.i_th (3).is_object)
+			p.parse ("states:%N- Todo%N- Active%N-next: ok%N'- literal': ok")
+			assert ("indentless sequence and dash keys", attached p.root as doc and then
+				attached doc.array_item ("states") as states and then states.count = 2 and then
+				doc.has_key ("-next") and then doc.has_key ("- literal"))
 		end
 
 	test_scalars_and_flow_collections
@@ -69,6 +196,15 @@ feature -- Tests
 				assert ("nested flow", attached r.array_item ("flow") as flow and then flow.count = 3 and then attached {JSON_OBJECT} flow.i_th (2) as inner and then attached inner.number_item ("two") as two and then two.integer_64_item = 2)
 			else
 				assert ("root object", False)
+			end
+			p.parse ("'empty': # no value%R%Nnext: {labels: [on, off, 'true', '42', 1.5, 2026-01-02],%R%N  icon: %"\U0001F4C1%"}")
+			assert ("empty value", attached p.root as doc and then attached doc.item ("empty") as v and then v.is_null)
+			if attached p.root as doc and then attached doc.object_item ("next") as sibling then
+				assert ("workflow strings", attached sibling.array_item ("labels") as labels and then
+					labels.count = 6 and then across labels as label all label.item.is_string end)
+				assert ("Unicode escape", attached sibling.string_item ("icon") as icon and then icon.same_string ({STRING_32} "%/128193/"))
+			else
+				assert ("missing sibling", False)
 			end
 		end
 
@@ -113,9 +249,76 @@ feature -- Tests
 			assert_invalid_with (p, "indicator")
 			p.parse ("a: |%N    first%N  less")
 			assert_invalid_with (p, "indentation")
+			p.parse ("a: {b: 1, 'b': 2}")
+			assert_invalid_with (p, "duplicate")
+			p.parse ("a: [one}")
+			assert_invalid_with (p, "delimiter")
+			p.parse ("a: {]")
+			assert_invalid_with (p, "key")
+			p.parse ("a: 9223372036854775808")
+			assert_invalid_with (p, "64-bit")
+			p.parse ("a: %"bad\q%"")
+			assert_invalid_with (p, "escape")
+			p.parse ("a: %"\uD800%"")
+			assert_invalid_with (p, "unicode")
+			p.parse ("a: 1%N...%Nb: 2")
+			assert_invalid_with (p, "after")
+			p.parse ("a: &shared [one, two]%Nb: *shared")
+			assert_invalid_with (p, "anchors")
+			p.parse ("a: 1%N&anchor b: 2")
+			assert_invalid_with (p, "key")
+			p.parse ("hooks: {!tag before_run: echo ignored}")
+			assert_invalid_with (p, "key")
+			p.parse ("hooks: {before_run # missing colon: echo ignored}")
+			assert_invalid_with (p, "key")
+			p.parse ("hooks: before_run: echo inline")
+			assert_invalid_with (p, "block")
+			p.parse ("hooks:%N  before_run: %"echo first%N  after_run: echo second%"")
+			assert_invalid_with (p, "indentation")
+			p.parse ("hooks: {%"before%N    run%": echo second}")
+			assert_invalid_with (p, "key")
+			p.parse ("hooks: {before_run: %"echo hi%"#missing space%N}")
+			assert_invalid_with (p, "whitespace")
+			p.parse ("a: 1")
+			assert ("recovered", p.is_valid and p.error_message.is_empty and not p.has_non_mapping_root)
 		end
 
 feature {NONE} -- Assertions
+
+	assert_before_run (a_scalar, a_break: STRING_8; a_script: STRING_32; a_output: detachable STRING_8)
+			-- Check the exact script at the shell boundary. Optionally execute it as well.
+		local
+			f: RAW_FILE
+			store: SYM_WORKFLOW_STORE
+			runner: SYM_SHELL_RUNNER
+			output: STRING_8
+		do
+			create f.make_open_temporary
+			f.put_string ("---" + a_break + "tracker: {kind: memory, active_states: [Todo], terminal_states: [Done]}" + a_break)
+			f.put_string ("hooks:" + a_break + "  before_run: " + a_scalar + a_break + "---" + a_break + "First%R%NSecond")
+			f.close
+			create store.make (f.path)
+			f.delete
+			assert ("prompt line endings preserved", attached store.workflow as w and then w.prompt_template.same_string ("First%R%NSecond"))
+			if attached store.config as config and then attached config.before_run_hook as hook then
+				assert ("exact before_run script", hook.same_string (a_script))
+				if attached a_output then
+					create runner.make
+					runner.run_hook (hook, f.path.parent, 10_000)
+					assert ("hook succeeded", runner.last_result.is_success)
+					output := runner.last_result.output.twin
+					output.replace_substring_all ("%R%N", "%N")
+					assert ("exact hook output", output.same_string (a_output))
+				end
+			else
+				assert ("workflow has a before_run hook", False)
+			end
+		rescue
+			if attached f then
+				if not f.is_closed then f.close end
+				if f.exists then f.delete end
+			end
+		end
 
 	assert_invalid_with (a_parser: SYM_YAML_PARSER; a_fragment: READABLE_STRING_GENERAL)
 		do

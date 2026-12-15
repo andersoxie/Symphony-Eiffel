@@ -389,6 +389,13 @@ feature {NONE} -- Validation
 				set_error ("invalid_config", "polling.interval_ms must be positive")
 			elseif hook_timeout_ms <= 0 then
 				set_error ("invalid_config", "hooks.timeout_ms must be positive")
+			elseif (attached after_create_hook as ac and then ac.has ('%U')) or else
+				(attached before_run_hook as br and then br.has ('%U')) or else
+				(attached after_run_hook as ar and then ar.has ('%U')) or else
+				(attached before_remove_hook as rm and then rm.has ('%U'))
+			then
+					-- Both native launchers use NUL-terminated arguments.
+				set_error ("invalid_config", "workspace hook commands cannot contain NUL")
 			elseif max_concurrent_agents <= 0 then
 				set_error ("invalid_config", "agent.max_concurrent_agents must be positive")
 			elseif max_turns <= 0 then
@@ -397,6 +404,8 @@ feature {NONE} -- Validation
 				set_error ("invalid_config", "agent.max_retry_backoff_ms must be positive")
 			elseif strings.is_blank (codex_command) then
 				set_error ("invalid_config", "codex.command must be non-empty")
+			elseif codex_command.has ('%U') then
+				set_error ("invalid_config", "codex.command cannot contain NUL")
 			elseif turn_timeout_ms <= 0 then
 				set_error ("invalid_config", "codex.turn_timeout_ms must be positive")
 			elseif read_timeout_ms <= 0 then

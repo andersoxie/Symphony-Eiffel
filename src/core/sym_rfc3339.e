@@ -9,12 +9,30 @@ feature -- Parsing
 	parsed (a_text: READABLE_STRING_GENERAL): detachable DATE_TIME
 			-- UTC instant represented by `a_text', if valid.
 		local
-			s: STRING_32
+			s: STRING_8
+		do
+			if across 1 |..| a_text.count as i all a_text.code (i.item) <= 127 end then
+				create s.make (a_text.count)
+				s.append_string_general (a_text)
+				s.left_adjust
+				s.right_adjust
+				Result := parsed_ascii (s)
+			end
+		ensure
+			empty_text_not_parsed: a_text.is_empty implies Result = Void
+			attached_result_is_valid:
+				attached Result as value implies
+					value.is_correct_date_time (value.year, value.month, value.day, value.hour,
+						value.minute, value.fine_second, False)
+		end
+
+feature {NONE} -- Implementation
+
+	parsed_ascii (s: STRING_8): detachable DATE_TIME
+			-- Parse the trimmed ASCII timestamp and apply its zone.
+		local
 			zone, hours, minutes, offset: INTEGER
 		do
-			s := a_text.to_string_32.twin
-			s.left_adjust
-			s.right_adjust
 			if s.count >= 20 then
 				if s [s.count] = 'Z' or s [s.count] = 'z' then
 					Result := parsed_local (s, s.count - 1)
@@ -31,15 +49,7 @@ feature -- Parsing
 					end
 				end
 			end
-		ensure
-			empty_text_not_parsed: a_text.is_empty implies Result = Void
-			attached_result_is_valid:
-				attached Result as value implies
-					value.is_correct_date_time (value.year, value.month, value.day, value.hour,
-						value.minute, value.fine_second, False)
 		end
-
-feature {NONE} -- Implementation
 
 	normalized_utc (value: DATE_TIME; offset: INTEGER): detachable DATE_TIME
 			-- Apply the offset in place and return the UTC value if its year fits four digits.
@@ -53,7 +63,7 @@ feature {NONE} -- Implementation
 			end
 		end
 
-	parsed_local (s: STRING_32; last: INTEGER): detachable DATE_TIME
+	parsed_local (s: STRING_8; last: INTEGER): detachable DATE_TIME
 			-- Calendar and clock fields up to `last', before applying the zone.
 		require
 			has_base: 19 <= last and last <= s.count
@@ -68,7 +78,7 @@ feature {NONE} -- Implementation
 				(last = 19 or else (last > 20 and then s [20] = '.' and then
 					across 21 |..| last as i all is_ascii_digit (s [i.item]) end))
 			then
-				base := s.substring (1, 19).to_string_8
+				base := s.substring (1, 19)
 					-- The time library accepts a space as a separator but has no literal T code.
 				base [11] := ' '
 				create parser.make (base_format.value)
@@ -94,7 +104,7 @@ feature {NONE} -- Implementation
 			create Result.make ("yyyy-[0]mm-[0]dd [0]hh:[0]mi:[0]ss")
 		end
 
-	fractional_second (s: STRING_32; last: INTEGER): DOUBLE
+	fractional_second (s: STRING_8; last: INTEGER): DOUBLE
 			-- Value of the decimal digits at positions 21 through `last'.
 		local
 			first, stop: INTEGER
@@ -108,13 +118,13 @@ feature {NONE} -- Implementation
 			end
 		end
 
-	is_ascii_digit (c: CHARACTER_32): BOOLEAN
+	is_ascii_digit (c: CHARACTER_8): BOOLEAN
 			-- RFC 3339 permits only ASCII digits in numeric fields.
 		do
 			Result := c >= '0' and c <= '9'
 		end
 
-	matches (s: STRING_32; start: INTEGER; pattern: STRING_8): BOOLEAN
+	matches (s: STRING_8; start: INTEGER; pattern: STRING_8): BOOLEAN
 			-- Does `s' match `pattern' at `start', with 0 standing for an ASCII digit?
 		require
 			valid_start: start >= 1
