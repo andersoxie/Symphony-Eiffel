@@ -385,13 +385,16 @@ feature {NONE} -- Workflow scalar types
 			create text.make (80)
 			from until at_end or done loop
 				indent := current_indent
-				if is_blank_line then
-					skip_blanks
+					-- Spaces beyond the margin and tabs in the script are content.
+				if (margin = 0 or indent <= margin) and then
+					(at_position (position + indent) or else peek_char (indent) = '%N')
+				then
+					advance (indent)
 				elseif indent <= a_indent or else indent < margin then
 					done := True
 				else
 					if margin = 0 then margin := indent end
-					extra := indent > margin
+					extra := indent > margin or else peek_char (margin) = '%T'
 					if fold and then not text.is_empty and then not previous_extra and then not extra then
 						if breaks = 1 then text.append_character (' ') end
 						breaks := breaks - 1

@@ -72,7 +72,7 @@ feature -- Tests
 			end
 		end
 
-	test_literal_hook_line_breaks
+	test_block_hook_line_breaks
 		local
 			script: STRING_32
 		do
@@ -81,6 +81,8 @@ feature -- Tests
 			assert_before_run ("|-%R    echo first%R    echo second", "%R", script, Void)
 			assert_before_run ("|-%R%N    echo first%R%N    echo second", "%R%N", script, Void)
 			assert_before_run ("|-%N    echo first%N    echo second", "%N", script, Void)
+			assert_before_run ("|-%N    first%N      %N    %T%N    last", "%N", "first%N  %N%T%Nlast", Void)
+			assert_before_run (">-%N    first%N    %Tsecond%N    last", "%N", "first%N%Tsecond%Nlast", Void)
 		end
 
 	test_quoted_hook_line_breaks

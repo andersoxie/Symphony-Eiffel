@@ -46,7 +46,7 @@ feature {NONE} -- Initialization
 
 			create yaml
 			yaml.test_generated_workflow_and_reload
-			yaml.test_literal_hook_line_breaks
+			yaml.test_block_hook_line_breaks
 			yaml.test_quoted_hook_line_breaks
 			yaml.test_workflow_shaped_document
 			yaml.test_scalars_and_flow_collections
