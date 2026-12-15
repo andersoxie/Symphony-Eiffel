@@ -9,6 +9,11 @@ This repository targets a practical local-production profile: GitHub Issues or a
 is the tracker, workspaces and hooks run on the local host, and structured JSON Lines are the
 operator surface. It is not a general distributed workflow engine or a hosted control plane.
 
+**Running from the repository root without a workflow path selects [Symphony's own Windows
+workflow](WORKFLOW.md).** It can push changes and open draft pull requests for
+`andersoxie/Symphony-Eiffel`. See the [execution example](#run-symphony-on-itself-windows)
+or choose the [local JSON demo](#local-json-demo) explicitly.
+
 ## Supported profile
 
 | Area | Included |
@@ -190,6 +195,61 @@ Run `scripts/integration-test.ps1` inside the worker to exercise shell startup, 
 See [How to start](How%20to%20start.md) for an operator guide, including GitHub setup and the handoff
 from an agent run to manual review.
 
+### Run Symphony on itself (Windows)
+
+From the repository root, the default [WORKFLOW.md](WORKFLOW.md) selects open GitHub issues in
+`andersoxie/Symphony-Eiffel` with the `symphony` label. It runs one agent at a time for one turn.
+Review the workflow and [PowerShell publisher](scripts/Publish-SymphonyIssue.ps1) before running.
+Use a trusted checkout and queue. The hooks run on the host with your credentials and rely on
+the issue checkout's Git metadata.
+
+Build the current source, then validate locally. The optional Python 3 test exercises the hooks
+with local Git, a simulated Codex turn and a mock GitHub CLI.
+
+```powershell
+powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File .\scripts\build.ps1
+$symphony = ".\.build\eiffel\EIFGENs\symphony\W_code\symphony.exe"
+& $symphony --validate
+python scripts/test-default-workflow.py
+```
+
+For live execution, configure Git author and push credentials, authenticate `gh` with permission
+to read issues and create pull requests, and sign in to Codex. Make sure Git Bash can find
+`codex.exe` on `PATH`. For the desktop CLI, use the [PowerShell setup in the local demo](#local-json-demo).
+The workflow passes the selected Git Bash path to the MXC worker. For a separate PortableGit
+installation, set `$env:SYMPHONY_BASH` to its full `bin\bash.exe` path before starting Symphony.
+
+```powershell
+gh auth status --hostname github.com
+gh issue list --repo andersoxie/Symphony-Eiffel --state open --label symphony
+
+# Live dispatch. An eligible issue can result in a push and a draft PR against main.
+& $symphony --once
+```
+
+Suppose issue #37 is selected. The host clones Symphony into the issue workspace's `repository`
+directory and selects `codex/issue-37`. Codex runs the applicable Windows checks and can request
+publication by listing the verified files and test results in `.symphony-publish.json`. After
+a successful turn, the host checks the request, commits the listed changes, rechecks GitHub
+eligibility, pushes the branch and creates or updates a draft PR.
+
+Check for `workspace_hook_failed` even if you see `worker_completed`. The two events report
+different outcomes. To find the last published PR for this example, run
+
+```powershell
+$issue = 37
+$workspace = "$env:TEMP\symphony_workspaces\github.com_andersoxie_symphony-eiffel_$issue-*"
+Get-Content -Path "$workspace\repository\.git\symphony-pr-url"
+```
+
+If a push or PR creation fails, inspect `repository\.git\symphony-pending.json` and the
+checkout before retrying. The next eligible run retries the pending commit before starting Codex.
+
+Remove the `symphony` label during review and preserve any local results before closing the
+issue. Running `& $symphony` without `--once` keeps polling and can dispatch the same issue again.
+
+### Local JSON demo
+
 The example uses a local JSON tracker and creates a small Git repository for each new issue
 workspace. Inspect both files before running because workflow hooks are executable host commands.
 
@@ -231,7 +291,10 @@ expected while the issue is still in `Todo`. To poll continuously, omit `--once`
 An eligible issue in `examples/issues.json` causes `--once` to launch a real Codex session. Set its
 `dispatchable` field to `false` if you only want to exercise tracker polling.
 
-For GitHub Issues, start with [`examples/github/WORKFLOW.md`](examples/github/WORKFLOW.md). Replace
+### GitHub Issues for another repository
+
+For manual review without automatic pushes or pull requests, start with
+[`examples/github/WORKFLOW.md`](examples/github/WORKFLOW.md). Replace
 `YOUR-OWNER/YOUR-REPO` in both the provider and clone hook, authenticate `gh` separately, and select
 issues with the `symphony` label. **The example posts the Codex final answer as an issue comment.**
 Grant the host **Issues: write** for comments, or set `comment_on_completion: false` for polling
@@ -381,7 +444,8 @@ exit, the host runs `gh issue comment` for the configured repository and issue n
 the last turn's answer verbatim in a temporary UTF-8 file and removes the file after the call.
 For older models that omit the message phase, Symphony uses the last synchronous agent message.
 Only enable this for issues whose readers may see the answer. The agent receives no extra tools
-or permissions. Symphony leaves labels, issue state and pull requests alone.
+or permissions. The tracker leaves labels and issue state alone. The
+[repository default](WORKFLOW.md) uses separate host hooks for pushes and draft PRs.
 
 Each eligible attempt can produce one comment, even when Codex reports a blocker or failed checks.
 Failed or cancelled runs, missing or blank answers, and issues that disappear, close or lose a
@@ -510,8 +574,11 @@ body is the prompt template. Unknown top-level YAML keys are ignored for forward
 | `codex.stall_timeout_ms` | `300000` | Inactivity threshold used by the host policy; non-positive disables stall detection |
 
 Hook scripts run in the issue workspace. Ubuntu uses `sh -lc` and Windows uses noninteractive
-Windows PowerShell. Keep cross-platform hooks to commands available in both shells, or maintain a
-platform-specific workflow.
+Windows PowerShell. `SYMPHONY_WORKFLOW_DIR` points to the directory containing the selected
+workflow, so hooks can load scripts from the host checkout. `SYMPHONY_RUN_SUCCEEDED` is `1`
+only when `after_run` starts after a successful, uncancelled attempt whose refreshed issue
+is still active and dispatchable with the required labels. All other hooks receive `0`.
+The value describes the attempt at hook launch. It does not certify the agent's tests.
 
 ### Prompt syntax
 

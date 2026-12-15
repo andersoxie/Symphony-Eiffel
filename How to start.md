@@ -4,10 +4,11 @@ Use Symphony as a **task queue for Codex**:
 
 `GitHub Issues or issues.json → Symphony → separate workspace per issue → Codex edits and tests files`
 
-[WORKFLOW.md](examples/WORKFLOW.md) defines configuration and agent instructions. Use the
-[local JSON demo](examples/issues.json) for a first run, then the
-[GitHub Issues workflow](examples/github/WORKFLOW.md) for repository tasks. The local queue is
-read-only. The GitHub example posts the final Codex answer as an issue comment.
+From the repository root, [WORKFLOW.md](WORKFLOW.md) runs Symphony on its own GitHub issues.
+Windows hooks can push commits and open draft PRs.
+See the [Windows execution example](README.md#run-symphony-on-itself-windows) for setup.
+For a first run without publication, pass the [local JSON demo](examples/WORKFLOW.md) explicitly.
+The [generic GitHub workflow](examples/github/WORKFLOW.md) posts the final answer as an issue comment.
 
 ## Quick start
 
@@ -142,8 +143,9 @@ that workspace is not sufficient preservation. An open GitHub issue without the 
 is suitable for review without making it terminal.
 
 When ready, omit `--once` to poll continuously. An issue that remains eligible can run repeatedly,
-even after a successful attempt. `max_turns` limits one worker attempt, not the issue's total
-lifetime. Symphony leaves issue states and PR publication to the operator.
+even after a successful attempt. `max_turns` limits one worker attempt. The demo and generic GitHub
+example leave PR creation to the operator. With the default workflow, check the draft PR and
+the hook results before closing the issue.
 
 ## Svensk arbetsguide
 
@@ -198,6 +200,12 @@ när Codex uppgraderas. Mocktestet kontrollerar klientprotokollet utan riktiga k
 validering eller ett mocktest bekräftar inte åtkomst till GitHub.
 
 ### 4. Koppla flödet till ett riktigt projekt
+
+Från repots rot använder Symphony [WORKFLOW.md](WORKFLOW.md) när du utelämnar sökvägen.
+På Windows kör `& $symphony --validate` en lokal kontroll. **`& $symphony --once` kan pusha
+ändringar och skapa en PR som utkast** för öppna ärenden med etiketten `symphony` i
+`andersoxie/Symphony-Eiffel`. Läs [körningsexemplet](README.md#run-symphony-on-itself-windows)
+och granska [publiceringsskriptet](scripts/Publish-SymphonyIssue.ps1) före körning.
 
 För GitHub Issues: kopiera [GitHub-exemplet](examples/github/WORKFLOW.md) till exempelvis
 `pilot/WORKFLOW.md`. Byt båda förekomsterna av `YOUR-OWNER/YOUR-REPO` till ditt repo. Kontrollera
@@ -288,10 +296,10 @@ finns i arbetskatalogen räcker inte; kopiera resultatet eller pusha det till et
 
 ### 6. Bygg vidare från den fungerande kedjan
 
-GitHub Issues kan nu vara den direkta uppdragskällan. Nästa integrationssteg kan vara en separat,
-uttryckligt konfigurerad återrapportering som bevarar resultat, länkar en PR till rätt ärende och
-stoppar fortsatt körning under granskning. Den inbyggda adaptern ändrar inte status och
-publicerar inte PR:er.
+Standardflödets PowerShell-skript kan publicera en verifierad ändring som en PR kopplad till
+ärendet. Kontrollera om `workspace_hook_failed` finns i loggen även när arbetet avslutats med
+`worker_completed`. Ta bort etiketten `symphony` under granskningen. Den inbyggda adaptern
+ändrar inte ärendets status.
 
 För Jira behövs fortfarande en separat adapter eller en integration som exporterar ärenden till
 JSON-kön. En sådan integration behöver även hantera överlämning till granskning och säkra

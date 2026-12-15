@@ -525,10 +525,16 @@ feature {NONE} -- Cleanup
 
 	run_after_run_safely (a_workspace: SYM_WORKSPACE; a_config: SYM_CONFIG)
 		local
-			retried: BOOLEAN
+			retried, succeeded: BOOLEAN
 		do
 			if not retried then
-				workspace_manager.run_after_run (a_workspace, a_config)
+				-- Cleanup always runs. Only allow a successful handoff while the
+				-- refreshed issue is still assigned to this workflow.
+				succeeded := attached outcome as result_info and then result_info.is_success and then
+					not result_info.is_terminal and then attached result_info.latest_issue as latest and then
+					a_config.is_active_state (latest.state) and then is_routable (latest, a_config) and then
+					not is_cancellation_requested
+				workspace_manager.run_after_run (a_workspace, a_config, succeeded)
 			end
 		rescue
 			logger.error_last_exception_type ("runner_after_run_failed")
