@@ -8,14 +8,32 @@ feature -- Parsing
 
 	parsed (a_text: READABLE_STRING_GENERAL): detachable DATE_TIME
 		local
-			s, base, fraction: STRING_32
+			s: STRING_8
+		do
+			if across 1 |..| a_text.count as i all a_text.code (i.item) <= 127 end then
+				create s.make (a_text.count)
+				s.append_string_general (a_text)
+				s.left_adjust
+				s.right_adjust
+				Result := parsed_ascii (s)
+			end
+		ensure
+			empty_text_not_parsed: a_text.is_empty implies Result = Void
+			attached_result_is_valid:
+				attached Result as value implies
+					date_time_valid (value.year, value.month, value.day, value.hour,
+						value.minute, value.fine_second)
+		end
+
+feature {NONE} -- Implementation
+
+	parsed_ascii (s: STRING_8): detachable DATE_TIME
+		local
+			base, fraction: STRING_8
 			y, mo, d, h, mi: INTEGER
 			sec: DOUBLE
 			zone_index, dot_index, sign, offset_minutes: INTEGER
 		do
-			s := a_text.to_string_32.twin
-			s.left_adjust
-			s.right_adjust
 			if s.count >= 20 and then s [5] = '-' and then s [8] = '-' and then
 				s [11] = 'T' and then s [14] = ':' and then s [17] = ':'
 			then
@@ -41,7 +59,7 @@ feature -- Parsing
 						mi := base.substring (15, 16).to_integer
 						sec := base.substring (18, 19).to_integer.to_double
 						if not fraction.is_empty then
-							sec := sec + ("0." + fraction.to_string_8).to_double
+							sec := sec + ("0." + fraction).to_double
 						end
 						if date_time_valid (y, mo, d, h, mi, sec) then
 							create Result.make_fine (y, mo, d, h, mi, sec)
@@ -65,17 +83,11 @@ feature -- Parsing
 					end
 				end
 			end
-		ensure
-			empty_text_not_parsed: a_text.is_empty implies Result = Void
-			attached_result_is_valid:
-				attached Result as value implies
-					date_time_valid (value.year, value.month, value.day, value.hour,
-						value.minute, value.fine_second)
 		end
 
 feature {NONE} -- Validation
 
-	zone_start (s: STRING_32): INTEGER
+	zone_start (s: READABLE_STRING_8): INTEGER
 		local
 			i: INTEGER
 		do
@@ -85,7 +97,7 @@ feature {NONE} -- Validation
 			end
 		end
 
-	valid_digits (s: READABLE_STRING_GENERAL): BOOLEAN
+	valid_digits (s: READABLE_STRING_8): BOOLEAN
 		local
 			i: INTEGER
 		do
