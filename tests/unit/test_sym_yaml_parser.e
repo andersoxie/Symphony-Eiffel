@@ -57,7 +57,8 @@ feature -- Tests
 			assert ("non-map keeps prior pair", not store.changed and store.workflow = original_workflow and store.config = original_config)
 
 			workflow_file.open_write
-			workflow_file.put_string ("---%Ntracker:%N  kind: memory%N  active_states: [Todo,%N    Review]%N  terminal_states: [Done]%Nagent: {max_turns: 3}%N---%NNew prompt%N")
+			workflow_file.put_string ("---%Ntracker:%N  kind: memory%N  active_states: [Todo,%N    Review]%N  terminal_states: [Done]%N")
+			workflow_file.put_string ("  provider: {path: %"\U0001F4C1/issues.json%", labels: {%"\U0001F4C1%": Todo}}%Nagent: {max_turns: 3}%N---%NNew prompt%N")
 			workflow_file.close
 			store.reload
 			workflow_file.delete
@@ -65,6 +66,11 @@ feature -- Tests
 			assert ("workflow replaced", attached store.workflow as w and then w /= original_workflow and then w.prompt_template.same_string ("New prompt"))
 			assert ("config replaced", attached store.config as c and then c /= original_config and then
 				c.max_turns = 3 and then c.is_active_state ("Review") and then not c.is_active_state (state))
+			assert ("provider path survives config copy", attached store.config as c and then
+				attached c.tracker_provider.string_item ("path") as path and then path.same_string ({STRING_32} "%/128193//issues.json"))
+			assert ("provider key survives config copy", attached store.config as c and then
+				attached c.tracker_provider.object_item ("labels") as labels and then labels.count = 1 and then
+				across labels as entry all entry.key.same_string ({STRING_32} "%/128193/") end)
 		rescue
 			if attached workflow_file as f then
 				if not f.is_closed then f.close end
