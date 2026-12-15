@@ -115,6 +115,12 @@ feature -- Reads
 
 feature -- Completion
 
+	can_report_completion (a_config: SYM_CONFIG): BOOLEAN
+			-- Read only adapter configuration. Reporting rechecks it under the lock.
+		do
+			Result := adapter.can_report_completion (a_config)
+		end
+
 	report_completion (a_config: SYM_CONFIG; a_issue: SYM_ISSUE; a_text: STRING_32)
 			-- Serialize with reads and adapter replacement.
 		local

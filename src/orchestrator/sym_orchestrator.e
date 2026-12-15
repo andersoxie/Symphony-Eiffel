@@ -354,13 +354,12 @@ feature {NONE} -- Worker completion
 					claimed.remove (a_issue_id)
 					if finished.is_failure then logger.error ("worker_terminal_cleanup_failed", finished.message, context) else logger.info ("worker_terminal", finished.message, context) end
 				elseif finished.is_success then
-					-- Report only after joining a normally completed worker for the same issue.
-					if attached finished.final_answer as answer and then attached finished.latest_issue as latest and then
+					if attached finished.final_answer as answer and then not strings.is_blank (answer) and then
+						attached finished.latest_issue as latest and then latest.id.same_string (a_issue_id) and then
 						latest.identifier.same_string (a_entry.workspace_identifier) and then
-						attached effective_config as current_config and then policy.is_candidate (latest, current_config) and then
-						attached tracker as gateway
+						attached tracker as gateway and then gateway.can_report_completion (a_entry.config)
 					then
-						gateway.report_completion (a_entry.config, latest, answer)
+						report_completion (gateway, a_entry.config, latest, answer, context)
 					end
 					completed.force (True, a_issue_id)
 					if a_schedule_retries and attached effective_config as config then
@@ -388,6 +387,31 @@ feature {NONE} -- Worker completion
 				end
 				logger.error ("worker_outcome_missing", message, context)
 			end
+		end
+
+	report_completion (a_gateway: SYM_TRACKER_GATEWAY; a_config: SYM_CONFIG; a_issue: SYM_ISSUE;
+		a_answer: STRING_32; a_context: SYM_LOG_CONTEXT)
+			-- An edit during after_run can revoke consent before the next poll.
+			-- Leave scheduler state and the other workers' adapter alone.
+		local
+			loader: SYM_WORKFLOW_LOADER
+			failed: BOOLEAN
+		do
+			if not failed then
+				create loader.make
+				loader.load (store.path)
+				if attached effective_workflow as active and then attached loader.workflow as on_disk and then
+					active.signature.same_string (on_disk.signature)
+				then
+					a_gateway.report_completion (a_config, a_issue, a_answer)
+				else
+					logger.warning ("completion_skipped", "Workflow changed or could not be verified after the run", a_context)
+				end
+			end
+		rescue
+			logger.error_last_exception_type ("completion_failed")
+			failed := True
+			retry
 		end
 
 feature {NONE} -- Reconciliation

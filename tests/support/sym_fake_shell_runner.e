@@ -50,7 +50,8 @@ feature -- Observation
 
 feature -- Queued outcomes
 
-	raise_on_next_run (a_exception: EXCEPTION)
+	raise_after_queued_runs (a_exception: EXCEPTION)
+			-- Let any queued reads complete before raising on the next call.
 		do
 			next_exception := a_exception
 		end
@@ -92,7 +93,7 @@ feature -- Execution
 				file.close
 				body_file := file
 			end
-			if attached next_exception as failure then
+			if results.is_empty and then attached next_exception as failure then
 				next_exception := Void
 				failure.raise
 			end

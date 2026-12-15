@@ -58,6 +58,7 @@ feature {NONE} -- Initialization
 			github.test_configuration_invalidates_previous_source
 			github.test_configuration_boundaries
 			github.test_comment_requires_opt_in_across_reloads
+			github.test_comment_refresh_and_recovery
 			github.test_comment_failure_cleanup_and_recovery
 			github.test_paginated_snapshot_and_process_arguments
 			github.test_refresh_failure_empty_recovery_and_missing_issue
@@ -80,7 +81,7 @@ feature {NONE} -- Initialization
 			create gateway
 			gateway.test_secret_names_survive_adapter_replacements
 
-			io.put_string ("50 Eiffel tests passed.%N")
+			io.put_string ("51 Eiffel tests passed.%N")
 		end
 
 end

@@ -50,6 +50,12 @@ feature -- Contract
 			failure_has_no_issues: last_error /= Void implies last_issues.is_empty
 		end
 
+	can_report_completion (a_config: SYM_CONFIG): BOOLEAN
+			-- Do both the dispatch configuration and this adapter allow reporting?
+		do
+			Result := False
+		end
+
 	report_completion (a_config: SYM_CONFIG; a_issue: SYM_ISSUE; a_text: STRING_32)
 			-- Best-effort reporting for a completed attempt. Trackers are read-only by default.
 		do
