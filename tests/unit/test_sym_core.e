@@ -359,12 +359,17 @@ feature -- Model/adapter tests
 		local
 			p: SYM_RFC3339
 			a, b: detachable DATE_TIME
+			padded: STRING_8
 		do
 			create p
-			a := p.parsed ("2026-08-15T12:30:10.250Z")
-			b := p.parsed ("2026-08-15T14:30:10.250+02:00")
+			padded := " 2026-08-15T12:30:10.250Z "
+			a := p.parsed (padded)
+			b := p.parsed ({STRING_32} "2026-08-15T14:30:10.250+02:00")
 			assert ("valid timestamps", a /= Void and b /= Void)
 			if attached a as av and attached b as bv then assert ("same instant", av.is_equal (bv)) end
+			assert ("input preserved", padded.same_string (" 2026-08-15T12:30:10.250Z "))
+			assert ("non-ASCII byte rejected", p.parsed ("2026-08-15T12:30:10Z%/233/") = Void)
+			assert ("wide character rejected", p.parsed ({STRING_32} "2026-08-15T12:30:1%/65296/Z") = Void)
 			assert ("invalid timestamp", p.parsed ("not-a-time") = Void)
 		end
 
