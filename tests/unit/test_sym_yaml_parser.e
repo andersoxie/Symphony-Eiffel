@@ -72,6 +72,17 @@ feature -- Tests
 			end
 		end
 
+	test_literal_hook_line_breaks
+		local
+			script: STRING_32
+		do
+			script := "echo first%Necho second"
+			assert_before_run ("|-%N    echo first%R    echo second", "%N", script, "first%Nsecond%N")
+			assert_before_run ("|-%R    echo first%R    echo second", "%R", script, Void)
+			assert_before_run ("|-%R%N    echo first%R%N    echo second", "%R%N", script, Void)
+			assert_before_run ("|-%N    echo first%N    echo second", "%N", script, Void)
+		end
+
 	test_workflow_shaped_document
 		local
 			p: SYM_YAML_PARSER
@@ -210,6 +221,41 @@ feature -- Tests
 		end
 
 feature {NONE} -- Assertions
+
+	assert_before_run (a_scalar, a_break: STRING_8; a_script: STRING_32; a_output: detachable STRING_8)
+			-- Check the exact script at the shell boundary. Optionally execute it as well.
+		local
+			f: RAW_FILE
+			store: SYM_WORKFLOW_STORE
+			runner: SYM_SHELL_RUNNER
+			output: STRING_8
+		do
+			create f.make_open_temporary
+			f.put_string ("---" + a_break + "tracker: {kind: memory, active_states: [Todo], terminal_states: [Done]}" + a_break)
+			f.put_string ("hooks:" + a_break + "  before_run: " + a_scalar + a_break + "---" + a_break + "First%R%NSecond")
+			f.close
+			create store.make (f.path)
+			f.delete
+			assert ("prompt line endings preserved", attached store.workflow as w and then w.prompt_template.same_string ("First%R%NSecond"))
+			if attached store.config as config and then attached config.before_run_hook as hook then
+				assert ("exact before_run script", hook.same_string (a_script))
+				if attached a_output then
+					create runner.make
+					runner.run_hook (hook, f.path.parent, 10_000)
+					assert ("hook succeeded", runner.last_result.is_success)
+					output := runner.last_result.output.twin
+					output.replace_substring_all ("%R%N", "%N")
+					assert ("exact hook output", output.same_string (a_output))
+				end
+			else
+				assert ("workflow has a before_run hook", False)
+			end
+		rescue
+			if attached f then
+				if not f.is_closed then f.close end
+				if f.exists then f.delete end
+			end
+		end
 
 	assert_invalid_with (a_parser: SYM_YAML_PARSER; a_fragment: READABLE_STRING_GENERAL)
 		do

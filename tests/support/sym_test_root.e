@@ -46,6 +46,7 @@ feature {NONE} -- Initialization
 
 			create yaml
 			yaml.test_generated_workflow_and_reload
+			yaml.test_literal_hook_line_breaks
 			yaml.test_workflow_shaped_document
 			yaml.test_scalars_and_flow_collections
 			yaml.test_block_scalar_styles_and_chomping
@@ -75,7 +76,7 @@ feature {NONE} -- Initialization
 			create gateway
 			gateway.test_secret_names_survive_adapter_replacements
 
-			io.put_string ("45 Eiffel tests passed.%N")
+			io.put_string ("46 Eiffel tests passed.%N")
 		end
 
 end

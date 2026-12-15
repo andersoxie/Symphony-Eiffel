@@ -144,7 +144,7 @@ failures, including native C compiler failures that some Eiffel driver versions 
 their exit code. The `tests` target can also be opened in EiffelStudio and run from the AutoTest
 tool.
 
-The harness currently runs 45 tests. GitHub coverage includes configuration invalidation, fresh ID
+The harness currently runs 46 tests. GitHub coverage includes configuration invalidation, fresh ID
 refreshes, multiple pages, pull-request exclusion, failure/recovery sequences, malformed and
 duplicate records, truncated output, and secret-name retention across adapter replacement. Queued CLI
 outcomes keep those tracker tests independent of GitHub credentials and network access. Separate

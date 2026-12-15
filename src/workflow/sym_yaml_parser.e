@@ -35,6 +35,7 @@ feature -- Parsing
 		local
 			reader: SYM_WORKFLOW_YAML_READER
 			document: detachable YAML_DOCUMENT
+			source: STRING_32
 			failed: BOOLEAN
 		do
 			root := Void
@@ -46,7 +47,14 @@ feature -- Parsing
 				error_message := "Invalid UTF-8 in YAML front matter"
 			else
 				create reader.make
-				document := reader.parse_document ({UTF_CONVERTER}.utf_8_string_8_to_string_32 (a_yaml))
+					-- The library scans for LF when advancing over a block scalar line.
+					-- Normalize physical breaks before parsing any quoted escapes.
+				source := {UTF_CONVERTER}.utf_8_string_8_to_string_32 (a_yaml)
+				if source.has ('%R') then
+					source.replace_substring_all ("%R%N", "%N")
+					source.replace_substring_all ("%R", "%N")
+				end
+				document := reader.parse_document (source)
 				if attached reader.errors as errors and then not errors.is_empty then
 					error_message := errors.first
 				elseif not attached document or else not attached document.root as value then
