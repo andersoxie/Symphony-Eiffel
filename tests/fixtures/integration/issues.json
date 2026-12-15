@@ -45,6 +45,14 @@
       "state": "Todo",
       "labels": ["symphony"],
       "dispatchable": true
+    },
+    {
+      "id": "mock-unknown-request",
+      "identifier": "MOCK-UNKNOWN-REQUEST",
+      "title": "Reject a server request before the thread/start reply",
+      "state": "Todo",
+      "labels": ["symphony"],
+      "dispatchable": true
     }
   ]
 }

@@ -66,7 +66,7 @@ ec -version
 
 From the repository root, build Symphony, run the unit tests, and exercise the mock app-server.
 The Ubuntu mock runs four issues for two turns each and checks that every app-server and its
-child exit. Three more issues exercise early failures. All these checks run without credentials.
+child exit. Four more issues exercise early failures. All these checks run without credentials.
 
 ```bash
 bash scripts/build.sh
@@ -137,8 +137,9 @@ current-schema cumulative token events, rate-limit telemetry, safe handling of a
 payload, a structured response to an unsupported dynamic-tool request with a string request ID,
 and descendant-process containment even when the mock app-server leader exits first. The fixture
 also finishes a helper before the main turn, replays a stale completion, and checks that declined
-command and file-change requests leave the active turn running. It exercises exits during
-`initialize`, `thread/start` and `turn/start`.
+command and file-change requests leave the active turn running. It exercises overlapping
+request IDs, rejection of an unknown request, and exits during `initialize`, `thread/start`
+and `turn/start`.
 
 If configuration loading fails with `VD00` before Eiffel source is checked, verify that every
 library referenced by `symphony.ecf` exists and is readable. In particular, a damaged,

@@ -16,7 +16,7 @@ while IFS= read -r line; do
         echo 'SYMPHONY_PROTOCOL_SECRET_SENTINEL' >&2
         exit 42
       fi
-      if [[ "$descendant_started" -eq 0 && $PWD != */MOCK-*-EXIT ]]; then
+      if [[ "$descendant_started" -eq 0 && $PWD != */MOCK-*-EXIT && $PWD != */MOCK-UNKNOWN-REQUEST ]]; then
         if [[ -n ${SYMPHONY_MOCK_LIFETIME:-} ]]; then
           # The Ubuntu verifier keeps the writer open through its process check.
           exec 3<"$SYMPHONY_MOCK_LIFETIME" || exit 1
@@ -49,6 +49,10 @@ while IFS= read -r line; do
         echo 'SYMPHONY_PROTOCOL_SECRET_SENTINEL' >&2
         exit 43
       fi
+      if [[ $PWD == */MOCK-UNKNOWN-REQUEST ]]; then
+        # A queued thread response must not erase the rejection or leak the server's method.
+        printf '%s\n' '{"id":2,"method":"rateLimit/SYMPHONY_PROTOCOL_SECRET_SENTINEL","params":{}}'
+      fi
       printf '%s\n' '{"id":2,"result":{"thread":{"id":"thread-mock"}}}'
       ;;
     *'"method":"turn/start"'*)
@@ -61,6 +65,14 @@ while IFS= read -r line; do
         exit 9
       fi
       turn_number=$((turn_number + 1))
+      if [[ "$turn_number" -eq 1 ]]; then
+        # Both endpoints may use id 3. Require a reply before acknowledging turn/start.
+        printf '%s\n' '{"id":3,"method":"item/tool/call","params":{"tool":"SYMPHONY_PROTOCOL_SECRET_SENTINEL"}}'
+        if ! IFS= read -r reply || [[ "$reply" != *'"id":3'* || "$reply" != *'"success":false'* ]]; then
+          echo 'Expected a rejection of the numeric tool request' >&2
+          exit 9
+        fi
+      fi
       printf '{"id":3,"result":{"turn":{"id":"turn-%s"}}}\n' "$turn_number"
       if [[ "$turn_number" -eq 1 ]]; then
         printf '%s\n' '{"payload":{"token":"SYMPHONY_PROTOCOL_SECRET_SENTINEL"}}'

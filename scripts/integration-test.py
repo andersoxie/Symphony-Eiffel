@@ -18,7 +18,7 @@ PROCESS_EXITS = {
     "MOCK-THREAD-EXIT": ("thread/start", 43),
     "MOCK-TURN-EXIT": ("turn/start", 44),
 }
-EARLY_FAILURES = set(PROCESS_EXITS)
+EARLY_FAILURES = set(PROCESS_EXITS) | {"MOCK-UNKNOWN-REQUEST"}
 
 
 def verify_issue(events, workspace):
@@ -42,7 +42,9 @@ def verify_issue(events, workspace):
     server_pid = int((workspace / ".fake-server.pid").read_text())
     if {int(event["fields"]["codex_app_server_pid"]) for event in sessions} != {server_pid}:
         raise ValueError(f"Expected both {workspace.name} turns to use its own app-server process.")
-    matching("event", "unsupported_tool_call", 1)
+    calls = [e["event"] for e in events if e["event"] in {"session_started", "unsupported_tool_call"}]
+    if calls != ["unsupported_tool_call", "session_started", "unsupported_tool_call", "session_started"]:
+        raise ValueError(f"{workspace.name}: expected a tool request before and after the first turn started.")
     matching("event", "other_message", 1)
     matching("message", "account/rateLimits/updated", 1)
     usage = matching("message", "thread/tokenUsage/updated", 2)[-1]["fields"]
@@ -65,10 +67,14 @@ def verify_early_failure(identifier, events):
         "startup_failed", "unsupported_request", "session_started", "worker_completed", "worker_failed",
     }]
     expected = ["startup_failed", "worker_failed"]
-    phase, code = PROCESS_EXITS[identifier]
-    fields = (f"(phase={phase})", f"(exit_code={code})")
-    if phase == "turn/start":
-        expected = ["worker_failed"]
+    if identifier == "MOCK-UNKNOWN-REQUEST":
+        expected.insert(0, "unsupported_request")
+        fields = ("Unsupported app-server request method",)
+    else:
+        phase, code = PROCESS_EXITS[identifier]
+        fields = (f"(phase={phase})", f"(exit_code={code})")
+        if phase == "turn/start":
+            expected = ["worker_failed"]
     if [e["event"] for e in observed] != expected or any(
         field not in event["message"] for event in observed for field in fields
     ):
@@ -124,7 +130,7 @@ def main():
             finally:
                 # Prevent a late mock from opening a FIFO whose writer has exited.
                 lifetime.unlink(missing_ok=True)
-    print("Mock integration passed for eight turns and process exits during initialize, thread/start and turn/start.")
+    print("Mock integration passed for eight turns, overlapping request IDs, rejected requests and process exits during initialize, thread/start and turn/start.")
 
 
 if __name__ == "__main__":

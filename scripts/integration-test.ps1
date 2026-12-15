@@ -29,7 +29,7 @@ if ($applicationExitCode -ne 0) {
 $allEvents = @($lines | Where-Object { $_.TrimStart().StartsWith('{') } | ForEach-Object { $_ | ConvertFrom-Json })
 $events = @($allEvents | Where-Object { $_.issue_identifier -ceq 'MOCK-1' })
 $sessions = @($events | Where-Object { $_.event -eq 'session_started' })
-$toolCalls = @($events | Where-Object { $_.event -eq 'unsupported_tool_call' })
+$toolCalls = @($events | Where-Object { $_.event -in 'unsupported_tool_call', 'session_started' } | Select-Object -ExpandProperty event)
 $unclassified = @($events | Where-Object { $_.event -eq 'other_message' })
 $usageEvents = @($events | Where-Object { $_.message -eq 'thread/tokenUsage/updated' })
 $rateLimitEvents = @($events | Where-Object { $_.message -eq 'account/rateLimits/updated' })
@@ -38,7 +38,9 @@ $pids = @($sessions | ForEach-Object { $_.fields.codex_app_server_pid } | Select
 
 if ($sessions.Count -ne 2) { throw "Expected two continuation turns; observed $($sessions.Count)." }
 if ($pids.Count -ne 1) { throw "Expected both turns to reuse one app-server process." }
-if ($toolCalls.Count -ne 1) { throw 'Expected one structured unsupported dynamic-tool response.' }
+if (($toolCalls -join ',') -cne 'unsupported_tool_call,session_started,unsupported_tool_call,session_started') {
+    throw 'Expected a tool request before and after the first turn started.'
+}
 if ($unclassified.Count -ne 1) { throw 'Expected one safely summarized unclassified protocol message.' }
 if ($rateLimitEvents.Count -ne 1) { throw 'Expected one rate-limit update event.' }
 if ($usageEvents.Count -ne 2 -or $usageEvents[-1].fields.input_tokens -ne 2 -or
@@ -51,7 +53,8 @@ if (($lines -join "`n") -match 'SYMPHONY_PROTOCOL_SECRET_SENTINEL') {
 foreach ($case in @(
     @{ Identifier = 'MOCK-INITIALIZE-EXIT'; Events = 'startup_failed,worker_failed'; Fields = '(phase=initialize)', '(exit_code=42)' },
     @{ Identifier = 'MOCK-THREAD-EXIT'; Events = 'startup_failed,worker_failed'; Fields = '(phase=thread/start)', '(exit_code=43)' },
-    @{ Identifier = 'MOCK-TURN-EXIT'; Events = 'worker_failed'; Fields = '(phase=turn/start)', '(exit_code=44)' }
+    @{ Identifier = 'MOCK-TURN-EXIT'; Events = 'worker_failed'; Fields = '(phase=turn/start)', '(exit_code=44)' },
+    @{ Identifier = 'MOCK-UNKNOWN-REQUEST'; Events = 'unsupported_request,startup_failed,worker_failed'; Fields = 'Unsupported app-server request method' }
 )) {
     $observed = @($allEvents | Where-Object {
         $_.issue_identifier -ceq $case.Identifier -and
@@ -86,4 +89,4 @@ foreach ($identifier in 'MOCK-1', 'MOCK-MISSING-STATUS') {
     }
 }
 
-Write-Host 'Mock integration passed for successful completion, missing turn status, descendant cleanup, and exits during initialize, thread/start and turn/start.'
+Write-Host 'Mock integration passed for successful completion, missing turn status, descendant cleanup, overlapping request IDs, rejected requests and exits during initialize, thread/start and turn/start.'
