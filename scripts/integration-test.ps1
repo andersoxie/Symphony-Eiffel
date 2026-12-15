@@ -46,7 +46,28 @@ if ($usageEvents.Count -ne 2 -or $usageEvents[-1].fields.input_tokens -ne 2 -or
     throw 'Expected cumulative tokenUsage.total counters from the current app-server schema.'
 }
 if (($lines -join "`n") -match 'SYMPHONY_PROTOCOL_SECRET_SENTINEL') {
-    throw 'An unclassified app-server payload was copied into application logs.'
+    throw 'Raw mock app-server data appeared in application logs.'
+}
+foreach ($case in @(
+    @{ Identifier = 'MOCK-INITIALIZE-EXIT'; Events = 'startup_failed,worker_failed'; Fields = '(phase=initialize)', '(exit_code=42)' },
+    @{ Identifier = 'MOCK-THREAD-EXIT'; Events = 'startup_failed,worker_failed'; Fields = '(phase=thread/start)', '(exit_code=43)' },
+    @{ Identifier = 'MOCK-TURN-EXIT'; Events = 'worker_failed'; Fields = '(phase=turn/start)', '(exit_code=44)' }
+)) {
+    $observed = @($allEvents | Where-Object {
+        $_.issue_identifier -ceq $case.Identifier -and
+        $_.event -in 'startup_failed', 'unsupported_request', 'session_started', 'worker_completed', 'worker_failed'
+    })
+    $sequence = ($observed | Select-Object -ExpandProperty event) -join ','
+    if ($sequence -cne $case.Events) {
+        throw "Expected $($case.Events) for $($case.Identifier), got $sequence."
+    }
+    foreach ($entry in $observed) {
+        foreach ($field in $case.Fields) {
+            if (-not $entry.message.Contains($field)) {
+                throw "Missing $field in $($case.Identifier) $($entry.event)."
+            }
+        }
+    }
 }
 if ($completed.Count -ne 1) { throw 'Expected a successful worker completion.' }
 $terminalEvents = @($allEvents | Where-Object {
@@ -65,4 +86,4 @@ foreach ($identifier in 'MOCK-1', 'MOCK-MISSING-STATUS') {
     }
 }
 
-Write-Host 'Mock integration passed for successful completion, missing turn status, descendant cleanup, and structured tool rejection.'
+Write-Host 'Mock integration passed for successful completion, missing turn status, descendant cleanup, and exits during initialize, thread/start and turn/start.'

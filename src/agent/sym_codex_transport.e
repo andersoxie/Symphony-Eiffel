@@ -42,7 +42,7 @@ feature -- Status
 		do
 			Result := attached process as p and then p.is_running
 		ensure
-			running_process_available: Result implies attached process as p and then p.is_running
+			running_process_available: Result implies process /= Void
 		end
 
 	has_live_processes: BOOLEAN
@@ -81,6 +81,38 @@ feature -- Lifecycle
 			command_present: not a_command.is_empty
 			no_live_processes: not has_live_processes
 		local
+			failed: BOOLEAN
+		do
+			if not failed then
+				if attached process_guard as previous then
+					previous.close_when_empty
+					if previous.is_attached then
+						create last_error.make ("codex_termination_error", "Previous app-server group is still live")
+					else
+						process_guard := Void
+					end
+				end
+				if process_guard = Void then
+					-- Output callbacks from a previous child retain their old inbox.
+					create inbox.make
+					process := Void
+					launch_child (a_command, a_cwd, a_workspace_root, a_secret_names)
+				end
+			end
+		ensure
+			contained_or_error: last_error /= Void or else
+				(attached process_guard as attached_guard and then attached_guard.is_attached)
+		rescue
+			-- Leave the launcher published so stop can reap a partially started child.
+			create last_error.make ("codex_launch_error", "Unexpected app-server process launch failure")
+			failed := True
+			retry
+		end
+
+feature {NONE} -- Launch
+
+	launch_child (a_command: READABLE_STRING_GENERAL; a_cwd, a_workspace_root: PATH; a_secret_names: ITERABLE [STRING_32])
+		local
 			p: PROCESS
 			guard: SYM_PROCESS_GROUP_GUARD
 			args: ARRAYED_LIST [READABLE_STRING_GENERAL]
@@ -88,7 +120,6 @@ feature -- Lifecycle
 		do
 			last_error := Void
 			last_message := Void
-			containment_failed := False
 			if not safety.is_existing_workspace_directory (a_workspace_root, a_cwd) then
 				create last_error.make ("workspace_path_escape", "Codex cwd must be a per-issue workspace inside workspace.root")
 			else
@@ -111,7 +142,6 @@ feature -- Lifecycle
 					if guard.is_attached then
 						process_guard := guard
 					else
-						containment_failed := True
 						create last_error.make ("codex_launch_error",
 							"Failed to establish OS process-group containment")
 					end
@@ -119,17 +149,9 @@ feature -- Lifecycle
 					create last_error.make ("codex_launch_error", "Failed to launch bash/Codex app-server")
 				end
 			end
-		ensure
-			contained_or_error: last_error /= Void or else
-				(attached process_guard as attached_guard and then attached_guard.is_attached)
-		rescue
-			-- Preserve any launched process and guard so `stop' can still own and
-			-- terminate them during runner cleanup.
-			if process /= Void and then process_guard = Void then
-				containment_failed := True
-			end
-			create last_error.make ("codex_launch_error", "Unexpected app-server process launch failure")
 		end
+
+feature -- Shutdown
 
 	stop
 		local
@@ -185,7 +207,6 @@ feature -- Lifecycle
 			-- do not keep the worker alive forever solely because no group handle exists.
 			if last_error = Void then
 				process := Void
-				containment_failed := False
 			end
 		ensure
 			terminated_or_error: last_error /= Void or else not has_live_processes
@@ -197,18 +218,30 @@ feature -- Lifecycle
 feature -- Messaging
 
 	send (a_message: JSON_OBJECT)
+		local
+			failed: BOOLEAN
 		do
-			last_error := Void
-			if attached process as p and then p.is_running then
-				p.put_string (a_message.representation + "%N")
-				if p.has_input_error then create last_error.make ("codex_write_error", "Failed writing JSONL message to app-server") end
-			else
-				create last_error.make ("codex_process_exit", "App-server is not running")
+			if not failed then
+				last_error := Void
+				if attached process as p and then p.is_running then
+					p.put_string (a_message.representation + "%N")
+					if p.has_input_error then
+						if p.has_exited then
+							last_error := process_exit_error ("App-server exited during write")
+						else
+							create last_error.make ("codex_write_error", "Failed writing JSONL message to app-server")
+						end
+					end
+				else
+					last_error := process_exit_error ("App-server is not running")
+				end
 			end
 		ensure
 			unavailable_process_reported: not (old is_running) implies last_error /= Void
 		rescue
 			create last_error.make ("codex_write_error", "Unexpected app-server stdin failure")
+			failed := True
+			retry
 		end
 
 	next_message (a_silence_timeout_ms: INTEGER_64)
@@ -264,7 +297,7 @@ feature {NONE} -- Message wait implementation
 						create last_error.make ("codex_line_too_large", "App-server output exceeded the 10 MiB line limit")
 						done := True
 					elseif not is_running then
-						create last_error.make ("codex_process_exit", "App-server exited while awaiting a message")
+						last_error := process_exit_error ("App-server exited while awaiting a message")
 						done := True
 					else
 						if a_activity_extends_timeout and then inbox.activity_milliseconds > deadline_base then
@@ -279,6 +312,21 @@ feature {NONE} -- Message wait implementation
 					end
 				end
 			end
+		end
+
+	process_exit_error (a_message: STRING_32): SYM_ERROR
+			-- A command or its stderr can contain secrets. Report only the observed status.
+		local
+			message: STRING_32
+		do
+			message := a_message.twin
+			if attached process as p and then p.launched and then p.has_exited then
+				message.append_string_general (" (exit_code=" + p.exit_code.out + ")")
+				if p.exit_code = 127 then
+					message.append_string_general (". Check that codex.command is available on the Bash PATH")
+				end
+			end
+			create Result.make ("codex_process_exit", message)
 		end
 
 feature {NONE} -- Child environment
@@ -331,8 +379,6 @@ feature {NONE} -- Collaborators
 	process: detachable PROCESS
 
 	process_guard: detachable SYM_PROCESS_GROUP_GUARD
-
-	containment_failed: BOOLEAN
 
 	inbox: SYM_JSONL_INBOX
 

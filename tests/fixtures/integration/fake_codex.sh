@@ -12,7 +12,11 @@ descendant_started=0
 while IFS= read -r line; do
   case "$line" in
     *'"method":"initialize"'*)
-      if [[ "$descendant_started" -eq 0 ]]; then
+      if [[ $PWD == */MOCK-INITIALIZE-EXIT ]]; then
+        echo 'SYMPHONY_PROTOCOL_SECRET_SENTINEL' >&2
+        exit 42
+      fi
+      if [[ "$descendant_started" -eq 0 && $PWD != */MOCK-*-EXIT ]]; then
         if [[ -n ${SYMPHONY_MOCK_LIFETIME:-} ]]; then
           # The Ubuntu verifier keeps the writer open through its process check.
           exec 3<"$SYMPHONY_MOCK_LIFETIME" || exit 1
@@ -28,7 +32,7 @@ while IFS= read -r line; do
         printf '%s\n' "$descendant_pid" > .fake-descendant.pid
         descendant_started=1
         if [[ -n ${SYMPHONY_MOCK_LIFETIME:-} ]]; then
-          # All issue processes must reach initialization before any can finish.
+          # Synchronize the workers that run turns before any of them can finish.
           printf '%s\n' "$$" > .fake-server.pid
           while :; do
             peers=(../*/.fake-server.pid)
@@ -41,9 +45,17 @@ while IFS= read -r line; do
       printf '%s\n' '{"id":1,"result":{"serverInfo":{"name":"fake-codex","version":"test"}}}'
       ;;
     *'"method":"thread/start"'*)
+      if [[ $PWD == */MOCK-THREAD-EXIT ]]; then
+        echo 'SYMPHONY_PROTOCOL_SECRET_SENTINEL' >&2
+        exit 43
+      fi
       printf '%s\n' '{"id":2,"result":{"thread":{"id":"thread-mock"}}}'
       ;;
     *'"method":"turn/start"'*)
+      if [[ $PWD == */MOCK-TURN-EXIT ]]; then
+        echo 'SYMPHONY_PROTOCOL_SECRET_SENTINEL' >&2
+        exit 44
+      fi
       if [[ "$waiting_for_tool_response" -eq 1 ]]; then
         echo 'Received turn/start while the main turn is still waiting for its tool response' >&2
         exit 9

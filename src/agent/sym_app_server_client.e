@@ -91,15 +91,17 @@ feature -- Lifecycle
 		local
 			request, params, capabilities, client_info: JSON_OBJECT
 		do
+			thread_id.wipe_out
+			turn_id.wipe_out
+			session_id.wipe_out
 			last_error := Void
+			last_event := Void
+			response := Void
 			final_answer := Void
 			transport.start (a_config.codex_command, a_workspace.path, a_config.workspace_root, a_secret_names)
-			if attached transport.last_error as e then
-				fail ("startup_failed", e)
-			else
+			last_error := transport.last_error
+			if last_error = Void then
 				create request.make_empty
-				request.put_string ("initialize", "method")
-				request.put_integer (1, "id")
 				create params.make_empty
 				create capabilities.make_empty
 				capabilities.put_boolean (True, "experimentalApi")
@@ -110,13 +112,11 @@ feature -- Lifecycle
 				client_info.put_string ("0.1.0", "version")
 				params.put (client_info, "clientInfo")
 				request.put (params, "params")
-				transport.send (request)
-				wait_response (1, a_config.read_timeout_ms)
-				if last_error = Void then
-					send_initialized
-					start_thread (a_workspace, a_config)
-				end
+				send_request (request, "initialize", 1, a_config.read_timeout_ms)
+				if last_error = Void then send_initialized end
+				if last_error = Void then start_thread (a_workspace, a_config) end
 			end
+			if attached last_error as failure then emit ("startup_failed", failure.message) end
 		ensure
 			thread_started_or_error: last_error /= Void or else not thread_id.is_empty
 			turn_count_unchanged: turn_count = old turn_count
@@ -155,12 +155,10 @@ feature -- Turns
 		do
 			last_error := Void
 			final_answer := Void
-			if not is_started then
+			if thread_id.is_empty then
 				create last_error.make ("codex_session_error", "Cannot start a turn before the session handshake")
 			else
 				create request.make_empty
-				request.put_string ("turn/start", "method")
-				request.put_integer (3, "id")
 				create params.make_empty
 				params.put_string (thread_id, "threadId")
 				create input.make_empty
@@ -176,8 +174,7 @@ feature -- Turns
 					params.put (sandbox_policy_for (policy, a_workspace.path), "sandboxPolicy")
 				end
 				request.put (params, "params")
-				transport.send (request)
-				wait_turn_start (a_config.read_timeout_ms)
+				start_turn (request, a_config.read_timeout_ms)
 				if last_error = Void then
 					turn_count := turn_count + 1
 					emit ("session_started", session_id)
@@ -202,6 +199,8 @@ feature {NONE} -- Handshake
 			create p.make_empty
 			n.put (p, "params")
 			transport.send (n)
+			last_error := transport.last_error
+			add_transport_phase ("initialized")
 		end
 
 	start_thread (a_workspace: SYM_WORKSPACE; a_config: SYM_CONFIG)
@@ -209,59 +208,61 @@ feature {NONE} -- Handshake
 			request, params: JSON_OBJECT
 		do
 			create request.make_empty
-			request.put_string ("thread/start", "method")
-			request.put_integer (2, "id")
 			create params.make_empty
 			params.put_string (a_workspace.path.canonical_path.name, "cwd")
 			params.put (json.cloned (a_config.approval_policy), "approvalPolicy")
 			params.put (json.cloned (a_config.thread_sandbox), "sandbox")
 			params.put_string ("symphony_eiffel", "serviceName")
 			request.put (params, "params")
-			transport.send (request)
-			wait_response (2, a_config.read_timeout_ms)
-			if last_error = Void and attached response as r and then attached json.object (r, "result") as result_object and then
-				attached json.object (result_object, "thread") as thread and then attached json.string (thread, "id") as id and then not id.is_empty
-			then
-				thread_id := id
-			else
-				fail ("startup_failed", create {SYM_ERROR}.make ("codex_protocol_error", "thread/start response has no thread.id"))
+			send_request (request, "thread/start", 2, a_config.read_timeout_ms)
+			if last_error = Void then
+				if attached response as r and then attached json.object (r, "result") as result_object and then
+					attached json.object (result_object, "thread") as thread and then attached json.string (thread, "id") as id and then not id.is_empty
+				then
+					thread_id := id
+				else
+					create last_error.make ("codex_protocol_error", "thread/start response has no thread.id")
+				end
 			end
 		end
 
-	wait_turn_start (a_timeout_ms: INTEGER_64)
+	start_turn (a_request: JSON_OBJECT; a_timeout_ms: INTEGER_64)
 		do
-			wait_response (3, a_timeout_ms)
-			if last_error = Void and attached response as r and then attached json.object (r, "result") as result_object and then
-				attached json.object (result_object, "turn") as turn and then attached json.string (turn, "id") as id and then not id.is_empty
-			then
-				turn_id := id
-				session_id := thread_id + "-" + turn_id
-			else
-				create last_error.make ("codex_protocol_error", "turn/start response has no turn.id")
+			send_request (a_request, "turn/start", 3, a_timeout_ms)
+			if last_error = Void then
+				if attached response as r and then attached json.object (r, "result") as result_object and then
+					attached json.object (result_object, "turn") as turn and then attached json.string (turn, "id") as id and then not id.is_empty
+				then
+					turn_id := id
+					session_id := thread_id + "-" + turn_id
+				else
+					create last_error.make ("codex_protocol_error", "turn/start response has no turn.id")
+				end
 			end
 		end
 
-	wait_response (a_id: INTEGER_64; a_timeout_ms: INTEGER_64)
+	send_request (a_request: JSON_OBJECT; a_method: STRING_32; a_id, a_timeout_ms: INTEGER_64)
 		local
-			done: BOOLEAN
 			started_at_ms, elapsed_ms, remaining_ms: INTEGER_64
 		do
 			response := Void
+			a_request.put_string (a_method, "method")
+			a_request.put_integer (a_id, "id")
+			transport.send (a_request)
+			last_error := transport.last_error
 			started_at_ms := clock.monotonic_milliseconds
-			from until done loop
+			from until last_error /= Void or response /= Void loop
 				elapsed_ms := clock.monotonic_milliseconds - started_at_ms
 				if elapsed_ms >= a_timeout_ms then
 					create last_error.make ("codex_timeout", "App-server response was not received before the configured timeout")
-					done := True
 				else
 					remaining_ms := a_timeout_ms - elapsed_ms
 					transport.next_message_with_absolute_timeout (remaining_ms)
 					if attached transport.last_error as e then
 						last_error := e
-						done := True
 					elseif attached transport.last_message as m then
 						if message_id (m) = a_id then
-							if attached m.item ("error") as response_error then
+							if m.has_key ("error") then
 								-- App-server error objects can contain echoed request data or
 								-- provider diagnostics. Keep that untrusted payload out of the
 								-- propagated error because worker errors are written to logs.
@@ -269,12 +270,22 @@ feature {NONE} -- Handshake
 							else
 								response := m
 							end
-							done := True
 						else
 							handle_async_message (m, Void)
 						end
 					end
 				end
+			end
+			add_transport_phase (a_method)
+		end
+
+	add_transport_phase (a_method: STRING_32)
+			-- Only locally supplied protocol method names are added to logged errors.
+		do
+			if attached last_error as failure and then (failure.code.same_string ("codex_process_exit") or else
+				failure.code.same_string ("codex_write_error") or else failure.code.same_string ("codex_timeout"))
+			then
+				create last_error.make (failure.code, failure.message + " (phase=" + a_method + ")")
 			end
 		end
 

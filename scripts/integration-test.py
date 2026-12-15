@@ -13,6 +13,12 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 FIXTURE = ROOT / "tests/fixtures/integration"
 DEFAULT_EXE = ROOT / ".build/ubuntu/eiffel/EIFGENs/symphony/W_code/symphony"
+PROCESS_EXITS = {
+    "MOCK-INITIALIZE-EXIT": ("initialize", 42),
+    "MOCK-THREAD-EXIT": ("thread/start", 43),
+    "MOCK-TURN-EXIT": ("turn/start", 44),
+}
+EARLY_FAILURES = set(PROCESS_EXITS)
 
 
 def verify_issue(events, workspace):
@@ -54,15 +60,33 @@ def verify_issue(events, workspace):
     return server_pid, child_pid
 
 
+def verify_early_failure(identifier, events):
+    observed = [e for e in events if e["event"] in {
+        "startup_failed", "unsupported_request", "session_started", "worker_completed", "worker_failed",
+    }]
+    expected = ["startup_failed", "worker_failed"]
+    phase, code = PROCESS_EXITS[identifier]
+    fields = (f"(phase={phase})", f"(exit_code={code})")
+    if phase == "turn/start":
+        expected = ["worker_failed"]
+    if [e["event"] for e in observed] != expected or any(
+        field not in event["message"] for event in observed for field in fields
+    ):
+        raise ValueError(f"{identifier}: expected {expected} with {fields}, got {observed}.")
+
+
 def verify(log, run_dir, identifiers):
     if "SYMPHONY_PROTOCOL_SECRET_SENTINEL" in log:
-        raise ValueError("An unclassified protocol payload appeared in the logs.")
+        raise ValueError("Raw mock app-server data appeared in the logs.")
     events = [json.loads(line) for line in log.splitlines() if line.lstrip().startswith("{")]
     pids = set()
     for identifier in identifiers:
         issue_events = [event for event in events if event.get("issue_identifier") == identifier]
-        pids.update(verify_issue(issue_events, run_dir / "workspaces" / identifier))
-    if len(pids) != 2 * len(identifiers):
+        if identifier in EARLY_FAILURES:
+            verify_early_failure(identifier, issue_events)
+        else:
+            pids.update(verify_issue(issue_events, run_dir / "workspaces" / identifier))
+    if len(pids) != 2 * (len(identifiers) - len(EARLY_FAILURES)):
         raise ValueError("Expected each concurrent issue to have a separate app-server and descendant.")
 
 
@@ -91,7 +115,7 @@ def main():
                 result = subprocess.run(
                     [executable, "--once", run_dir / "WORKFLOW.md"],
                     env={**os.environ, "SYMPHONY_MOCK_LIFETIME": str(lifetime),
-                         "SYMPHONY_MOCK_WORKERS": str(len(identifiers))},
+                         "SYMPHONY_MOCK_WORKERS": str(len(identifiers) - len(EARLY_FAILURES))},
                     stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=90,
                 )
                 print(result.stdout, end="")
@@ -100,7 +124,7 @@ def main():
             finally:
                 # Prevent a late mock from opening a FIFO whose writer has exited.
                 lifetime.unlink(missing_ok=True)
-    print("Mock integration passed for four concurrent issues and eight turns.")
+    print("Mock integration passed for eight turns and process exits during initialize, thread/start and turn/start.")
 
 
 if __name__ == "__main__":

@@ -16,7 +16,7 @@ workspace:
 hooks:
   before_run: pwd > .fake-before-run
 agent:
-  max_concurrent_agents: 4
+  max_concurrent_agents: 7
   max_turns: 2
 codex:
   command: bash ../../fake_codex.sh
