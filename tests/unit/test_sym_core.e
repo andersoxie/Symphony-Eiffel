@@ -118,6 +118,54 @@ feature -- App-server messages
 			end
 		end
 
+feature -- Workspace lifecycle tests
+
+	test_reset_incomplete_workspace_with_read_only_git_object
+		local
+			temporary, marker, git_object, initialized: PLAIN_TEXT_FILE
+			workspaces, issue_dir: DIRECTORY
+			root, workspace, hooks: JSON_OBJECT
+			workflow: SYM_WORKFLOW
+			config: SYM_CONFIG
+			manager: SYM_WORKSPACE_MANAGER
+		do
+			create temporary.make_open_temporary
+			temporary.close
+			create workspaces.make_with_path (temporary.path.absolute_path.appended_with_extension ("workspaces"))
+			create issue_dir.make_with_path (workspaces.path.extended ("RESET-1"))
+			create git_object.make_with_path (issue_dir.path.extended ("repository").extended (".git").extended ("objects").extended ("ab").extended ("cdef"))
+			{FILE_UTILITIES}.create_directory_path (git_object.path.parent)
+			temporary.delete
+			git_object.open_write
+			git_object.put_string ("old object")
+			git_object.close
+			git_object.change_mode (0x100) -- Owner read permission only (0400).
+			assert ("object has no owner write bit", git_object.protection.bit_and (0x80) = 0)
+			create marker.make_with_path (issue_dir.path.extended (".symphony-incomplete"))
+			marker.open_write
+			marker.close
+
+			root := base_memory_config
+			create workspace.make_empty
+			workspace.put_string (workspaces.path.name, "root")
+			root.put (workspace, "workspace")
+			create hooks.make_empty
+			hooks.put_string ("echo initialized > initialized.txt", "after_create")
+			root.put (hooks, "hooks")
+			create workflow.make (root, "prompt", workspaces.path.extended ("WORKFLOW.md"), "reset-workspace")
+			create config.make (workflow)
+			create manager.make
+			manager.create_for_issue ("RESET-1", config)
+			if attached manager.error as failure then assert (failure.out, False) end
+			assert ("incomplete workspace recreated", manager.is_success and then attached manager.workspace as fresh and then fresh.created_now)
+			assert ("old object and marker gone", not git_object.exists and not marker.exists)
+			create initialized.make_with_path (issue_dir.path.extended ("initialized.txt"))
+			assert ("after_create ran in fresh workspace", initialized.exists)
+			manager.remove_for_issue ("RESET-1", config)
+			assert ("terminal workspace removed", manager.error = Void and not issue_dir.exists)
+			workspaces.delete
+		end
+
 feature -- Observability tests
 
 	test_rescued_exception_logging

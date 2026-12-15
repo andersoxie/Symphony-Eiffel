@@ -12,6 +12,9 @@ if ([string]::IsNullOrWhiteSpace($Executable)) {
     $Executable = Join-Path $repositoryRoot ".build/eiffel/EIFGENs/symphony/W_code/$executableName"
 }
 $Executable = (Resolve-Path -LiteralPath $Executable -ErrorAction Stop).Path
+if ($env:OS -eq 'Windows_NT') {
+    & (Join-Path $PSScriptRoot 'test-workspace-cleanup.ps1') -Executable $Executable
+}
 $workflow = Join-Path $repositoryRoot 'tests/fixtures/integration/WORKFLOW.md'
 
 if ($env:OS -eq 'Windows_NT') {

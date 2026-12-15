@@ -21,6 +21,7 @@ feature {NONE} -- Initialization
 			create core
 			core.test_sha_256
 			core.test_workspace_key_collision_resistance
+			core.test_reset_incomplete_workspace_with_read_only_git_object
 			core.test_jsonl_complete_line_limit
 			core.test_turn_answer_selection
 			core.test_rescued_exception_logging
@@ -81,7 +82,7 @@ feature {NONE} -- Initialization
 			create gateway
 			gateway.test_secret_names_survive_adapter_replacements
 
-			io.put_string ("51 Eiffel tests passed.%N")
+			io.put_string ("52 Eiffel tests passed.%N")
 		end
 
 end

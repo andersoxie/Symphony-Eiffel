@@ -54,12 +54,29 @@ feature -- Lifecycle
 			identifier_present: not a_identifier.is_empty
 			config_valid: a_config.is_valid
 		local
+			failed: BOOLEAN
+		do
+			if not failed then prepare_workspace (a_identifier, a_config) end
+		ensure
+			complete_result: (workspace /= Void) = (error = Void)
+			warning_cleared: warning = Void
+		rescue
+			workspace := Void
+			set_error ("workspace_error", "Unexpected workspace creation failure")
+			failed := True
+			retry
+		end
+
+feature {NONE} -- Workspace creation
+
+	prepare_workspace (a_identifier: READABLE_STRING_GENERAL; a_config: SYM_CONFIG)
+		local
 			issue_dir: DIRECTORY
 			p: detachable PATH
 			created_now: BOOLEAN
 			key: STRING_32
 			f: RAW_FILE
-		 do
+		do
 			workspace := Void
 			error := Void
 			warning := Void
@@ -84,12 +101,10 @@ feature -- Lifecycle
 						end
 						if issue_dir.exists and then not created_now and then has_incomplete_marker (path) then
 							if safety.is_existing_workspace_directory (a_config.workspace_root, path) then
-								issue_dir.recursive_delete
-								if not issue_dir.exists then
+								delete_workspace (path)
+								if error = Void then
 									issue_dir.create_dir
 									created_now := issue_dir.exists
-								else
-									set_error ("workspace_remove_error", "Could not reset an incomplete workspace")
 								end
 							else
 								set_error ("workspace_path_escape", "Incomplete workspace is not a safe directory under workspace.root")
@@ -102,7 +117,7 @@ feature -- Lifecycle
 						elseif error = Void and then created_now and attached a_config.after_create_hook as hook and then not strings.is_blank (hook) then
 							if not mark_incomplete (path) then
 								set_error ("workspace_error", "Could not mark the new workspace as incomplete")
-								if safety.is_existing_workspace_directory (a_config.workspace_root, path) then issue_dir.recursive_delete end
+								if safety.is_existing_workspace_directory (a_config.workspace_root, path) then delete_workspace (path) end
 							else
 								emit_hook_event ("after_create", "started", Void)
 								shell.run_workflow_hook (hook, path, a_config, False)
@@ -125,7 +140,7 @@ feature -- Lifecycle
 									-- Keep the marker on failed deletion so no later attempt can silently
 									-- reuse a partially initialized workspace.
 									if safety.is_existing_workspace_directory (a_config.workspace_root, path) then
-										issue_dir.recursive_delete
+										delete_workspace (path)
 									end
 								end
 							end
@@ -135,13 +150,9 @@ feature -- Lifecycle
 					end
 				end
 			end
-		ensure
-			complete_result: (workspace /= Void) = (error = Void)
-			warning_cleared: warning = Void
-		rescue
-			workspace := Void
-			set_error ("workspace_error", "Unexpected workspace creation failure")
 		end
+
+feature -- Hooks
 
 	run_before_run (a_workspace: SYM_WORKSPACE; a_config: SYM_CONFIG): BOOLEAN
 		require
@@ -199,11 +210,28 @@ feature -- Lifecycle
 			identifier_present: not a_identifier.is_empty
 			config_valid: a_config.is_valid
 		local
+			failed: BOOLEAN
+		do
+			if not failed then
+				error := Void
+				warning := Void
+				remove_issue_directory (a_identifier, a_config)
+			end
+		ensure
+			workspace_result_unchanged: workspace = old workspace
+		rescue
+			set_error ("workspace_remove_error", "Unexpected failure removing workspace for " + a_identifier.to_string_32)
+			failed := True
+			retry
+		end
+
+feature {NONE} -- Workspace directories
+
+	remove_issue_directory (a_identifier: READABLE_STRING_GENERAL; a_config: SYM_CONFIG)
+		local
 			p: detachable PATH
 			d: DIRECTORY
 		do
-			error := Void
-			warning := Void
 			p := safety.workspace_path (a_config.workspace_root, a_identifier)
 			if attached p as path then
 				create d.make_with_path (path)
@@ -223,8 +251,7 @@ feature -- Lifecycle
 						end
 						-- A trusted hook may still accidentally replace its cwd. Re-check before deletion.
 						if safety.is_existing_workspace_directory (a_config.workspace_root, path) then
-							d.recursive_delete
-							if d.exists then set_error ("workspace_remove_error", "Workspace still exists after recursive deletion") end
+							delete_workspace (path)
 						else
 							set_error ("workspace_path_escape", "Refusing cleanup because before_remove changed the workspace path")
 						end
@@ -233,13 +260,18 @@ feature -- Lifecycle
 			else
 				set_error ("workspace_path_escape", "Refusing to remove path outside workspace.root")
 			end
-		ensure
-			workspace_result_unchanged: workspace = old workspace
-		rescue
-			set_error ("workspace_remove_error", "Unexpected workspace cleanup failure")
 		end
 
-feature {NONE} -- Workspace directories
+	delete_workspace (a_path: PATH)
+		local
+			remover: SYM_WORKSPACE_REMOVER
+		do
+			create remover
+			remover.remove (a_path)
+			if attached remover.error as failure then
+				set_error (failure.code, failure.message)
+			end
+		end
 
 	ensure_directory (a_path: PATH): BOOLEAN
 			-- Make each missing component and accept concurrent creation by another worker.
@@ -259,7 +291,7 @@ feature {NONE} -- Errors
 
 	incomplete_marker (a_path: PATH): PATH
 		do
-			Result := a_path.extended (".symphony-incomplete")
+			Result := a_path.extended ({SYM_WORKSPACE}.incomplete_marker_name)
 		end
 
 	has_incomplete_marker (a_path: PATH): BOOLEAN
@@ -267,9 +299,7 @@ feature {NONE} -- Errors
 			file: RAW_FILE
 		do
 			create file.make_with_path (incomplete_marker (a_path))
-			Result := file.exists
-		rescue
-			Result := True
+			Result := file.path_exists
 		end
 
 	mark_incomplete (a_path: PATH): BOOLEAN
@@ -300,8 +330,8 @@ feature {NONE} -- Errors
 		do
 			if not retried then
 				create file.make_with_path (incomplete_marker (a_path))
-				if file.exists then file.delete end
-				Result := not file.exists
+				if file.path_exists then file.delete end
+				Result := not file.path_exists
 			end
 		rescue
 			shell.logger.error_last_exception ("workspace_clear_incomplete_failed")

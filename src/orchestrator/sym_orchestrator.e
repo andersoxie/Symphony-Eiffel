@@ -590,7 +590,7 @@ feature {NONE} -- Workspace cleanup and shutdown
 				logger.warning ("workspace_hook_failed", hook_warning.out, context)
 			end
 			if attached manager.error as cleanup_error then
-				logger.warning ("workspace_cleanup_failed", cleanup_error.out, context)
+				logger.warning ("workspace_cleanup_failed", cleanup_error.code + ": " + cleanup_error.message, context)
 			end
 		end
 
