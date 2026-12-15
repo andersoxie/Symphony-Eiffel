@@ -48,7 +48,9 @@ feature {NONE} -- Implementation
 				not attached json.object (moderation, "display") as display or else
 				(attached json.string (display, "mode") as mode and then mode.same_string ("show"))
 			then
-				Result := json.string (a_item, "text")
+				if attached json.string (a_item, "text") as value then
+					Result := {SYM_STRINGS}.unicode_scalars (value)
+				end
 			end
 		end
 
