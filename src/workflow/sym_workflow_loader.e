@@ -33,24 +33,14 @@ feature -- Loading
 
 	load (a_path: PATH)
 		local
-			f: RAW_FILE
-			content, yaml_text, prompt_8: STRING_8
+			yaml_text, prompt_8: STRING_8
 			config: JSON_OBJECT
 			yaml_start, closing_start, body_start: INTEGER
 			prompt_32: STRING_32
 		do
 			workflow := Void
 			error := Void
-			create f.make_with_path (a_path)
-			if not f.exists or else not f.is_plain then
-				set_error ("missing_workflow_file", "Cannot read workflow file: " + a_path.name)
-			elseif not f.is_readable then
-				set_error ("missing_workflow_file", "Workflow file is not readable: " + a_path.name)
-			else
-				f.open_read
-				f.read_stream (f.count)
-				content := f.last_string
-				f.close
+			if attached file_content (a_path) as content then
 				if is_marker (content, 1) then
 					yaml_start := line_end_after (content, 1)
 					from closing_start := yaml_start until closing_start > content.count or else is_marker (content, closing_start) loop
@@ -89,10 +79,41 @@ feature -- Loading
 			complete_result: (workflow /= Void) /= (error /= Void)
 			loaded_path_preserved: attached workflow as loaded implies
 				loaded.path.is_equal (a_path.canonical_path)
+		end
+
+feature {NONE} -- File access
+
+	file_content (a_path: PATH): detachable STRING_8
+			-- A writer can lock or replace the file between the metadata check and open.
+			-- Report one failed load and leave the next attempt to the workflow store.
+		local
+			f: RAW_FILE
+			failed: BOOLEAN
+			size: INTEGER
+		do
+			if failed then
+				Result := Void
+				set_error ("missing_workflow_file", "Cannot read workflow file: " + a_path.name)
+			else
+				create f.make_with_path (a_path)
+				if not f.exists or else not f.is_plain or else not f.is_readable then
+					set_error ("missing_workflow_file", "Cannot read workflow file: " + a_path.name)
+				else
+					f.open_read
+					size := f.count
+					f.read_stream (size)
+					f.close
+					if f.last_string.count = size then
+						Result := f.last_string
+					else
+						set_error ("missing_workflow_file", "Incomplete read of workflow file: " + a_path.name)
+					end
+				end
+			end
 		rescue
 			if attached f as open_file and then open_file.is_open_read then open_file.close end
-			workflow := Void
-			set_error ("missing_workflow_file", "Unexpected I/O error while reading WORKFLOW.md")
+			failed := True
+			retry
 		end
 
 feature {NONE} -- Front matter splitting

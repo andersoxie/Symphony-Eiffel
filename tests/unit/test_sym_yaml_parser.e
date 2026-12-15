@@ -79,6 +79,11 @@ feature -- Tests
 			assert ("non-map root", attached store.last_error as failure and then failure.code.same_string ("workflow_front_matter_not_a_map"))
 			assert ("non-map keeps prior pair", not store.changed and store.workflow = original_workflow and store.config = original_config)
 
+			workflow_file.delete
+			store.reload_if_changed
+			assert ("missing during reload", attached store.last_error as missing and then missing.code.same_string ("missing_workflow_file"))
+			assert ("missing keeps prior pair", not store.changed and store.workflow = original_workflow and store.config = original_config)
+
 			workflow_file.open_write
 			workflow_file.put_string ("---%Ntracker:%N  kind: memory%N  active_states: [Todo,%N    Review]%N  terminal_states: [Done]%N")
 			workflow_file.put_string ("  provider: {path: %"\U0001F4C1/issues.json%", labels: {%"\U0001F4C1%": Todo}}%Nagent: {max_turns: 3}%N---%NNew prompt%N")
