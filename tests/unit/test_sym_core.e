@@ -56,6 +56,7 @@ feature -- App-server messages
 		local
 			answer: SYM_TURN_ANSWER
 			notification, params, item, moderation, display: JSON_OBJECT
+			folder, replacement: STRING_8
 		do
 			create answer.make ("main", "second")
 			create notification.make_empty
@@ -100,6 +101,21 @@ feature -- App-server messages
 			item.replace_with_string ("final_answer", "phase")
 			answer.record_item (notification)
 			assert ("hidden answer invalidates previous text", answer.text = Void)
+
+				-- Exercise both wire encodings through the app-server JSON reader.
+			folder := "%/240/%/159/%/147/%/129/"
+			replacement := "%/239/%/191/%/189/"
+			if attached json.parsed_object ("{%"type%":%"agentMessage%",%"phase%":%"final_answer%",%"text%":%"" +
+				folder + "|\ud83d\udcc1|\udc00|\ud800%"}") as wire_item
+			then
+				params.replace (wire_item, "item")
+				answer.record_item (notification)
+				assert ("direct and escaped supplementary characters yield identical UTF-8", attached answer.text as body and then
+					{UTF_CONVERTER}.utf_32_string_to_utf_8_string_8 (body).same_string (
+						folder + "|" + folder + "|" + replacement + "|" + replacement))
+			else
+				assert ("valid wire item", False)
+			end
 		end
 
 feature -- Observability tests
