@@ -359,7 +359,7 @@ feature -- Model/adapter tests
 		local
 			p: SYM_RFC3339
 			expected: DATE_TIME
-			padded, long_fraction: STRING_8
+			padded, long_fraction, midpoint: STRING_8
 		do
 			create p
 			create expected.make_fine (2024, 2, 29, 23, 45, 10.25)
@@ -386,6 +386,23 @@ feature -- Model/adapter tests
 			assert ("fraction outside representable seconds", p.parsed ("2024-02-29T12:30:59." + long_fraction + "Z") = Void)
 			long_fraction.fill_with ('0')
 			assert ("long fractional UTC", p.parsed ("2024-02-29T23:45:10.25" + long_fraction + "Z") ~ expected)
+				-- The closest representable second below 60.
+			create expected.make_fine (2026, 8, 15, 12, 30, 60.0 - 2.0 ^ (-47))
+			assert ("trailing zero preserves fractional seconds near the next minute",
+				attached p.parsed ("2026-08-15T12:30:59.99999999999999635Z") as older and then
+				attached p.parsed ("2026-08-15T12:30:59.999999999999996350Z") as padded_older and then
+				older ~ expected and then padded_older ~ expected and then
+				older.fine_second = expected.fine_second and then padded_older.fine_second = expected.fine_second)
+			assert ("rounded below the next minute", p.parsed ("2026-08-15T12:30:59.9999999999999964Z") ~ expected)
+			assert ("rounded to the next minute", p.parsed ("2026-08-15T12:30:59.99999999999999645Z") = Void)
+			create long_fraction.make_filled ('0', 2000)
+			assert ("long zero padding preserves the UTC instant across an offset",
+				p.parsed ("2026-08-15T14:30:59.99999999999999635" + long_fraction + "+02:00") ~ expected)
+				-- Halfway between 1 and the next DOUBLE. A distant nonzero digit breaks the tie.
+			midpoint := "2026-08-15T12:30:01.00000000000000011102230246251565404236316680908203125" + long_fraction
+			assert ("exact tie rounds to even", attached p.parsed (midpoint + "Z") as tie and then tie.fine_second = 1.0)
+			assert ("nonzero tail breaks tie", attached p.parsed (midpoint + "1Z") as above and then
+				above.fine_second = 1.0 + 2.0 ^ (-52))
 			assert ("trailing characters", p.parsed ("2024-02-29T12:30:10Zx") = Void)
 			assert ("invalid offset minute", p.parsed ("2024-02-29T12:30:10+00:60") = Void)
 			assert ("missing zone", p.parsed ("2024-02-29T12:30:10.25") = Void)

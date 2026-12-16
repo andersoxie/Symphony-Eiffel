@@ -88,9 +88,10 @@ feature {NONE} -- Implementation
 				parser.set_source_string (base)
 				parser.parse
 				if parser.is_date_time then
-					seconds := parser.fine_second
 					if last > 19 then
-						seconds := seconds + fractional_second (s, last)
+						seconds := decimal_seconds (s, last)
+					else
+						seconds := parser.fine_second
 					end
 					if seconds >= 0 and seconds < 60 then
 						create Result.make_fine (parser.year, parser.month, parser.day, parser.hour, parser.minute, seconds)
@@ -104,18 +105,46 @@ feature {NONE} -- Implementation
 			create Result.make ("yyyy-[0]mm-[0]dd [0]hh:[0]mi:[0]ss")
 		end
 
-	fractional_second (s: STRING_8; last: INTEGER): DOUBLE
-			-- Value of the decimal digits at positions 21 through `last'.
+	decimal_seconds (s: STRING_8; last: INTEGER): DOUBLE
+			-- Round the validated seconds and fraction together. Rounding the
+			-- fraction first can push an instant just below the next minute to 60.
 		local
-			first, stop: INTEGER
+			digits: STRING_8
+			buffer: C_STRING
+			first, places: INTEGER
 		do
-				-- Nine digits fit in INTEGER. Scale each group before adding the next
-				-- so a long fraction cannot overflow the decimal conversion.
-			from stop := last until stop < 21 loop
-				first := (stop - 8).max (21)
-				Result := (s.substring (first, stop).to_integer + Result) / (10.0 ^ (stop - first + 1))
-				stop := first - 1
+				-- A binary64 midpoint needs at most 1075 decimal places and 768
+				-- significant digits. Windows strtod can drop digits beyond that.
+			digits := s.substring (18, 19)
+			digits.append_substring (s, 21, last.min (20 + 1075))
+			from first := 1 until first > digits.count or else digits [first] /= '0' loop
+				first := first + 1
 			end
+			digits.keep_head (first - 1 + 768)
+			places := digits.count - 2
+				-- A midpoint ends in 5 or in padding zeros. A nonzero tail puts
+				-- the value above that tie without crossing another midpoint.
+			if last > 20 + places and then (digits [digits.count] = '0' or digits [digits.count] = '5') and then
+				across (21 + places) |..| last as i some s [i.item] /= '0' end
+			then
+				digits [digits.count] := digits [digits.count] + 1
+			end
+				-- An integer with an exponent avoids a locale-specific decimal separator.
+			digits.append ("e-")
+			digits.append_integer (places)
+			create buffer.make (digits)
+			Result := c_decimal_seconds (buffer.item)
+		end
+
+	c_decimal_seconds (text: POINTER): DOUBLE
+			-- Convert the complete number, or return an invalid second on failure.
+		external
+			"C inline use <stdlib.h>"
+		alias "[
+			char *end;
+			double value = strtod ((const char *) $text, &end);
+			return end != (const char *) $text && *end == 0 ? value : -1.0;
+		]"
 		end
 
 	is_ascii_digit (c: CHARACTER_8): BOOLEAN
