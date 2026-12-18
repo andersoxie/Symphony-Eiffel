@@ -358,19 +358,60 @@ feature -- Model/adapter tests
 	test_rfc3339_offsets
 		local
 			p: SYM_RFC3339
-			a, b: detachable DATE_TIME
-			padded: STRING_8
+			expected: DATE_TIME
+			padded, long_fraction, midpoint: STRING_8
 		do
 			create p
-			padded := " 2026-08-15T12:30:10.250Z "
-			a := p.parsed (padded)
-			b := p.parsed ({STRING_32} "2026-08-15T14:30:10.250+02:00")
-			assert ("valid timestamps", a /= Void and b /= Void)
-			if attached a as av and attached b as bv then assert ("same instant", av.is_equal (bv)) end
-			assert ("input preserved", padded.same_string (" 2026-08-15T12:30:10.250Z "))
-			assert ("non-ASCII byte rejected", p.parsed ("2026-08-15T12:30:10Z%/233/") = Void)
-			assert ("wide character rejected", p.parsed ({STRING_32} "2026-08-15T12:30:1%/65296/Z") = Void)
+			create expected.make_fine (2024, 2, 29, 23, 45, 10.25)
+			padded := " 2024-02-29T23:45:10.250z "
+			assert ("fractional UTC", p.parsed (padded) ~ expected)
+			assert ("input preserved", padded.same_string (" 2024-02-29T23:45:10.250z "))
+			assert ("positive offset crosses midnight", p.parsed ("2024-03-01T00:15:10.25+00:30") ~ expected)
+			assert ("negative offset", p.parsed ("2024-02-29T22:45:10.25-01:00") ~ expected)
 			assert ("invalid timestamp", p.parsed ("not-a-time") = Void)
+			assert ("invalid leap day", p.parsed ("2023-02-29T12:30:10Z") = Void)
+			assert ("invalid hour", p.parsed ("2024-02-29T24:30:10Z") = Void)
+			assert ("space in place of T", p.parsed ("2024-02-29 12:30:10Z") = Void)
+			assert ("slash in place of hyphen", p.parsed ("2024/02/29T12:30:10Z") = Void)
+			assert ("unpadded hour", p.parsed ("2024-02-29T2:30:10+00:00") = Void)
+			assert ("non-ASCII byte rejected", p.parsed ("2026-08-15T12:30:10Z%/233/") = Void)
+			assert ("non-ASCII padding rejected", p.parsed ({STRING_32} "%/8195/2024-02-29T12:30:10Z") = Void)
+			assert ("full-width zero in seconds", p.parsed ({STRING_32} "2024-02-29T12:30:1%/65296/Z") = Void)
+			assert ("Vai zero in seconds", p.parsed ({STRING_32} "2024-02-29T12:30:1%/42528/.20+00:30") = Void)
+			assert ("non-ASCII digit in fraction", p.parsed ({STRING_32} "2024-02-29T12:30:10.2%/65296/Z") = Void)
+			assert ("non-ASCII digit in offset", p.parsed ({STRING_32} "2024-02-29T12:30:10+00:3%/65296/") = Void)
+			assert ("valid wide string after invalid digits", p.parsed ({STRING_32} "2024-03-01T01:45:10.250+02:00") ~ expected)
+			assert ("empty fraction", p.parsed ("2024-02-29T12:30:10.Z") = Void)
+			create long_fraction.make_filled ('9', 314)
+			assert ("fraction outside representable seconds", p.parsed ("2024-02-29T12:30:59." + long_fraction + "Z") = Void)
+			long_fraction.fill_with ('0')
+			assert ("long fractional UTC", p.parsed ("2024-02-29T23:45:10.25" + long_fraction + "Z") ~ expected)
+				-- The closest representable second below 60.
+			create expected.make_fine (2026, 8, 15, 12, 30, 60.0 - 2.0 ^ (-47))
+			assert ("trailing zero preserves fractional seconds near the next minute",
+				attached p.parsed ("2026-08-15T12:30:59.99999999999999635Z") as older and then
+				attached p.parsed ("2026-08-15T12:30:59.999999999999996350Z") as padded_older and then
+				older ~ expected and then padded_older ~ expected and then
+				older.fine_second = expected.fine_second and then padded_older.fine_second = expected.fine_second)
+			assert ("rounded below the next minute", p.parsed ("2026-08-15T12:30:59.9999999999999964Z") ~ expected)
+			assert ("rounded to the next minute", p.parsed ("2026-08-15T12:30:59.99999999999999645Z") = Void)
+			create long_fraction.make_filled ('0', 2000)
+			assert ("long zero padding preserves the UTC instant across an offset",
+				p.parsed ("2026-08-15T14:30:59.99999999999999635" + long_fraction + "+02:00") ~ expected)
+				-- Halfway between 1 and the next DOUBLE. A distant nonzero digit breaks the tie.
+			midpoint := "2026-08-15T12:30:01.00000000000000011102230246251565404236316680908203125" + long_fraction
+			assert ("exact tie rounds to even", attached p.parsed (midpoint + "Z") as tie and then tie.fine_second = 1.0)
+			assert ("nonzero tail breaks tie", attached p.parsed (midpoint + "1Z") as above and then
+				above.fine_second = 1.0 + 2.0 ^ (-52))
+			assert ("trailing characters", p.parsed ("2024-02-29T12:30:10Zx") = Void)
+			assert ("invalid offset minute", p.parsed ("2024-02-29T12:30:10+00:60") = Void)
+			assert ("missing zone", p.parsed ("2024-02-29T12:30:10.25") = Void)
+			assert ("unrepresentable UTC year", p.parsed ("0000-01-01T00:00:00+00:01") = Void)
+			assert ("UTC year exceeds four digits", p.parsed ("9999-12-31T23:59:00-00:01") = Void)
+			create expected.make (2024, 2, 29, 12, 30, 10)
+			assert ("whole seconds UTC", p.parsed ("2024-02-29T12:30:10Z") ~ expected)
+			create expected.make (0, 1, 1, 0, 0, 0)
+			assert ("earliest UTC date", p.parsed ("0000-01-01T01:00:00+01:00") ~ expected)
 		end
 
 feature -- Scheduling policy tests
