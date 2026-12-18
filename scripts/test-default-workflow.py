@@ -1,12 +1,14 @@
 """Exercise the Windows default workflow offline with local Git and mock Codex and gh."""
 
 import argparse
+from concurrent.futures import ThreadPoolExecutor
 import json
 import os
 from pathlib import Path
 import shutil
 import subprocess
 import tempfile
+import time
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -62,6 +64,9 @@ def exercise(exe, root):
     for name in ("GH_TOKEN", "GITHUB_TOKEN", "GH_ENTERPRISE_TOKEN", "GITHUB_ENTERPRISE_TOKEN"):
         env.pop(name, None)
     env["GH_CONFIG_DIR"] = str(root / "gh-config")
+    temp = root / "temp"
+    temp.mkdir()
+    env.update(TEMP=str(temp), TMP=str(temp))
 
     def run(*args, cwd=root):
         return subprocess.run(args, cwd=cwd, env=env, check=True, timeout=60,
@@ -98,15 +103,42 @@ def exercise(exe, root):
     (root / "scripts/publisher.ps1").write_text(
         publisher.replace(ORIGIN, origin.as_posix().replace("'", "''")), encoding="utf-8-sig")
 
-    for mode in ("failed", "unlabelled", "after_run", "opt_out", "missing", "read_only", "push", "retry"):
+    workflow_path = root / "WORKFLOW.md"
+    refresh = root / "refreshed.json"
+    disabled = workflow.replace("comment_on_completion: true", "comment_on_completion: false")
+    stricter = workflow.replace("required_labels: [symphony]", "required_labels: [symphony, approved]")
+    if disabled == workflow or stricter == workflow:
+        raise ValueError("Could not prepare the workflow changes.")
+    during_get = {"get_opt_out": disabled, "get_missing": None, "get_label": stricter, "get_unchanged": workflow}
+
+    def run_with_paused_get(updated):
+        # The mock signals that the individual issue GET is in flight, then waits for release.
+        gate = root / "pause-get"
+        gate.touch()
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            result = pool.submit(run, exe, "--once")
+            try:
+                deadline = time.monotonic() + 45
+                while not refresh.exists():
+                    if result.done():
+                        raise ValueError(f"No individual issue GET in {mode}: {result.result()}")
+                    if time.monotonic() >= deadline:
+                        raise TimeoutError(f"Timed out waiting for the individual issue GET in {mode}.")
+                    time.sleep(0.02)
+                if updated is None:
+                    workflow_path.unlink()
+                elif updated != workflow:
+                    workflow_path.write_text(updated, encoding="utf-8")
+            finally:
+                gate.unlink()
+            return result.result()
+
+    for mode in ("failed", "unlabelled", "after_run", "opt_out", "missing", "read_only", *during_get, "push", "retry"):
         for name in ("unlabelled", "after_run", "refreshed.json", "body-path", "comment"):
             (root / name).unlink(missing_ok=True)
-        selected = workflow
-        if mode == "read_only":
-            selected = workflow.replace("comment_on_completion: true", "comment_on_completion: false")
-        (root / "WORKFLOW.md").write_text(selected, encoding="utf-8")
+        workflow_path.write_text(disabled if mode == "read_only" else workflow, encoding="utf-8")
         env["MOCK_RUN"] = mode
-        log = run(exe, "--once")
+        log = run_with_paused_get(during_get[mode]) if mode in during_get else run(exe, "--once")
         if "OFFLINE_ANSWER" in log:
             raise ValueError("The final answer leaked into the host log.")
         events = [json.loads(line)["event"] for line in log.splitlines() if line.startswith("{")]
@@ -121,7 +153,6 @@ def exercise(exe, root):
             finished = "turn_completed" in events and "worker_completed" in events
         if not finished or events.count("workspace_hook_failed") != int(mode == "push"):
             raise ValueError(log)
-        refresh = root / "refreshed.json"
         if mode == "after_run" and ("github_comment_skipped" not in events or json.loads(refresh.read_text())["labels"]):
             raise ValueError("The host did not observe label removal during after_run.")
         if mode in ("opt_out", "missing", "read_only"):
@@ -129,17 +160,23 @@ def exercise(exe, root):
                 raise ValueError("A disabled or unverified workflow reached the tracker or changed scheduler state.")
             if ("completion_skipped" in events) != (mode != "read_only"):
                 raise ValueError(f"Unexpected workflow check in {mode}.")
-            if mode != "opt_out" and (root / "WORKFLOW.md").exists():
+            if mode != "opt_out" and workflow_path.exists():
                 raise ValueError("The mock did not remove the workflow.")
         # A failed PR creation does not change the successful worker outcome.
-        expect_comment = mode in ("push", "retry")
-        if (events.count("github_comment_posted") != int(expect_comment) or (root / "comment").exists() != expect_comment
-                or "github_comment_failed" in events or "github_comment_cleanup_failed" in events):
-            raise ValueError(f"Unexpected completion comment in {mode}: {events}")
+        expect_comment = mode in ("get_unchanged", "push", "retry")
+        calls = root / "body-path"
+        bodies = calls.read_text(encoding="utf-8").splitlines() if calls.exists() else []
+        if (len(bodies) != int(expect_comment) or events.count("github_comment_posted") != int(expect_comment)
+                or (root / "comment").exists() != expect_comment or "github_comment_failed" in events
+                or "github_comment_cleanup_failed" in events or any(temp.glob("symphony-comment-*"))):
+            raise ValueError(f"Unexpected completion comment in {mode} ({len(bodies)} calls): {events}")
+        if mode in during_get and (events.count("completion_skipped") != int(not expect_comment)
+                                   or "github_comment_refresh_failed" in events or "workflow_reload_failed" in events):
+            raise ValueError(f"Unexpected workflow check after GET in {mode}: {events}")
         if expect_comment:
             if (root / "comment").read_bytes() != "OFFLINE_ANSWER 📁".encode("utf-8"):
                 raise ValueError(f"Incorrect UTF-8 comment in {mode}.")
-            if Path((root / "body-path").read_text(encoding="utf-8")).exists():
+            if Path(bodies[0]).exists():
                 raise ValueError("The host left the temporary comment body behind.")
         workspace, = (root / "workspaces").iterdir()
         metadata = workspace / "repository/.git"
@@ -168,4 +205,5 @@ if __name__ == "__main__":
     subprocess.run([exe, "--validate"], cwd=ROOT, check=True)
     with tempfile.TemporaryDirectory(prefix="workflow test ", dir=ROOT / ".build") as directory:
         exercise(exe, Path(directory))
-    print("Default workflow passed failed-turn, late label removal, opt-out, UTF-8 comments, local push and PR retry checks.")
+    print("Default workflow passed failed-turn, late label removal, workflow changes during GET, "
+          "UTF-8 comments, local push and PR retry checks.")

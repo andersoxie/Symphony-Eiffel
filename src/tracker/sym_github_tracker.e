@@ -154,7 +154,8 @@ feature -- Completion
 				json.boolean (a_config.tracker_provider, "comment_on_completion", False)
 		end
 
-	report_completion (a_config: SYM_CONFIG; a_issue: SYM_ISSUE; a_text: STRING_32)
+	report_completion (a_config: SYM_CONFIG; a_issue: SYM_ISSUE; a_text: STRING_32;
+		a_workflow_is_current: FUNCTION [BOOLEAN])
 			-- Both the dispatch workflow and the current adapter must allow comments.
 			-- Use only the decoded issue number and validated host/repo, never html_url.
 		local
@@ -180,10 +181,8 @@ feature -- Completion
 					not policy.is_candidate (fresh, a_config) or else not policy.is_candidate (fresh, current_config)
 				then
 					runner.logger.info ("github_comment_skipped", "Issue identity or eligibility changed", context)
-				elseif post_comment (number.item, a_text) then
-					runner.logger.info ("github_comment_posted", "Posted the Codex final answer", context)
 				else
-					runner.logger.warning ("github_comment_failed", "Could not post the Codex final answer", context)
+					post_comment (number.item, a_text, context, a_workflow_is_current)
 				end
 			end
 		rescue
@@ -206,12 +205,14 @@ feature {NONE} -- Requests and atomic snapshots
 			end
 		end
 
-	post_comment (a_number: INTEGER_64; a_text: STRING_32): BOOLEAN
+	post_comment (a_number: INTEGER_64; a_text: STRING_32; a_context: SYM_LOG_CONTEXT;
+		a_workflow_is_current: FUNCTION [BOOLEAN])
 			-- Keep the answer out of command lines and the agent's reusable checkout.
 		local
 			body: RAW_FILE
 			args: ARRAYED_LIST [READABLE_STRING_GENERAL]
 			environment: EXECUTION_ENVIRONMENT
+			skipped, posted: BOOLEAN
 		do
 			create environment
 			if attached environment.temporary_directory_path as temp then
@@ -227,9 +228,21 @@ feature {NONE} -- Requests and atomic snapshots
 				args.extend (hostname + "/" + repository)
 				args.extend ("--body-file")
 				args.extend (body.path.absolute_path.name)
-				runner.run ("gh", args, request_directory, request_timeout_ms)
-				Result := runner.last_result.is_success
+					-- The issue GET can block while the operator revokes permission.
+				if a_workflow_is_current.item ([]) then
+					runner.run ("gh", args, request_directory, request_timeout_ms)
+					posted := runner.last_result.is_success
+				else
+					skipped := True
+				end
 				remove_comment_body (body)
+			end
+			if skipped then
+				runner.logger.warning ("completion_skipped", "Workflow changed or could not be verified before posting", a_context)
+			elseif posted then
+				runner.logger.info ("github_comment_posted", "Posted the Codex final answer", a_context)
+			else
+				runner.logger.warning ("github_comment_failed", "Could not post the Codex final answer", a_context)
 			end
 		rescue
 			if attached body as file then remove_comment_body (file) end

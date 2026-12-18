@@ -121,14 +121,16 @@ feature -- Completion
 			Result := adapter.can_report_completion (a_config)
 		end
 
-	report_completion (a_config: SYM_CONFIG; a_issue: SYM_ISSUE; a_text: STRING_32)
-			-- Serialize with reads and adapter replacement.
+	report_completion (a_config: SYM_CONFIG; a_issue: SYM_ISSUE; a_text: STRING_32;
+		a_workflow_is_current: FUNCTION [BOOLEAN])
+			-- Serialize with reads and adapter replacement. The workflow check runs under
+			-- the gateway lock and must not call back into the gateway.
 		local
 			locked: BOOLEAN
 		do
 			mutex.lock
 			locked := True
-			adapter.report_completion (a_config, a_issue, a_text)
+			adapter.report_completion (a_config, a_issue, a_text, a_workflow_is_current)
 			mutex.unlock
 			locked := False
 		rescue

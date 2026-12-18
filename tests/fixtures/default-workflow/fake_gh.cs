@@ -19,14 +19,22 @@ public static class FakeGitHub
             bool removed = File.Exists("unlabelled") || (detail && File.Exists("after_run"));
             string labels = removed ? "[]" : "[\"symphony\"]";
             string issue = "{\"id\":101,\"number\":37,\"title\":\"Offline test\",\"state\":\"open\",\"labels\":" + labels + "}";
-            if (detail) File.WriteAllText("refreshed.json", issue);
+            if (detail)
+            {
+                bool paused = File.Exists("pause-get");
+                File.WriteAllText("refreshed.json", issue);
+                if (paused && !System.Threading.SpinWait.SpinUntil(() => !File.Exists("pause-get"), 15000))
+                    return 1;
+            }
             Console.WriteLine(detail ? issue : "[[" + issue + "]]");
             return 0;
         }
-        if (args.Length == 7 && args[0] == "issue" && args[1] == "comment" &&
-            args[2] == "37" && args[3] == "--repo" && args[4] == Repo && args[5] == "--body-file")
+        if (args.Length >= 2 && args[0] == "issue" && args[1] == "comment")
         {
-            File.WriteAllText("body-path", args[6]);
+            // Count every invocation, including a duplicate that would fail File.Copy.
+            File.AppendAllText("body-path", (args.Length == 7 ? args[6] : "") + Environment.NewLine);
+            if (args.Length != 7 || args[2] != "37" || args[3] != "--repo" || args[4] != Repo ||
+                args[5] != "--body-file") return 1;
             File.Copy(args[6], "comment");
             return 0;
         }

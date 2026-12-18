@@ -450,9 +450,10 @@ Once the `after_run` hook finishes and the worker exits successfully, the host c
 workflow file against the active configuration. Unreadable files and edits awaiting reload
 suppress the comment.
 The host fetches the individual issue by number. Its ID and number must still match, and it
-must meet the routing rules from both dispatch and completion. The host then runs
-`gh issue comment` with the last turn's answer in a temporary UTF-8 file and removes the file
-after the call.
+must meet the routing rules from both dispatch and completion. Immediately before running
+`gh issue comment`, the host compares the workflow file with the same active signature again.
+If the file changed or cannot be read, the host logs `completion_skipped` and skips the write.
+The host removes the temporary UTF-8 answer file whether the comment is posted, skipped or fails.
 For older models that omit the message phase, Symphony uses the last synchronous agent message.
 Only enable this for issues whose readers may see the answer. The agent receives no extra tools
 or permissions. The tracker leaves labels and issue state alone. The
