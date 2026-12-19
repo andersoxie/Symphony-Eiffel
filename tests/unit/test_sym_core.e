@@ -382,8 +382,11 @@ feature -- Model/adapter tests
 			assert ("non-ASCII digit in offset", p.parsed ({STRING_32} "2024-02-29T12:30:10+00:3%/65296/") = Void)
 			assert ("valid wide string after invalid digits", p.parsed ({STRING_32} "2024-03-01T01:45:10.250+02:00") ~ expected)
 			assert ("empty fraction", p.parsed ("2024-02-29T12:30:10.Z") = Void)
+			assert ("literal second 60 remains invalid", p.parsed ("2024-02-29T12:30:60.0Z") = Void)
 			create long_fraction.make_filled ('9', 314)
-			assert ("fraction outside representable seconds", p.parsed ("2024-02-29T12:30:59." + long_fraction + "Z") = Void)
+			assert ("last instant of UTC year stays in range",
+				attached p.parsed ("9999-12-31T23:59:59." + long_fraction + "Z") as last_in_year and then
+				last_in_year.year = 9999 and then last_in_year.fine_second = 60.0 - 2.0 ^ (-47))
 			long_fraction.fill_with ('0')
 			assert ("long fractional UTC", p.parsed ("2024-02-29T23:45:10.25" + long_fraction + "Z") ~ expected)
 				-- The closest representable second below 60.
@@ -394,7 +397,12 @@ feature -- Model/adapter tests
 				older ~ expected and then padded_older ~ expected and then
 				older.fine_second = expected.fine_second and then padded_older.fine_second = expected.fine_second)
 			assert ("rounded below the next minute", p.parsed ("2026-08-15T12:30:59.9999999999999964Z") ~ expected)
-			assert ("rounded to the next minute", p.parsed ("2026-08-15T12:30:59.99999999999999645Z") = Void)
+			assert ("rounding to 60 stays below the next minute",
+				attached p.parsed ("2026-08-15T12:30:59.99999999999999645Z") as rounded and then
+				rounded ~ expected and then rounded.fine_second = expected.fine_second)
+			assert ("rounding before an offset crosses midnight",
+				attached p.parsed ("2026-08-16T00:30:59.999999999999996450+12:00") as shifted and then
+				shifted ~ expected and then shifted.fine_second = expected.fine_second)
 			create long_fraction.make_filled ('0', 2000)
 			assert ("long zero padding preserves the UTC instant across an offset",
 				p.parsed ("2026-08-15T14:30:59.99999999999999635" + long_fraction + "+02:00") ~ expected)
@@ -486,6 +494,12 @@ feature -- Scheduling policy tests
 			newer.set_created_at (parser.parsed ("2026-08-15T14:30:59.999999999999996350+02:00"))
 			assert ("identical instants use identifier", attached older.created_at and attached newer.created_at and
 				policy.comes_before (newer, older) and not policy.comes_before (older, newer))
+
+			older.set_created_at (parser.parsed ("2026-08-15T12:30:59.99999999999999645Z"))
+			newer.set_created_at (parser.parsed ("2026-08-15T12:31:00Z"))
+			assert ("a rounded fraction still dispatches before the next minute",
+				policy.sorted_for_dispatch (<<newer, older>>).first = older and
+				policy.sorted_for_dispatch (<<older, newer>>).first = older)
 		end
 
 	test_clock_rfc3339_shape
