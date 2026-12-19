@@ -102,6 +102,7 @@ without credentials.
 bash scripts/build.sh
 bash scripts/test.sh
 python3 scripts/integration-test.py
+python3 scripts/test-comment-stalls.py
 
 symphony=./.build/ubuntu/eiffel/EIFGENs/symphony/W_code/symphony
 python3 scripts/test-workspace-cleanup.py "$symphony"
@@ -592,7 +593,7 @@ body is the prompt template. Unknown top-level YAML keys are ignored for forward
 | `codex.turn_sandbox_policy` | `{type: workspaceWrite, networkAccess: false}` | Workspace root is narrowed to the issue workspace when no writable roots are supplied |
 | `codex.turn_timeout_ms` | `3600000` | Positive turn/message timeout |
 | `codex.read_timeout_ms` | `5000` | Positive handshake/read timeout |
-| `codex.stall_timeout_ms` | `300000` | Inactivity threshold used by the host policy; non-positive disables stall detection |
+| `codex.stall_timeout_ms` | `300000` | Inactivity threshold during the app-server handshake and each turn. Tracker waits and hooks are excluded. Non-positive values disable stall detection. |
 
 Hook scripts run in the issue workspace. Ubuntu uses `sh -lc` and Windows uses noninteractive
 Windows PowerShell. `SYMPHONY_WORKFLOW_DIR` points to the directory containing the selected

@@ -427,7 +427,7 @@ feature {NONE} -- Reconciliation
 					across ids as id_cursor loop
 						if running.has (id_cursor.item) then
 							entry := running.definite_item (id_cursor.item)
-							if entry.forced_reason.is_empty and then now_ms - entry.worker.last_activity_milliseconds > config.stall_timeout_ms then
+							if entry.forced_reason.is_empty and then entry.worker.is_codex_stalled (now_ms, config.stall_timeout_ms) then
 								entry.mark_forced_stop ("codex stall timeout", True, False)
 								entry.worker.cancel
 							end
