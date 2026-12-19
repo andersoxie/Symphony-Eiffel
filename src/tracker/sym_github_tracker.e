@@ -1,5 +1,5 @@
 note
-	description: "Read-only GitHub Issues tracker using the authenticated GitHub CLI."
+	description: "GitHub Issues polling and optional completion comments through the host GitHub CLI."
 
 class
 	SYM_GITHUB_TRACKER
@@ -7,7 +7,9 @@ class
 inherit
 	SYM_TRACKER_ADAPTER
 		redefine
-			secret_environment_names
+			secret_environment_names,
+			can_report_completion,
+			report_completion
 		end
 
 create
@@ -73,6 +75,7 @@ feature -- Configuration
 		do
 			-- Revalidation invalidates the old source even when the new config fails.
 			is_configured := False
+			completion_config := Void
 			last_error := Void
 			last_issues.wipe_out
 			create repository.make_empty
@@ -104,10 +107,18 @@ feature -- Configuration
 						invalid_config ("GitHub provider.request_timeout_ms must be an integer from 1 through 2147483647")
 					end
 				end
+				if provider.has_key ("comment_on_completion") and then
+					not attached {JSON_BOOLEAN} provider.item ("comment_on_completion")
+				then
+					invalid_config ("GitHub provider.comment_on_completion must be a boolean")
+				end
 				if not supported_states (a_config.active_states) or else not supported_states (a_config.terminal_states) then
 					invalid_config ("GitHub tracker states must use open or closed")
 				end
 				if last_error = Void then
+					if json.boolean (provider, "comment_on_completion", False) then
+						completion_config := a_config
+					end
 					request_directory := a_config.workflow_path.parent
 					is_configured := True
 				end
@@ -135,7 +146,122 @@ feature -- Reads
 			if not a_ids.is_empty then read_and_filter (Void, a_ids) end
 		end
 
+feature -- Completion
+
+	can_report_completion (a_config: SYM_CONFIG): BOOLEAN
+		do
+			Result := completion_config /= Void and then a_config.tracker_kind.is_case_insensitive_equal (kind) and then
+				json.boolean (a_config.tracker_provider, "comment_on_completion", False)
+		end
+
+	report_completion (a_config: SYM_CONFIG; a_issue: SYM_ISSUE; a_text: STRING_32;
+		a_workflow_is_current: FUNCTION [BOOLEAN])
+			-- Both the dispatch workflow and the current adapter must allow comments.
+			-- Use only the decoded issue number and validated host/repo, never html_url.
+		local
+			context: SYM_LOG_CONTEXT
+			policy: SYM_DISPATCH_POLICY
+			failed: BOOLEAN
+		do
+			if not failed and then can_report_completion (a_config) and then attached completion_config as current_config and then
+				attached a_issue.native_ref as ref and then
+				attached json.string (ref, "hostname") as host and then hostname.same_string (host) and then
+				attached json.string (ref, "repository") as repo and then repository.same_string (repo) and then
+				attached json.integer_64 (ref, "number") as number and then number.item > 0 and then
+				a_issue.identifier.same_string (hostname + "/" + repository + "#" + number.item.out) and then
+				not strings.is_blank (a_text)
+			then
+				create context.make_with_values (a_issue.id, a_issue.identifier, Void)
+				create policy
+					-- The worker's snapshot predates after_run. Refresh under the gateway
+					-- lock, without replacing the last polling result or its error.
+				if not attached refreshed_issue (number.item) as fresh then
+					runner.logger.warning ("github_comment_refresh_failed", "Could not verify the issue before commenting", context)
+				elseif not fresh.id.same_string (a_issue.id) or else not fresh.identifier.same_string (a_issue.identifier) or else
+					not policy.is_candidate (fresh, a_config) or else not policy.is_candidate (fresh, current_config)
+				then
+					runner.logger.info ("github_comment_skipped", "Issue identity or eligibility changed", context)
+				else
+					post_comment (number.item, a_text, context, a_workflow_is_current)
+				end
+			end
+		rescue
+			runner.logger.error_last_exception_type ("github_comment_failed")
+			failed := True
+			retry
+		end
+
 feature {NONE} -- Requests and atomic snapshots
+
+	refreshed_issue (a_number: INTEGER_64): detachable SYM_ISSUE
+			-- Read the intended issue directly so pagination cannot delay the final check.
+		do
+			runner.run ("gh", request_arguments (a_number), request_directory, request_timeout_ms)
+			if runner.last_result.is_success and then not runner.last_output_truncated and then
+				attached json.parsed_object (runner.last_result.output) as record
+			then
+				codec.decode (record, repository, hostname)
+				Result := codec.issue
+			end
+		end
+
+	post_comment (a_number: INTEGER_64; a_text: STRING_32; a_context: SYM_LOG_CONTEXT;
+		a_workflow_is_current: FUNCTION [BOOLEAN])
+			-- Keep the answer out of command lines and the agent's reusable checkout.
+		local
+			body: RAW_FILE
+			args: ARRAYED_LIST [READABLE_STRING_GENERAL]
+			environment: EXECUTION_ENVIRONMENT
+			skipped, posted: BOOLEAN
+		do
+			create environment
+			if attached environment.temporary_directory_path as temp then
+				create body.make_open_temporary_with_prefix (temp.extended ("symphony-comment-").name)
+				body.put_string (strings.utf_8 (a_text))
+				body.flush
+				body.close
+				create args.make (7)
+				args.extend ("issue")
+				args.extend ("comment")
+				args.extend (a_number.out)
+				args.extend ("--repo")
+				args.extend (hostname + "/" + repository)
+				args.extend ("--body-file")
+				args.extend (body.path.absolute_path.name)
+					-- The issue GET can block while the operator revokes permission.
+				if a_workflow_is_current.item ([]) then
+					runner.run ("gh", args, request_directory, request_timeout_ms)
+					posted := runner.last_result.is_success
+				else
+					skipped := True
+				end
+				remove_comment_body (body)
+			end
+			if skipped then
+				runner.logger.warning ("completion_skipped", "Workflow changed or could not be verified before posting", a_context)
+			elseif posted then
+				runner.logger.info ("github_comment_posted", "Posted the Codex final answer", a_context)
+			else
+				runner.logger.warning ("github_comment_failed", "Could not post the Codex final answer", a_context)
+			end
+		rescue
+			if attached body as file then remove_comment_body (file) end
+		end
+
+	remove_comment_body (a_file: RAW_FILE)
+			-- A cleanup failure cannot undo an already posted comment.
+		local
+			failed: BOOLEAN
+		do
+			if not failed then
+				if not a_file.is_closed then a_file.close end
+				if a_file.path_exists then a_file.delete end
+			end
+		rescue
+			runner.logger.error_last_exception_type ("github_comment_cleanup_failed")
+			failed := True
+			retry
+		end
 
 	read_and_filter (a_states, a_ids: detachable LIST [STRING_32])
 		local
@@ -147,7 +273,7 @@ feature {NONE} -- Requests and atomic snapshots
 			elseif not is_configured then
 				invalid_config ("GitHub tracker must be validated before reading")
 			else
-				runner.run ("gh", request_arguments, request_directory, request_timeout_ms)
+				runner.run ("gh", request_arguments (0), request_directory, request_timeout_ms)
 				if runner.last_result.timed_out then
 					create last_error.make ("tracker_request", "GitHub request exceeded provider.request_timeout_ms")
 				elseif not runner.last_result.is_success then
@@ -167,7 +293,8 @@ feature {NONE} -- Requests and atomic snapshots
 			retry
 		end
 
-	request_arguments: ARRAYED_LIST [READABLE_STRING_GENERAL]
+	request_arguments (a_number: INTEGER_64): ARRAYED_LIST [READABLE_STRING_GENERAL]
+			-- A positive issue number selects one record. Zero requests the complete snapshot.
 		do
 			create Result.make (13)
 			Result.extend ("api")
@@ -175,9 +302,13 @@ feature {NONE} -- Requests and atomic snapshots
 			Result.extend ("GET")
 			Result.extend ("--hostname")
 			Result.extend (hostname)
-			Result.extend ("--paginate")
-			Result.extend ("--slurp")
-			Result.extend ("/repos/" + repository + "/issues?state=all&per_page=100&sort=created&direction=asc")
+			if a_number > 0 then
+				Result.extend ("/repos/" + repository + "/issues/" + a_number.out)
+			else
+				Result.extend ("--paginate")
+				Result.extend ("--slurp")
+				Result.extend ("/repos/" + repository + "/issues?state=all&per_page=100&sort=created&direction=asc")
+			end
 			Result.extend ("--header")
 			Result.extend ("Accept: application/vnd.github+json")
 			Result.extend ("--header")
@@ -316,6 +447,9 @@ feature {NONE} -- Validation and filtering
 feature {NONE} -- Storage
 
 	is_configured: BOOLEAN
+
+	completion_config: detachable SYM_CONFIG
+			-- Current routing rules, present only for a validated workflow that opted in.
 
 	request_directory: PATH
 

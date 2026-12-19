@@ -68,6 +68,47 @@ feature -- Execution
 			-- Run hook in the host-appropriate noninteractive shell.
 		require
 			positive_timeout: a_timeout_ms > 0
+		do
+			run_hook_with_environment (a_script, a_cwd, a_timeout_ms, Void)
+		ensure
+			result_recorded: last_result /= old last_result
+		end
+
+	run_workflow_hook (a_script: READABLE_STRING_GENERAL; a_cwd: PATH; a_config: SYM_CONFIG; a_succeeded: BOOLEAN)
+			-- Keep the trusted workflow directory and this attempt's status local to the hook process.
+		local
+			variables: HASH_TABLE [READABLE_STRING_GENERAL, READABLE_STRING_GENERAL]
+			json: SYM_JSON
+			utf: UTF_CONVERTER
+		do
+			create variables.make (environment.starting_environment.count + 5)
+			across environment.starting_environment as entry loop
+				if not entry.key.is_case_insensitive_equal_general ("SYMPHONY_WORKFLOW_DIR") and then
+					not entry.key.is_case_insensitive_equal_general ("SYMPHONY_WORKFLOW_PATH") and then
+					not entry.key.is_case_insensitive_equal_general ("SYMPHONY_WORKFLOW_SHA256") and then
+					not entry.key.is_case_insensitive_equal_general ("SYMPHONY_REQUIRED_LABELS") and then
+					not entry.key.is_case_insensitive_equal_general ("SYMPHONY_RUN_SUCCEEDED")
+				then
+					variables.force (entry.item, entry.key)
+				end
+			end
+			variables.force (a_config.workflow_path.absolute_path.parent.name, "SYMPHONY_WORKFLOW_DIR")
+			variables.force (a_config.workflow_path.absolute_path.name, "SYMPHONY_WORKFLOW_PATH")
+			variables.force (a_config.workflow_signature, "SYMPHONY_WORKFLOW_SHA256")
+			create json
+			create utf
+			variables.force (utf.utf_8_string_8_to_string_32 (json.string_array (a_config.required_labels).representation),
+				"SYMPHONY_REQUIRED_LABELS")
+			variables.force (if a_succeeded then "1" else "0" end, "SYMPHONY_RUN_SUCCEEDED")
+			run_hook_with_environment (a_script, a_cwd, a_config.hook_timeout_ms, variables)
+		ensure
+			result_recorded: last_result /= old last_result
+		end
+
+feature {NONE} -- Hook launch
+
+	run_hook_with_environment (a_script: READABLE_STRING_GENERAL; a_cwd: PATH; a_timeout_ms: INTEGER_64;
+		a_variables: detachable HASH_TABLE [READABLE_STRING_GENERAL, READABLE_STRING_GENERAL])
 		local
 			args: ARRAYED_LIST [READABLE_STRING_GENERAL]
 		do
@@ -79,15 +120,17 @@ feature -- Execution
 				args.extend ("Bypass")
 				args.extend ("-Command")
 				args.extend (a_script)
-				run (powershell_executable, args, a_cwd, a_timeout_ms)
+				run_with_environment (powershell_executable, args, a_cwd, a_timeout_ms, a_variables)
 			else
 				args.extend ("-lc")
 				args.extend (a_script)
-				run ("sh", args, a_cwd, a_timeout_ms)
+				run_with_environment ("sh", args, a_cwd, a_timeout_ms, a_variables)
 			end
 		ensure
 			result_recorded: last_result /= old last_result
 		end
+
+feature -- Execution
 
 	run_bash (a_command: READABLE_STRING_GENERAL; a_cwd: PATH; a_timeout_ms: INTEGER_64)
 			-- Run the Codex launch command exactly through bash -lc.
@@ -109,6 +152,16 @@ feature -- Execution
 		require
 			executable_present: not a_executable.is_empty
 			positive_timeout: a_timeout_ms > 0
+		do
+			run_with_environment (a_executable, a_arguments, a_cwd, a_timeout_ms, Void)
+		ensure
+			result_recorded: last_result /= old last_result
+		end
+
+feature {NONE} -- Process execution
+
+	run_with_environment (a_executable: READABLE_STRING_GENERAL; a_arguments: ITERABLE [READABLE_STRING_GENERAL];
+		a_cwd: PATH; a_timeout_ms: INTEGER_64; a_variables: detachable HASH_TABLE [READABLE_STRING_GENERAL, READABLE_STRING_GENERAL])
 		local
 			process: PROCESS
 			capture: SYM_PROCESS_OUTPUT
@@ -119,6 +172,7 @@ feature -- Execution
 			if not retried then
 				last_output_truncated := False
 				process := process_launcher (a_executable, a_arguments, a_cwd)
+				if attached a_variables as variables then process.set_environment_variable_table (variables) end
 				create capture.make_with_limit (output_limit)
 				process.redirect_output_to_agent (agent capture.append_output)
 				process.redirect_error_to_agent (agent capture.append_error)
@@ -235,7 +289,7 @@ feature -- Shell selection
 
 feature {NONE} -- Shared environment
 
-	environment: EXECUTION_ENVIRONMENT once create Result end
+	environment: SYM_PROCESS_ENVIRONMENT once create Result end
 
 invariant
 	positive_output_limit: output_limit > 0

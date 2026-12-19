@@ -1,0 +1,280 @@
+[CmdletBinding()]
+param(
+    [Parameter(Mandatory)]
+    [ValidateSet('Prepare', 'Publish')]
+    [string] $Stage
+)
+
+# Called by Symphony in the issue workspace. Only the host uses GitHub credentials.
+Set-StrictMode -Version Latest
+$ErrorActionPreference = 'Stop'
+$env:GIT_TERMINAL_PROMPT = '0'
+$env:GH_PROMPT_DISABLED = '1'
+$repo = 'github.com/andersoxie/Symphony-Eiffel'
+$origin = 'https://github.com/andersoxie/Symphony-Eiffel.git'
+$utf8 = [Text.UTF8Encoding]::new($false)
+$workspace = (Get-Location).Path
+if ((Split-Path -Leaf $workspace) -notmatch '^github\.com_andersoxie_symphony-eiffel_([1-9][0-9]*)-[a-f0-9]{16}$') {
+    throw 'Unexpected issue workspace.'
+}
+$number = $Matches[1]
+$branch = "codex/issue-$number"
+$checkout = Join-Path $workspace 'repository'
+$metadata = Join-Path $checkout '.git'
+foreach ($directory in $checkout, $metadata) {
+    $item = Get-Item -Force -LiteralPath $directory
+    if (-not $item.PSIsContainer -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+        throw 'Expected a local Git checkout.'
+    }
+}
+$attemptFile = Join-Path $metadata 'symphony-attempt'
+$requestFile = Join-Path $workspace '.symphony-publish.json'
+$pendingFile = Join-Path $metadata 'symphony-pending.json'
+$bodyFile = Join-Path $metadata 'symphony-pr-body.md'
+$resultFile = Join-Path $metadata 'symphony-pr-url'
+
+function Invoke-CheckoutGit {
+    $output = & git -C $checkout --literal-pathspecs @args
+    if ($LASTEXITCODE -ne 0) { throw "Git $($args[0]) failed with exit code $LASTEXITCODE." }
+    $output
+}
+
+function Invoke-IssueGitHub {
+    $output = & gh @args
+    if ($LASTEXITCODE -ne 0) { throw "GitHub $($args[0]) failed with exit code $LASTEXITCODE." }
+    ($output -join "`n").Trim()
+}
+
+function Write-PublicationFile([string] $Path, [string] $Content) {
+    # Do not truncate an existing link or expose a half-written retry journal.
+    $temporary = Join-Path $metadata ([IO.Path]::GetRandomFileName())
+    try {
+        [IO.File]::WriteAllText($temporary, $Content, $utf8)
+        if ([IO.File]::Exists($Path)) {
+            [IO.File]::Replace($temporary, $Path, [NullString]::Value)
+        } else {
+            [IO.File]::Move($temporary, $Path)
+        }
+    } finally {
+        [IO.File]::Delete($temporary)
+    }
+}
+
+function Get-PublicationTree {
+    # A literal path can still stage unlisted deletions when a file replaces a
+    # directory or vice versa. Build the candidate without touching the actual index.
+    $previousIndex = $env:GIT_INDEX_FILE
+    $temporary = Join-Path $metadata ([IO.Path]::GetRandomFileName())
+    try {
+        $env:GIT_INDEX_FILE = $temporary
+        Invoke-CheckoutGit read-tree $parent
+        Invoke-CheckoutGit add -A '--' @paths
+        Invoke-CheckoutGit diff --cached --check
+        Invoke-CheckoutGit write-tree
+    } finally {
+        $env:GIT_INDEX_FILE = $previousIndex
+        [IO.File]::Delete($temporary)
+    }
+}
+
+function Assert-PublicationPaths($Pending) {
+    # Check both sides of renames, including journals created by older hooks.
+    # Read UTF-8 bytes directly to avoid console code pages and Git path quoting.
+    $allowed = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
+    foreach ($path in $Pending.files) { [void]$allowed.Add($path) }
+    $temporary = Join-Path $metadata ([IO.Path]::GetRandomFileName())
+    try {
+        Invoke-CheckoutGit diff --name-only --no-renames --ignore-submodules=none -z "--output=$temporary" $Pending.parent $Pending.tree '--'
+        $names = [Text.UTF8Encoding]::new($false, $true).GetString([IO.File]::ReadAllBytes($temporary))
+        foreach ($name in $names.Split([char]0)) {
+            if ($name.Length -ne 0 -and -not $allowed.Contains($name)) { throw 'The publication includes an unlisted path.' }
+        }
+    } finally {
+        [IO.File]::Delete($temporary)
+    }
+}
+
+function Assert-CurrentWorkflow {
+    # Use the host's dispatch snapshot, including when Prepare resumes a journal.
+    $sha = [Security.Cryptography.SHA256]::Create()
+    try {
+        $bytes = [IO.File]::ReadAllBytes($env:SYMPHONY_WORKFLOW_PATH)
+        $digest = [BitConverter]::ToString($sha.ComputeHash($bytes)).Replace('-', '')
+    } finally {
+        $sha.Dispose()
+    }
+    if ($digest -ne $env:SYMPHONY_WORKFLOW_SHA256) {
+        throw 'Workflow changed or could not be verified before publication.'
+    }
+}
+
+function Assert-PublicationEligible {
+    $issue = Invoke-IssueGitHub issue view $number --repo $repo --json 'number,state,labels' | ConvertFrom-Json
+    # Keep the array as an object property across PowerShell versions.
+    $routing = ConvertFrom-Json -InputObject ('{"required":' + $env:SYMPHONY_REQUIRED_LABELS + '}')
+    if ([string]$issue.number -cne $number -or $issue.state -isnot [string] -or $issue.state -cne 'OPEN' -or
+        $issue.labels -isnot [array] -or $routing.required -isnot [array]) {
+        throw 'The issue is no longer eligible for publication.'
+    }
+    $labels = @($issue.labels | ForEach-Object { $_.name.Trim() })
+    foreach ($label in (@('symphony') + $routing.required)) {
+        if ($label -isnot [string] -or $label -notin $labels) {
+            throw 'The issue is no longer eligible for publication.'
+        }
+    }
+    # The issue lookup itself can block while the operator edits the workflow.
+    Assert-CurrentWorkflow
+}
+
+function Publish-PendingCommit {
+    # The journal is written before commit. Retry only the exact reviewed tree.
+    if ((Get-Item -LiteralPath $pendingFile -Force).Attributes -band [IO.FileAttributes]::ReparsePoint) {
+        throw 'Unexpected journal link.'
+    }
+    $pending = Get-Content -LiteralPath $pendingFile -Raw -Encoding UTF8 | ConvertFrom-Json
+    $commit = Invoke-CheckoutGit rev-parse HEAD
+    if ($pending.branch -cne $branch) { throw 'The pending branch changed. Inspect it before publishing.' }
+    if ($commit -eq $pending.parent) {
+        # A previous hook stopped between staging and committing. Keep working files intact.
+        $index = Invoke-CheckoutGit write-tree
+        if ($index -eq $pending.tree) {
+            $staged = @($pending.files)
+            Invoke-CheckoutGit restore --staged '--' @staged
+        } elseif ($index -ne (Invoke-CheckoutGit rev-parse 'HEAD^{tree}')) {
+            throw 'The staged files changed. Inspect the index before retrying.'
+        }
+        [IO.File]::Delete($pendingFile)
+        return
+    }
+    if ((Invoke-CheckoutGit rev-parse "$commit^") -ne $pending.parent -or
+        (Invoke-CheckoutGit rev-parse "$commit^{tree}") -ne $pending.tree -or
+        (Invoke-CheckoutGit branch --show-current) -cne $pending.branch) {
+        throw 'The pending commit changed. Inspect it before publishing.'
+    }
+    Assert-PublicationPaths $pending
+    $pulls = Invoke-IssueGitHub pr list --repo $repo --base main --head $branch --state all --json 'state,url,headRepositoryOwner' |
+        ConvertFrom-Json
+    $matchesForBranch = @($pulls | Where-Object { $_ -and $_.headRepositoryOwner.login -eq 'andersoxie' })
+    $open = $matchesForBranch | Where-Object state -eq 'OPEN' | Select-Object -First 1
+    if (-not $open -and $matchesForBranch.Count) { throw 'The pull request was already closed or merged.' }
+    # Both the PR lookup and push can block. Verify eligibility just before
+    # each write, including when Prepare resumes a pending publication.
+    Assert-PublicationEligible
+    Invoke-CheckoutGit push origin "${commit}:refs/heads/$branch"
+    if ($open) {
+        $url = $open.url
+    } else {
+        Write-PublicationFile $bodyFile $pending.body
+        try {
+            Assert-PublicationEligible
+            $url = Invoke-IssueGitHub pr create --repo $repo --base main --head $branch --draft --title $pending.title --body-file $bodyFile
+        } finally {
+            [IO.File]::Delete($bodyFile)
+        }
+    }
+    if ($url -notmatch '^https://github\.com/andersoxie/Symphony-Eiffel/pull/[0-9]+$') {
+        throw 'No pull request URL returned.'
+    }
+    Write-PublicationFile $resultFile $url
+    [IO.File]::Delete($pendingFile)
+    Write-Output $url
+}
+
+if ($Stage -eq 'Prepare' -or $env:SYMPHONY_RUN_SUCCEEDED -cne '1') {
+    # after_run also fires after cancellation, failed turns and failed tracker refreshes.
+    # A worker may have written its request before the failure became visible.
+    [IO.File]::Delete($attemptFile)
+    [IO.File]::Delete($requestFile)
+    if ($Stage -eq 'Publish') { return }
+}
+if ((Invoke-CheckoutGit remote get-url origin) -ne $origin -or
+    ((Invoke-CheckoutGit remote get-url --push --all origin) -join "`n") -ne $origin) {
+    throw 'Unexpected origin. Check the issue checkout.'
+}
+$current = Invoke-CheckoutGit branch --show-current
+if ($current -cmatch "^codex/issue-$number(-[a-zA-Z0-9._-]+)?$") {
+    $branch = $current
+} elseif ($Stage -eq 'Prepare' -and $current -eq 'main') {
+    if (Invoke-CheckoutGit branch --list $branch) {
+        Invoke-CheckoutGit switch $branch
+    } elseif (Invoke-CheckoutGit branch --remotes --list "origin/$branch") {
+        Invoke-CheckoutGit switch --track "origin/$branch"
+    } else {
+        Invoke-CheckoutGit switch -c $branch
+    }
+} else {
+    throw 'Expected the issue branch.'
+}
+Invoke-CheckoutGit status --short
+if ($Stage -eq 'Prepare') {
+    if (Test-Path -LiteralPath $pendingFile) { Publish-PendingCommit }
+    $attempt = [guid]::NewGuid().ToString('N') + '-' + (Invoke-CheckoutGit rev-parse HEAD)
+    Write-PublicationFile $attemptFile $attempt
+    return
+}
+
+# Consume the handoff once. A failed push or PR creation resumes from the journal.
+if (-not (Test-Path -LiteralPath $attemptFile)) { return }
+$attempt = [IO.File]::ReadAllText($attemptFile)
+[IO.File]::Delete($attemptFile)
+if (-not (Test-Path -LiteralPath $requestFile)) { return }
+if ((Get-Item -LiteralPath $requestFile -Force).Attributes -band [IO.FileAttributes]::ReparsePoint) {
+    throw 'Unexpected publication request link.'
+}
+try {
+    $request = Get-Content -LiteralPath $requestFile -Raw -Encoding UTF8 | ConvertFrom-Json
+} finally {
+    [IO.File]::Delete($requestFile)
+}
+$parent = Invoke-CheckoutGit rev-parse HEAD
+if ($request.attempt -isnot [string] -or $request.attempt -cne $attempt -or -not $attempt.EndsWith("-$parent")) {
+    throw 'Stale publication request.'
+}
+foreach ($value in $request.title, $request.summary, $request.tests) {
+    if ($value -isnot [string] -or [string]::IsNullOrWhiteSpace($value)) { throw 'Missing publication details.' }
+}
+if ($request.title -match '^[^\p{L}]|[\x00-\x1f"]' -or $request.title.Length -gt 120) { throw 'Invalid title.' }
+if ($request.files -isnot [array]) { throw 'Expected a list of files.' }
+$paths = @($request.files)
+if ($paths.Count -eq 0) { return }
+foreach ($path in $paths) {
+    if ($path -isnot [string] -or $path -match '[:\\\x00-\x1f"]|(^|/)(\.{1,2}|\.git|)(/|$)' -or
+        (Test-Path -LiteralPath (Join-Path $checkout $path) -PathType Container)) {
+        throw 'Expected explicit repository-relative file paths.'
+    }
+    # A missing directory would otherwise stage every deletion below it.
+    if (-not (Test-Path -LiteralPath (Join-Path $checkout $path)) -and
+        (Invoke-CheckoutGit cat-file -t "HEAD:$path") -ne 'blob') {
+        throw 'A deletion must name one tracked file.'
+    }
+}
+$originalTree = Invoke-CheckoutGit rev-parse 'HEAD^{tree}'
+if ((Invoke-CheckoutGit write-tree) -ne $originalTree) { throw 'Review pre-existing staged changes first.' }
+$base = 'origin/main'
+if (Invoke-CheckoutGit branch --remotes --list "origin/$branch") { $base = "origin/$branch" }
+if ((Invoke-CheckoutGit rev-parse $base) -ne $parent) { throw 'Review local-only commits before publishing.' }
+$tree = Get-PublicationTree
+if ($tree -eq $originalTree) { return }
+$pending = @{
+    parent = $parent
+    branch = $branch
+    tree = $tree
+    files = $paths
+    title = $request.title
+    body = "Closes #$number.`n`n$($request.summary)`n`n## Verification`n`n$($request.tests)`n"
+}
+Assert-PublicationPaths $pending
+Assert-CurrentWorkflow
+Write-PublicationFile $pendingFile ($pending | ConvertTo-Json)
+try {
+    Invoke-CheckoutGit restore --staged "--source=$tree" '--' @paths
+    if ((Invoke-CheckoutGit write-tree) -ne $tree) { throw 'The index changed during publication.' }
+    Invoke-CheckoutGit commit -m "$($pending.title) (#$number)"
+} catch {
+    if ((Invoke-CheckoutGit rev-parse HEAD) -eq $parent) {
+        Invoke-CheckoutGit restore --staged '--' @paths
+        [IO.File]::Delete($pendingFile)
+    }
+    throw
+}
+Publish-PendingCommit

@@ -264,24 +264,15 @@ feature {NONE} -- Event construction
 		local
 			k, v: JSON_STRING
 			escaped: STRING_8
+			scalars: STRING_32
 			i: INTEGER
-			code, next_code: NATURAL_32
+			code: NATURAL_32
 		do
 			create k.make_from_string (a_key)
+			scalars := {SYM_STRINGS}.unicode_scalars (a_value)
 			create escaped.make (a_value.count)
-			from i := 1 until i > a_value.count loop
-				code := a_value.code (i)
-					-- The JSON reader returns escaped UTF-16 pairs as separate code units.
-				if code >= 0xD800 and code <= 0xDBFF and i < a_value.count then
-					next_code := a_value.code (i + 1)
-					if next_code >= 0xDC00 and next_code <= 0xDFFF then
-						code := ((code - 0xD800) |<< 10) + (next_code - 0xDC00) + 0x10000
-						i := i + 1
-					end
-				end
-				if (code >= 0xD800 and code <= 0xDFFF) or code > 0x10FFFF then
-					code := 0xFFFD
-				end
+			from i := 1 until i > scalars.count loop
+				code := scalars.code (i)
 				inspect code
 				when 0 .. 31, 0x85, 0x2028, 0x2029 then
 						-- Keep Unicode line boundaries inside a single JSONL record.

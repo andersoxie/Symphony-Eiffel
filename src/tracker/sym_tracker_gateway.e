@@ -113,6 +113,30 @@ feature -- Reads
 				create {SYM_ERROR}.make ("tracker_request", "Unexpected tracker adapter failure"))
 		end
 
+feature -- Completion
+
+	can_report_completion (a_config: SYM_CONFIG): BOOLEAN
+			-- Read only adapter configuration. Reporting rechecks it under the lock.
+		do
+			Result := adapter.can_report_completion (a_config)
+		end
+
+	report_completion (a_config: SYM_CONFIG; a_issue: SYM_ISSUE; a_text: STRING_32;
+		a_workflow_is_current: FUNCTION [BOOLEAN])
+			-- Serialize with reads and adapter replacement. The workflow check runs under
+			-- the gateway lock and must not call back into the gateway.
+		local
+			locked: BOOLEAN
+		do
+			mutex.lock
+			locked := True
+			adapter.report_completion (a_config, a_issue, a_text, a_workflow_is_current)
+			mutex.unlock
+			locked := False
+		rescue
+			if locked then mutex.unlock end
+		end
+
 feature {NONE} -- Implementation
 
 	retain_secret_names (a_names: ITERABLE [STRING_32])

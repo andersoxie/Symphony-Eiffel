@@ -57,19 +57,19 @@ feature -- Status snapshots
 
 	started_at_ms: INTEGER_64
 
-	last_activity_milliseconds: INTEGER_64
+	is_codex_stalled (a_now_ms, a_timeout_ms: INTEGER_64): BOOLEAN
+			-- Read the phase and timestamp together. A delayed tracker refresh can
+			-- span multiple checks without any activity expected from Codex.
 		local
 			locked, retried: BOOLEAN
 		do
 			if not retried then
 				state_lock.lock
 				locked := True
-				Result := last_activity_ms
+				Result := monitoring_codex and then a_timeout_ms > 0 and then a_now_ms - last_activity_ms > a_timeout_ms
 				state_lock.unlock
 				locked := False
 			end
-		ensure
-			non_negative: Result >= 0
 		rescue
 			if locked then state_lock.unlock end
 			logger.error_last_exception ("worker_read_last_activity_failed")
@@ -306,6 +306,7 @@ feature {NONE} -- Thread execution
 				state_lock.unlock
 				locked := False
 				new_runner.set_event_handler (agent receive_event)
+				new_runner.set_codex_monitor (agent set_monitoring_codex)
 				if cancel_now then new_runner.cancel end
 				new_runner.run (issue, attempt, workflow, config, tracker)
 				state_lock.lock
@@ -329,6 +330,21 @@ feature {NONE} -- Thread execution
 			logger.error_captured_exception_type ("worker_execute_failed", caught)
 			retried := True
 			retry
+		end
+
+	set_monitoring_codex (a_active: BOOLEAN)
+			-- Every new turn gets its own full inactivity window.
+		local
+			locked: BOOLEAN
+		do
+			state_lock.lock
+			locked := True
+			if a_active then last_activity_ms := clock.monotonic_milliseconds end
+			monitoring_codex := a_active
+			state_lock.unlock
+			locked := False
+		rescue
+			if locked then state_lock.unlock end
 		end
 
 	receive_event (a_event: SYM_AGENT_EVENT)
@@ -424,6 +440,8 @@ feature {NONE} -- Attempt snapshot
 	state_lock: MUTEX
 
 	cancel_requested: BOOLEAN
+
+	monitoring_codex: BOOLEAN
 
 	last_activity_ms: INTEGER_64
 

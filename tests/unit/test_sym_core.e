@@ -37,6 +37,8 @@ feature -- Hash/path tests
 			end
 		end
 
+feature -- App-server messages
+
 	test_jsonl_complete_line_limit
 		local
 			inbox: SYM_JSONL_INBOX
@@ -48,6 +50,143 @@ feature -- Hash/path tests
 			inbox.append_stdout (oversized)
 			assert ("complete oversized line rejected", inbox.has_overflowed)
 			assert ("oversized line not queued", inbox.next_line = Void)
+		end
+
+	test_turn_answer_selection
+		local
+			answer: SYM_TURN_ANSWER
+			notification, params, item, moderation, display: JSON_OBJECT
+			folder, replacement: STRING_8
+		do
+			create answer.make ("main", "second")
+			create notification.make_empty
+			create params.make_empty
+			create item.make_empty
+			notification.put (params, "params")
+			params.put_string ("main", "threadId")
+			params.put_string ("second", "turnId")
+			params.put (item, "item")
+			item.put_string ("agentMessage", "type")
+			item.put_string ("legacy", "text")
+			answer.record_item (notification)
+			assert ("legacy message accepted", attached answer.text as legacy and then legacy.same_string ("legacy"))
+			item.put_string ("final_answer", "phase")
+			item.replace_with_string ("result", "text")
+			answer.record_item (notification)
+
+			item.replace_with_string ("unrelated", "text")
+			params.replace_with_string ("helper", "threadId")
+			answer.record_item (notification)
+			params.replace_with_string ("main", "threadId")
+			params.replace_with_string ("first", "turnId")
+			answer.record_item (notification)
+			params.replace_with_string ("second", "turnId")
+			item.replace_with_string ("commandExecution", "type")
+			answer.record_item (notification)
+			item.replace_with_string ("agentMessage", "type")
+			item.put_string ("async", "delivery")
+			answer.record_item (notification)
+			item.replace (Void, "delivery")
+			item.replace_with_string ("commentary", "phase")
+			answer.record_item (notification)
+			item.replace (Void, "phase")
+			answer.record_item (notification)
+			assert ("only active final answer retained", attached answer.text as text and then text.same_string ("result"))
+
+			create moderation.make_empty
+			create display.make_empty
+			display.put_string ("hide", "mode")
+			moderation.put (display, "display")
+			item.put (moderation, "moderation")
+			item.replace_with_string ("final_answer", "phase")
+			answer.record_item (notification)
+			assert ("hidden answer invalidates previous text", answer.text = Void)
+
+				-- Exercise both wire encodings through the app-server JSON reader.
+			folder := "%/240/%/159/%/147/%/129/"
+			replacement := "%/239/%/191/%/189/"
+			if attached json.parsed_object ("{%"type%":%"agentMessage%",%"phase%":%"final_answer%",%"text%":%"" +
+				folder + "|\ud83d\udcc1|\udc00|\ud800%"}") as wire_item
+			then
+				params.replace (wire_item, "item")
+				answer.record_item (notification)
+				assert ("direct and escaped supplementary characters yield identical UTF-8", attached answer.text as body and then
+					{UTF_CONVERTER}.utf_32_string_to_utf_8_string_8 (body).same_string (
+						folder + "|" + folder + "|" + replacement + "|" + replacement))
+			else
+				assert ("valid wire item", False)
+			end
+
+			create answer.make ("main", "second")
+			record_wire_item (answer, "%"ph\u0061se%":%"commentary%"")
+			assert ("escaped phase is not a legacy answer", answer.text = Void)
+			record_wire_item (answer, "%"d\u0065livery%":%"async%"")
+			assert ("escaped asynchronous delivery ignored", answer.text = Void)
+			record_wire_item (answer, "%"ph\u0061se%":%"final_answer%", %"moderation%":{%"display%":{%"m\u006fde%":%"show%"}}")
+			assert ("escaped visible answer accepted", attached answer.text as shown and then shown.same_string ("result"))
+			record_wire_item (answer, "%"phase%":%"final_answer%", %"mo\u0064eration%":{%"displ\u0061y%":{%"mode%":%"hide%"}}")
+			assert ("hidden final invalidates visible answer", answer.text = Void)
+			record_wire_item (answer, "%"phase%":%"final_answer%", %"moderation%":{%"display%":%"hide%"}")
+			assert ("malformed display withheld", answer.text = Void)
+			record_wire_item (answer, "%"phase%":%"final_answer%", %"moderation%":false")
+			assert ("malformed moderation withheld", answer.text = Void)
+			assert ("nested keys normalize independently and string values retain wire bytes",
+				attached json.parsed_object ("{%"phase%":{%"ph\u0061se%":%"ph\u0061se%"}}") as outer and then
+				attached json.object (outer, "phase") as inner and then
+				attached {JSON_STRING} inner.item ("phase") as field and then field.item.same_string ("ph\u0061se"))
+			assert ("aliased keys rejected across nested objects",
+				json.parsed_object ("{%"phase%":null,%"item%":{%"phase%":null},%"ph\u0061se%":%"commentary%"}") = Void)
+			assert ("repeated keys rejected", json.parsed_object ("{%"phase%":null,%"phase%":%"commentary%"}") = Void)
+			record_wire_item (answer, "%"phase%":%"final_answer%", %"moderation%":null")
+			assert ("subsequent visible answer accepted", attached answer.text as later and then later.same_string ("result"))
+		end
+
+feature -- Workspace lifecycle tests
+
+	test_reset_incomplete_workspace_with_read_only_git_object
+		local
+			temporary, marker, git_object, initialized: PLAIN_TEXT_FILE
+			workspaces, issue_dir: DIRECTORY
+			root, workspace, hooks: JSON_OBJECT
+			workflow: SYM_WORKFLOW
+			config: SYM_CONFIG
+			manager: SYM_WORKSPACE_MANAGER
+		do
+			create temporary.make_open_temporary
+			temporary.close
+			create workspaces.make_with_path (temporary.path.absolute_path.appended_with_extension ("workspaces"))
+			create issue_dir.make_with_path (workspaces.path.extended ("RESET-1"))
+			create git_object.make_with_path (issue_dir.path.extended ("repository").extended (".git").extended ("objects").extended ("ab").extended ("cdef"))
+			{FILE_UTILITIES}.create_directory_path (git_object.path.parent)
+			temporary.delete
+			git_object.open_write
+			git_object.put_string ("old object")
+			git_object.close
+			git_object.change_mode (0x100) -- Owner read permission only (0400).
+			assert ("object has no owner write bit", git_object.protection.bit_and (0x80) = 0)
+			create marker.make_with_path (issue_dir.path.extended (".symphony-incomplete"))
+			marker.open_write
+			marker.close
+
+			root := base_memory_config
+			create workspace.make_empty
+			workspace.put_string (workspaces.path.name, "root")
+			root.put (workspace, "workspace")
+			create hooks.make_empty
+			hooks.put_string ("echo initialized > initialized.txt", "after_create")
+			root.put (hooks, "hooks")
+			create workflow.make (root, "prompt", workspaces.path.extended ("WORKFLOW.md"), "reset-workspace")
+			create config.make (workflow)
+			create manager.make
+			manager.create_for_issue ("RESET-1", config)
+			if attached manager.error as failure then assert (failure.out, False) end
+			assert ("incomplete workspace recreated", manager.is_success and then attached manager.workspace as fresh and then fresh.created_now)
+			assert ("old object and marker gone", not git_object.exists and not marker.exists)
+			create initialized.make_with_path (issue_dir.path.extended ("initialized.txt"))
+			assert ("after_create ran in fresh workspace", initialized.exists)
+			manager.remove_for_issue ("RESET-1", config)
+			assert ("terminal workspace removed", manager.error = Void and not issue_dir.exists)
+			workspaces.delete
 		end
 
 feature -- Observability tests
@@ -483,6 +622,17 @@ feature -- Scheduling policy tests
 		end
 
 feature {NONE} -- Fixtures
+
+	record_wire_item (a_answer: SYM_TURN_ANSWER; a_metadata: STRING_8)
+		do
+			if attached json.parsed_object ("{%"params%":{%"threadId%":%"main%",%"turnId%":%"second%",%"item%":{" +
+				"%"type%":%"agentMessage%",%"text%":%"result%"," + a_metadata + "}}}") as notification
+			then
+				a_answer.record_item (notification)
+			else
+				assert ("valid wire notification", False)
+			end
+		end
 
 	log_rescued_exception (a_exception: EXCEPTION; a_log_error: PROCEDURE)
 		local

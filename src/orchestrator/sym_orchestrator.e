@@ -354,6 +354,13 @@ feature {NONE} -- Worker completion
 					claimed.remove (a_issue_id)
 					if finished.is_failure then logger.error ("worker_terminal_cleanup_failed", finished.message, context) else logger.info ("worker_terminal", finished.message, context) end
 				elseif finished.is_success then
+					if attached finished.final_answer as answer and then not strings.is_blank (answer) and then
+						attached finished.latest_issue as latest and then latest.id.same_string (a_issue_id) and then
+						latest.identifier.same_string (a_entry.workspace_identifier) and then
+						attached tracker as gateway and then gateway.can_report_completion (a_entry.config)
+					then
+						report_completion (gateway, a_entry.config, latest, answer, context)
+					end
 					completed.force (True, a_issue_id)
 					if a_schedule_retries and attached effective_config as config then
 						schedule_continuation_retry (a_issue_id, a_entry.issue.identifier,
@@ -382,6 +389,26 @@ feature {NONE} -- Worker completion
 			end
 		end
 
+	report_completion (a_gateway: SYM_TRACKER_GATEWAY; a_config: SYM_CONFIG; a_issue: SYM_ISSUE;
+		a_answer: STRING_32; a_context: SYM_LOG_CONTEXT)
+			-- An edit during after_run can revoke consent before the next poll.
+			-- Leave scheduler state and the other workers' adapter alone.
+		local
+			failed: BOOLEAN
+		do
+			if not failed then
+				if attached effective_config as active and then active.workflow_is_current then
+					a_gateway.report_completion (a_config, a_issue, a_answer, agent active.workflow_is_current)
+				else
+					logger.warning ("completion_skipped", "Workflow changed or could not be verified after the run", a_context)
+				end
+			end
+		rescue
+			logger.error_last_exception_type ("completion_failed")
+			failed := True
+			retry
+		end
+
 feature {NONE} -- Reconciliation
 
 	reconcile_running (a_schedule_retries: BOOLEAN)
@@ -400,7 +427,7 @@ feature {NONE} -- Reconciliation
 					across ids as id_cursor loop
 						if running.has (id_cursor.item) then
 							entry := running.definite_item (id_cursor.item)
-							if entry.forced_reason.is_empty and then now_ms - entry.worker.last_activity_milliseconds > config.stall_timeout_ms then
+							if entry.forced_reason.is_empty and then entry.worker.is_codex_stalled (now_ms, config.stall_timeout_ms) then
 								entry.mark_forced_stop ("codex stall timeout", True, False)
 								entry.worker.cancel
 							end
@@ -547,7 +574,7 @@ feature {NONE} -- Workspace cleanup and shutdown
 				logger.warning ("workspace_hook_failed", hook_warning.out, context)
 			end
 			if attached manager.error as cleanup_error then
-				logger.warning ("workspace_cleanup_failed", cleanup_error.out, context)
+				logger.warning ("workspace_cleanup_failed", cleanup_error.code + ": " + cleanup_error.message, context)
 			end
 		end
 

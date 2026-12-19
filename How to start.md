@@ -4,10 +4,12 @@ Use Symphony as a **task queue for Codex**:
 
 `GitHub Issues or issues.json → Symphony → separate workspace per issue → Codex edits and tests files`
 
-[WORKFLOW.md](examples/WORKFLOW.md) defines configuration and agent instructions. Use the
-[local JSON demo](examples/issues.json) for a first run, then the
-[GitHub Issues workflow](examples/github/WORKFLOW.md) for repository tasks. Both trackers are
-read-only from Symphony's perspective.
+From the repository root, [WORKFLOW.md](WORKFLOW.md) runs Symphony on its own GitHub issues.
+The host posts the final Codex answer on an eligible issue. Windows hooks can also push
+commits and open draft PRs. The host's `gh` account needs permission to write issue comments.
+See the [Windows execution example](README.md#run-symphony-on-itself-windows) for setup.
+For a first run without publication, pass the [local JSON demo](examples/WORKFLOW.md) explicitly.
+The [generic GitHub workflow](examples/github/WORKFLOW.md) posts the final answer as an issue comment.
 
 ## Quick start
 
@@ -96,10 +98,14 @@ tracker:
     repository: YOUR-OWNER/YOUR-REPO
     hostname: github.com
     request_timeout_ms: 30000
+    comment_on_completion: true
   required_labels: [symphony]
   active_states: [open]
   terminal_states: [closed]
 ```
+
+Give the host permission to write issue comments, or set `comment_on_completion: false` for
+read-only access. Each successful attempt can add a new comment visible to issue readers.
 
 Create or select an open issue with the `symphony` label, a clear description, and acceptance
 criteria. Review the workflow's hooks and prompt, then run it with `--validate` followed by
@@ -138,9 +144,9 @@ that workspace is not sufficient preservation. An open GitHub issue without the 
 is suitable for review without making it terminal.
 
 When ready, omit `--once` to poll continuously. An issue that remains eligible can run repeatedly,
-even after a successful attempt. `max_turns` limits one worker attempt, not the issue's total
-lifetime. Symphony does not automatically change issue states, post comments, or publish PRs.
-Handle those actions manually or through a separately configured workflow.
+even after a successful attempt. `max_turns` limits one worker attempt. The demo and generic GitHub
+example leave PR creation to the operator. With the default workflow, check the draft PR and
+the hook results before closing the issue.
 
 ## Svensk arbetsguide
 
@@ -155,7 +161,7 @@ Symphony sköter körningarna och du granskar resultatet.
 | Arbetsinstruktioner | `WORKFLOW.md` innehåller körinställningar och instruktionen som Codex får tillsammans med ärendet. |
 | Arbetskatalog | Varje ärende får en separat, tillfällig arbetskatalog. En hook kan klona projektets Git-repo i en underkatalog. |
 | Utförande | Symphony startar en separat installerad och autentiserad Codex CLI genom `codex app-server` och hanterar samtidighet och återförsök. |
-| Uppföljning | Strukturerade JSONL-loggar visar körningarna. Du eller en extern integration sköter ärendestatus, kommentarer och PR-publicering. |
+| Uppföljning | Strukturerade JSONL-loggar visar körningarna. Både standardflödet och GitHub-exemplet publicerar Codex slutsvar som en kommentar i ärendet. |
 
 Eiffel är orkestratorns implementationsspråk. Uppdragen kan även gälla exempelvis C#/.NET eller
 Python, om projektets bygg- och testverktyg finns på kördatorn. Jira och Linear har ännu inga
@@ -195,6 +201,12 @@ när Codex uppgraderas. Mocktestet kontrollerar klientprotokollet utan riktiga k
 validering eller ett mocktest bekräftar inte åtkomst till GitHub.
 
 ### 4. Koppla flödet till ett riktigt projekt
+
+Från repots rot använder Symphony [WORKFLOW.md](WORKFLOW.md) när du utelämnar sökvägen.
+På Windows kör `& $symphony --validate` en lokal kontroll. **`& $symphony --once` kan publicera
+en kommentar, pusha ändringar och skapa en PR som utkast** för öppna ärenden med etiketten `symphony` i
+`andersoxie/Symphony-Eiffel`. Läs [körningsexemplet](README.md#run-symphony-on-itself-windows)
+och granska [publiceringsskriptet](scripts/Publish-SymphonyIssue.ps1) före körning.
 
 För GitHub Issues: kopiera [GitHub-exemplet](examples/github/WORKFLOW.md) till exempelvis
 `pilot/WORKFLOW.md`. Byt båda förekomsterna av `YOUR-OWNER/YOUR-REPO` till ditt repo. Kontrollera
@@ -266,7 +278,9 @@ Kör sedan:
 
 ### 5. Överlämna till granskning innan ärendet avslutas
 
-Båda produktionsadaptrarna är skrivskyddade ur Symphonys perspektiv. En avslutad Codex-körning
+Både standardflödet och GitHub-exemplet kräver skrivrättighet för att kommentera ärenden.
+Sätt `tracker.provider.comment_on_completion` till `false` för att stänga av kommentarerna.
+Det påverkar inte standardflödets separata publiceringsskript. En avslutad körning
 ändrar inte ärendets status. I kontinuerlig drift kan ett ärende som fortfarande är valbart
 köras igen, även efter ett lyckat försök. `max_turns` begränsar ett enskilt arbetsförsök.
 
@@ -284,10 +298,10 @@ finns i arbetskatalogen räcker inte; kopiera resultatet eller pusha det till et
 
 ### 6. Bygg vidare från den fungerande kedjan
 
-GitHub Issues kan nu vara den direkta uppdragskällan. Nästa integrationssteg kan vara en separat,
-uttryckligt konfigurerad återrapportering som bevarar resultat, länkar en PR till rätt ärende och
-stoppar fortsatt körning under granskning. Den inbyggda adaptern skriver inte kommentarer,
-ändrar inte status och publicerar inte PR:er.
+Standardflödets PowerShell-skript kan publicera en verifierad ändring som en PR kopplad till
+ärendet. Kontrollera om `workspace_hook_failed` finns i loggen även när arbetet avslutats med
+`worker_completed`. Ta bort etiketten `symphony` under granskningen. Den inbyggda adaptern
+ändrar inte ärendets status.
 
 För Jira behövs fortfarande en separat adapter eller en integration som exporterar ärenden till
 JSON-kön. En sådan integration behöver även hantera överlämning till granskning och säkra

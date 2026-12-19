@@ -1,5 +1,5 @@
 note
-	description: "Provider-neutral tracker read contract. Core orchestration never inspects provider payloads."
+	description: "Provider-neutral tracker contract. Core orchestration never inspects provider payloads."
 
 deferred class
 	SYM_TRACKER_ADAPTER
@@ -48,6 +48,19 @@ feature -- Contract
 		ensure
 			empty_short_circuit: a_ids.is_empty implies last_issues.is_empty
 			failure_has_no_issues: last_error /= Void implies last_issues.is_empty
+		end
+
+	can_report_completion (a_config: SYM_CONFIG): BOOLEAN
+			-- Do both the dispatch configuration and this adapter allow reporting?
+		do
+			Result := False
+		end
+
+	report_completion (a_config: SYM_CONFIG; a_issue: SYM_ISSUE; a_text: STRING_32;
+		a_workflow_is_current: FUNCTION [BOOLEAN])
+			-- Best-effort reporting for a completed attempt. Trackers are read-only by default.
+			-- A writer must recheck the active workflow immediately before publishing.
+		do
 		end
 
 	secret_environment_names: ARRAYED_LIST [STRING_32]

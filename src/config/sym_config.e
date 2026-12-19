@@ -12,6 +12,7 @@ feature {NONE} -- Initialization
 	make (a_workflow: SYM_WORKFLOW)
 		do
 			workflow_path := a_workflow.path
+			workflow_signature := a_workflow.signature
 			create tracker_kind.make_empty
 			create tracker_provider.make_empty
 			create required_labels.make (0)
@@ -46,6 +47,24 @@ feature -- Status
 feature -- Source
 
 	workflow_path: PATH
+
+	workflow_signature: STRING_32
+
+	workflow_is_current: BOOLEAN
+			-- Compare with this accepted workflow without reloading the scheduler.
+		local
+			loader: SYM_WORKFLOW_LOADER
+			failed: BOOLEAN
+		do
+			if not failed then
+				create loader.make
+				loader.load (workflow_path)
+				Result := attached loader.workflow as on_disk and then workflow_signature.same_string (on_disk.signature)
+			end
+		rescue
+			failed := True
+			retry
+		end
 
 feature -- Tracker
 
