@@ -60,6 +60,40 @@ function Write-PublicationFile([string] $Path, [string] $Content) {
     }
 }
 
+function Get-PublicationTree {
+    # A literal path can still stage unlisted deletions when a file replaces a
+    # directory or vice versa. Build the candidate without touching the actual index.
+    $previousIndex = $env:GIT_INDEX_FILE
+    $temporary = Join-Path $metadata ([IO.Path]::GetRandomFileName())
+    try {
+        $env:GIT_INDEX_FILE = $temporary
+        Invoke-CheckoutGit read-tree $parent
+        Invoke-CheckoutGit add -A '--' @paths
+        Invoke-CheckoutGit diff --cached --check
+        Invoke-CheckoutGit write-tree
+    } finally {
+        $env:GIT_INDEX_FILE = $previousIndex
+        [IO.File]::Delete($temporary)
+    }
+}
+
+function Assert-PublicationPaths($Pending) {
+    # Check both sides of renames, including journals created by older hooks.
+    # Read UTF-8 bytes directly to avoid console code pages and Git path quoting.
+    $allowed = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
+    foreach ($path in $Pending.files) { [void]$allowed.Add($path) }
+    $temporary = Join-Path $metadata ([IO.Path]::GetRandomFileName())
+    try {
+        Invoke-CheckoutGit diff --name-only --no-renames --ignore-submodules=none -z "--output=$temporary" $Pending.parent $Pending.tree '--'
+        $names = [Text.UTF8Encoding]::new($false, $true).GetString([IO.File]::ReadAllBytes($temporary))
+        foreach ($name in $names.Split([char]0)) {
+            if ($name.Length -ne 0 -and -not $allowed.Contains($name)) { throw 'The publication includes an unlisted path.' }
+        }
+    } finally {
+        [IO.File]::Delete($temporary)
+    }
+}
+
 function Publish-PendingCommit {
     # The journal is written before commit. Retry only the exact reviewed tree.
     if ((Get-Item -LiteralPath $pendingFile -Force).Attributes -band [IO.FileAttributes]::ReparsePoint) {
@@ -85,6 +119,7 @@ function Publish-PendingCommit {
         (Invoke-CheckoutGit branch --show-current) -cne $pending.branch) {
         throw 'The pending commit changed. Inspect it before publishing.'
     }
+    Assert-PublicationPaths $pending
     $issue = Invoke-IssueGitHub issue view $number --repo $repo --json 'state,labels' | ConvertFrom-Json
     if ($issue.state -ne 'OPEN' -or 'symphony' -notin @($issue.labels | ForEach-Object { $_.name })) {
         throw 'The issue is no longer eligible for publication.'
@@ -181,23 +216,26 @@ foreach ($path in $paths) {
         throw 'A deletion must name one tracked file.'
     }
 }
-if (Invoke-CheckoutGit diff --cached --name-only) { throw 'Review pre-existing staged changes first.' }
+$originalTree = Invoke-CheckoutGit rev-parse 'HEAD^{tree}'
+if ((Invoke-CheckoutGit write-tree) -ne $originalTree) { throw 'Review pre-existing staged changes first.' }
 $base = 'origin/main'
 if (Invoke-CheckoutGit branch --remotes --list "origin/$branch") { $base = "origin/$branch" }
 if ((Invoke-CheckoutGit rev-parse $base) -ne $parent) { throw 'Review local-only commits before publishing.' }
+$tree = Get-PublicationTree
+if ($tree -eq $originalTree) { return }
+$pending = @{
+    parent = $parent
+    branch = $branch
+    tree = $tree
+    files = $paths
+    title = $request.title
+    body = "Closes #$number.`n`n$($request.summary)`n`n## Verification`n`n$($request.tests)`n"
+}
+Assert-PublicationPaths $pending
+Write-PublicationFile $pendingFile ($pending | ConvertTo-Json)
 try {
-    Invoke-CheckoutGit add -A '--' @paths
-    if (-not (Invoke-CheckoutGit diff --cached --name-only)) { return }
-    Invoke-CheckoutGit diff --cached --check
-    $pending = @{
-        parent = $parent
-        branch = $branch
-        tree = Invoke-CheckoutGit write-tree
-        files = $paths
-        title = $request.title
-        body = "Closes #$number.`n`n$($request.summary)`n`n## Verification`n`n$($request.tests)`n"
-    }
-    Write-PublicationFile $pendingFile ($pending | ConvertTo-Json)
+    Invoke-CheckoutGit restore --staged "--source=$tree" '--' @paths
+    if ((Invoke-CheckoutGit write-tree) -ne $tree) { throw 'The index changed during publication.' }
     Invoke-CheckoutGit commit -m "$($pending.title) (#$number)"
 } catch {
     if ((Invoke-CheckoutGit rev-parse HEAD) -eq $parent) {

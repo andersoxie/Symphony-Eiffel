@@ -1,0 +1,145 @@
+"""Exercise the Windows publisher directly with local Git and a mock GitHub CLI."""
+
+import json
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import tempfile
+import unittest
+
+
+PUBLISHER = Path(__file__).with_name("Publish-SymphonyIssue.ps1")
+ORIGIN = "https://github.com/andersoxie/Symphony-Eiffel.git"
+BRANCH = "codex/issue-37"
+HOOK = r"""
+param([string] $Stage)
+$ErrorActionPreference = 'Stop'
+function gh {
+    $global:LASTEXITCODE = 0
+    $operation = "$($args[0]) $($args[1])"
+    Add-Content -LiteralPath calls -Value $operation -Encoding Ascii
+    switch ($operation) {
+        'pr list' { '[]' }
+        'issue view' { '{"state":"OPEN","labels":[{"name":"symphony"}]}' }
+        'pr create' { 'https://github.com/andersoxie/Symphony-Eiffel/pull/999' }
+        default { throw "Unexpected gh operation $operation" }
+    }
+}
+& "$PSScriptRoot/publisher.ps1" -Stage $Stage
+"""
+
+
+@unittest.skipUnless(os.name == "nt", "The publisher uses Windows PowerShell.")
+class PublisherTest(unittest.TestCase):
+    def setUp(self):
+        build = PUBLISHER.resolve().parents[1] / ".build"
+        build.mkdir(exist_ok=True)
+        temporary = tempfile.TemporaryDirectory(prefix="publisher ", dir=build)
+        self.addCleanup(temporary.cleanup)
+        root = Path(temporary.name)
+        self.origin = root / "origin"
+        self.workspace = root / "github.com_andersoxie_symphony-eiffel_37-0123456789abcdef"
+        self.checkout = self.workspace / "repository"
+        self.metadata = self.checkout / ".git"
+        self.journal = self.metadata / "symphony-pending.json"
+        self.calls = self.workspace / "calls"
+        self.hook = root / "hook.ps1"
+
+        # Keep installed gh, Git credentials and network transports out of these tests.
+        system = Path(os.environ["SystemRoot"]) / "System32"
+        self.env = dict(SystemRoot=os.environ["SystemRoot"], TEMP=str(root), TMP=str(root), PATHEXT=".EXE;.CMD",
+                        PATH=os.pathsep.join(map(str, (Path(shutil.which("git")).parent, system,
+                                                        system / "WindowsPowerShell/v1.0"))),
+                        GIT_ALLOW_PROTOCOL="file", GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL=str(root / "config"),
+                        GIT_AUTHOR_NAME="Offline", GIT_COMMITTER_NAME="Offline",
+                        GIT_AUTHOR_EMAIL="test@example.invalid", GIT_COMMITTER_EMAIL="test@example.invalid",
+                        SYMPHONY_RUN_SUCCEEDED="1")
+        self.hook.write_text(HOOK, encoding="utf-8")
+        script = PUBLISHER.read_text(encoding="utf-8").replace(ORIGIN, self.origin.as_posix().replace("'", "''"))
+        (root / "publisher.ps1").write_text(script, encoding="utf-8-sig")
+        self.workspace.mkdir()
+        (self.origin / "examples").mkdir(parents=True)
+        for path in ("examples/a", "examples/b", "note"):
+            (self.origin / path).write_text(path + "\n", encoding="utf-8")
+        self.git("init", "-b", "main", cwd=self.origin)
+        self.git("add", ".", cwd=self.origin)
+        self.git("commit", "-m", "Initial", cwd=self.origin)
+        self.git("clone", self.origin.as_posix(), "repository", cwd=self.workspace)
+        self.handoff("Prepare")
+
+    def git(self, *args, cwd=None):
+        result = subprocess.run(["git", *args], env=self.env, cwd=cwd or self.checkout,
+                                capture_output=True, timeout=30)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        return result.stdout.decode("utf-8").strip()
+
+    def handoff(self, stage, error=None):
+        result = subprocess.run(["powershell.exe", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass",
+                                 "-File", self.hook, "-Stage", stage], cwd=self.workspace, env=self.env,
+                                capture_output=True, timeout=30)
+        if error is None:
+            self.assertEqual(result.returncode, 0, result.stderr)
+        else:
+            self.assertNotEqual(result.returncode, 0, result.stdout)
+            self.assertIn(error.encode(), result.stderr)
+
+    def request(self, *paths):
+        request = dict(attempt=(self.metadata / "symphony-attempt").read_text(), files=paths,
+                       title="Fix issue", summary="Summary", tests="Tested")
+        (self.workspace / ".symphony-publish.json").write_text(json.dumps(request), encoding="utf-8")
+
+    def assert_rejected(self):
+        before = set(self.metadata.iterdir())
+        self.handoff("Publish", "unlisted path")
+        self.assertEqual(self.git("rev-parse", "HEAD"), self.git("rev-parse", "origin/main"))
+        self.assertEqual(self.git("diff", "--cached", "--name-only"), "")
+        self.assertFalse(self.calls.exists())
+        self.assertFalse(self.journal.exists())
+        self.assertEqual(set(self.metadata.iterdir()), before - {self.metadata / "symphony-attempt"})
+        self.assertEqual(self.git("branch", "--list", BRANCH, cwd=self.origin), "")
+
+    def test_file_replacing_directory(self):
+        directory = self.checkout / "examples"
+        directory.rename(self.checkout / "kept")
+        directory.write_text("examples/a\n")
+        self.request("examples")
+        self.assert_rejected()
+        self.assertEqual(directory.read_text(), "examples/a\n")
+        self.assertTrue((self.checkout / "kept/b").exists())
+
+    def test_directory_replacing_file(self):
+        note = self.checkout / "note"
+        note.rename(self.checkout / "kept")
+        note.mkdir()
+        (note / "file").write_text("note\n")
+        self.request("note/file")
+        self.assert_rejected()
+        self.assertEqual((note / "file").read_text(), "note\n")
+
+    def test_explicit_rename_with_non_ascii_path(self):
+        name = "å [1].txt"
+        (self.checkout / "note").rename(self.checkout / name)
+        (self.checkout / "examples/a").write_text("unrelated\n")
+        self.request("note", name)
+        self.handoff("Publish")
+        self.assertEqual(self.git("show", BRANCH + ":" + name, cwd=self.origin), "note")
+        self.assertEqual(self.git("show", BRANCH + ":examples/a", cwd=self.origin), "examples/a")
+        self.assertEqual(self.git("diff", "--name-only"), "examples/a")
+
+    def test_old_journal_with_unlisted_deletion(self):
+        parent = self.git("rev-parse", "HEAD")
+        (self.checkout / "note").write_text("requested\n")
+        (self.checkout / "examples/a").unlink()
+        self.git("commit", "-am", "Old pending commit")
+        pending = dict(branch=BRANCH, parent=parent, tree=self.git("rev-parse", "HEAD^{tree}"),
+                       files=["note"], title="Old pending commit", body="Test")
+        self.journal.write_text(json.dumps(pending))
+        self.handoff("Prepare", "unlisted path")
+        self.assertFalse(self.calls.exists())
+        self.assertTrue(self.journal.exists())
+        self.assertEqual(self.git("branch", "--list", BRANCH, cwd=self.origin), "")
+
+
+if __name__ == "__main__":
+    unittest.main()
