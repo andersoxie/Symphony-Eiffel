@@ -75,8 +75,14 @@ feature -- Ordering
 			if left_bucket /= right_bucket then
 				Result := left_bucket < right_bucket
 			elseif attached a_left.created_at as left_date and attached a_right.created_at as right_date then
-				if not left_date.is_equal (right_date) then
-					Result := left_date < right_date
+					-- TIME compares fractions with a tolerance. Using that for ties
+					-- can make the identifier tie-breaker non-transitive.
+				if not left_date.date.is_equal (right_date.date) then
+					Result := left_date.date < right_date.date
+				elseif left_date.seconds /= right_date.seconds then
+					Result := left_date.seconds < right_date.seconds
+				elseif left_date.time.fractional_second /= right_date.time.fractional_second then
+					Result := left_date.time.fractional_second < right_date.time.fractional_second
 				else
 					Result := a_left.identifier < a_right.identifier
 				end

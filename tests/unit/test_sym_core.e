@@ -441,6 +441,8 @@ feature -- Scheduling policy tests
 		local
 			policy: SYM_DISPATCH_POLICY
 			first, second, invalid: SYM_ISSUE
+			older, middle, newer: SYM_ISSUE
+			parser: SYM_RFC3339
 			priority: INTEGER_64_REF
 			issues, ordered: ARRAYED_LIST [SYM_ISSUE]
 		do
@@ -465,6 +467,25 @@ feature -- Scheduling policy tests
 			issues.extend (first)
 			ordered := policy.sorted_for_dispatch (issues)
 			assert ("priority order", ordered.count = 3 and then ordered [1] = first and then ordered [2] = second and then ordered [3] = invalid)
+
+				-- Adjacent timestamps are closer than TIME's comparison tolerance.
+				-- The identifiers would put these issues in the opposite order.
+			create parser
+			create older.make ("4", "Z-OLDER", "Oldest", "Todo")
+			create middle.make ("5", "M-MIDDLE", "Middle", "Todo")
+			create newer.make ("6", "A-NEWER", "Newest", "Todo")
+			older.set_created_at (parser.parsed ("2026-08-15T12:30:01Z"))
+			middle.set_created_at (parser.parsed ("2026-08-15T12:30:01.00000000007Z"))
+			newer.set_created_at (parser.parsed ("2026-08-15T12:30:01.00000000014Z"))
+			ordered := policy.sorted_for_dispatch (<<newer, middle, older>>)
+			assert ("fractional dispatch order", ordered [1] = older and ordered [2] = middle and ordered [3] = newer)
+			assert ("transitive across close instants", policy.comes_before (older, middle) and
+				policy.comes_before (middle, newer) and policy.comes_before (older, newer))
+
+			older.set_created_at (parser.parsed ("2026-08-15T12:30:59.99999999999999635Z"))
+			newer.set_created_at (parser.parsed ("2026-08-15T14:30:59.999999999999996350+02:00"))
+			assert ("identical instants use identifier", attached older.created_at and attached newer.created_at and
+				policy.comes_before (newer, older) and not policy.comes_before (older, newer))
 		end
 
 	test_clock_rfc3339_shape
