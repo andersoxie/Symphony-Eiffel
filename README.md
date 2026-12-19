@@ -205,6 +205,8 @@ the issue checkout's Git metadata.
 
 Build the current source, then validate locally. The optional Python 3 test exercises the hooks
 and completion comments with local Git, simulated Codex turns and a mock GitHub CLI.
+It checks that a server request can reuse the ID of a pending `turn/start` request and that a request named
+`turn/completed` cannot trigger a comment or publish a branch.
 
 ```powershell
 powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File .\scripts\build.ps1

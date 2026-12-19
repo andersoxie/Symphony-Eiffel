@@ -219,7 +219,9 @@ feature {NONE} -- Handshake
 			request.put (params, "params")
 			transport.send (request)
 			wait_response (2, a_config.read_timeout_ms)
-			if last_error = Void and attached response as r and then attached json.object (r, "result") as result_object and then
+			if attached last_error as failure then
+				emit ("startup_failed", failure.message)
+			elseif attached response as r and then attached json.object (r, "result") as result_object and then
 				attached json.object (result_object, "thread") as thread and then attached json.string (thread, "id") as id and then not id.is_empty
 			then
 				thread_id := id
@@ -231,13 +233,15 @@ feature {NONE} -- Handshake
 	wait_turn_start (a_timeout_ms: INTEGER_64)
 		do
 			wait_response (3, a_timeout_ms)
-			if last_error = Void and attached response as r and then attached json.object (r, "result") as result_object and then
-				attached json.object (result_object, "turn") as turn and then attached json.string (turn, "id") as id and then not id.is_empty
-			then
-				turn_id := id
-				session_id := thread_id + "-" + turn_id
-			else
-				create last_error.make ("codex_protocol_error", "turn/start response has no turn.id")
+			if last_error = Void then
+				if attached response as r and then attached json.object (r, "result") as result_object and then
+					attached json.object (result_object, "turn") as turn and then attached json.string (turn, "id") as id and then not id.is_empty
+				then
+					turn_id := id
+					session_id := thread_id + "-" + turn_id
+				else
+					create last_error.make ("codex_protocol_error", "turn/start response has no turn.id")
+				end
 			end
 		end
 
@@ -260,7 +264,8 @@ feature {NONE} -- Handshake
 						last_error := e
 						done := True
 					elseif attached transport.last_message as m then
-						if message_id (m) = a_id then
+							-- Server requests can reuse the ID of an outstanding client request.
+						if not m.has_key ("method") and then message_id (m) = a_id then
 							if attached m.item ("error") as response_error then
 								-- App-server error objects can contain echoed request data or
 								-- provider diagnostics. Keep that untrusted payload out of the
@@ -272,6 +277,7 @@ feature {NONE} -- Handshake
 							done := True
 						else
 							handle_async_message (m, Void)
+							done := last_error /= Void
 						end
 					end
 				end
@@ -282,7 +288,7 @@ feature {NONE} -- Streaming
 
 	stream_turn (a_config: SYM_CONFIG)
 		local
-			done: BOOLEAN
+			done, is_notification: BOOLEAN
 			method: detachable STRING_32
 			answer: SYM_TURN_ANSWER
 		do
@@ -295,7 +301,9 @@ feature {NONE} -- Streaming
 					done := True
 				elseif attached transport.last_message as m then
 					method := json.string (m, "method")
-					if attached method as name and then name.same_string ("turn/completed") then
+						-- Only notifications may supply an answer or finish a turn.
+					is_notification := not m.has_key ("id")
+					if is_notification and then attached method as name and then name.same_string ("turn/completed") then
 						if is_active_turn_notification (m, name) then
 							if turn_completed_successfully (m) then
 								final_answer := answer.text
@@ -306,14 +314,16 @@ feature {NONE} -- Streaming
 							end
 							done := True
 						end
-					elseif attached method as name and then (name.same_string ("turn/failed") or name.same_string ("turn/cancelled")) then
+					elseif is_notification and then attached method as name and then
+						(name.same_string ("turn/failed") or name.same_string ("turn/cancelled"))
+					then
 						if is_active_turn_notification (m, name) then
 							create last_error.make ("codex_turn_failed", name)
 							emit (if name.ends_with ("cancelled") then "turn_cancelled" else "turn_failed" end, Void)
 							done := True
 						end
 					else
-						if attached method as name and then name.same_string ("item/completed") and then not has_request_id (m) then
+						if is_notification and then attached method as name and then name.same_string ("item/completed") then
 							answer.record_item (m)
 						end
 						handle_async_message (m, a_config)
@@ -329,27 +339,12 @@ feature {NONE} -- Streaming
 		do
 			method := json.string (a_message, "method")
 			if attached method as name then
-				if is_approval_method (name) and then has_request_id (a_message) then
-					handle_approval (a_message, name, a_config)
-				elseif name.same_string ("item/tool/requestUserInput") or name.same_string ("mcpServer/elicitation/request") then
-					reply_request_error (a_message, -32_002, "Symphony Eiffel does not provide interactive user input")
-					create last_error.make ("codex_input_required", "App-server requested interactive input")
-					emit ("turn_input_required", name)
-				elseif name.same_string ("item/permissions/requestApproval") then
-					reply_request_error (a_message, -32_002, "Symphony Eiffel does not grant additional runtime permissions")
-					create last_error.make ("codex_approval_required", "App-server requested additional permissions")
-					emit ("approval_required", name)
-				elseif name.same_string ("item/tool/call") then
-					reply_unsupported_tool (a_message)
-					emit ("unsupported_tool_call", Void)
+				if has_request_id (a_message) then
+					handle_request (a_message, name, a_config)
 				elseif name.same_string ("thread/tokenUsage/updated") then
 					emit_usage (a_message)
 				elseif name.has_substring ("rateLimit") or name.has_substring ("rate_limits") then
 					emit_rate_limits (a_message)
-				elseif has_request_id (a_message) then
-					reply_request_error (a_message, -32_601, "Unsupported app-server request method")
-					create last_error.make ("codex_unsupported_request", "Unsupported app-server request: " + name)
-					emit ("unsupported_request", name)
 				else
 					emit ("notification", name)
 				end
@@ -357,6 +352,33 @@ feature {NONE} -- Streaming
 				-- Do not log an unclassified protocol payload. It may contain
 				-- prompt text, tool arguments, credentials, or provider data.
 				emit ("other_message", "Unclassified app-server message")
+			end
+		end
+
+	handle_request (a_message: JSON_OBJECT; a_method: STRING_32; a_config: detachable SYM_CONFIG)
+			-- A request always needs a reply, even if its method resembles telemetry.
+		do
+			if is_approval_method (a_method) then
+				handle_approval (a_message, a_method, a_config)
+			elseif a_method.same_string ("item/tool/requestUserInput") or a_method.same_string ("mcpServer/elicitation/request") then
+				reply_request_error (a_message, -32_002, "Symphony Eiffel does not provide interactive user input")
+				create last_error.make ("codex_input_required", "App-server requested interactive input")
+				emit ("turn_input_required", a_method)
+			elseif a_method.same_string ("item/permissions/requestApproval") then
+				reply_request_error (a_message, -32_002, "Symphony Eiffel does not grant additional runtime permissions")
+				create last_error.make ("codex_approval_required", "App-server requested additional permissions")
+				emit ("approval_required", a_method)
+			elseif a_method.same_string ("item/tool/call") then
+				reply_unsupported_tool (a_message)
+				if attached transport.last_error as failure then
+					fail ("tool_response_failed", failure)
+				else
+					emit ("unsupported_tool_call", Void)
+				end
+			else
+				reply_request_error (a_message, -32_601, "Unsupported app-server request method")
+				create last_error.make ("codex_unsupported_request", "Unsupported app-server request method")
+				emit ("unsupported_request", Void)
 			end
 		end
 

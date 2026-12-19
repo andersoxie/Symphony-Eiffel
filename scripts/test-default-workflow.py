@@ -133,7 +133,8 @@ def exercise(exe, root):
                 gate.unlink()
             return result.result()
 
-    for mode in ("failed", "unlabelled", "after_run", "opt_out", "missing", "read_only", *during_get, "push", "retry"):
+    for mode in ("telemetry_request", "overlapping_id", "completion_request", "failed", "unlabelled",
+                 "after_run", "opt_out", "missing", "read_only", *during_get, "push", "retry"):
         for name in ("unlabelled", "after_run", "refreshed.json", "body-path", "comment"):
             (root / name).unlink(missing_ok=True)
         workflow_path.write_text(disabled if mode == "read_only" else workflow, encoding="utf-8")
@@ -147,6 +148,11 @@ def exercise(exe, root):
             finished = "worker_stopped_by_reconciliation" in events or "worker_completed" in events
             if not (root / "unlabelled").exists():
                 raise ValueError("The mock did not remove the label.")
+        elif mode in ("telemetry_request", "completion_request"):
+            finished = ("unsupported_request" in events and "worker_failed" in events
+                        and "turn_completed" not in events and not refresh.exists())
+            if mode == "telemetry_request" and "session_started" in events:
+                raise ValueError("A queued reply hid a rejected server request.")
         elif mode == "failed":
             finished = "turn_failed" in events and "worker_failed" in events
         else:
@@ -163,7 +169,7 @@ def exercise(exe, root):
             if mode != "opt_out" and workflow_path.exists():
                 raise ValueError("The mock did not remove the workflow.")
         # A failed PR creation does not change the successful worker outcome.
-        expect_comment = mode in ("get_unchanged", "push", "retry")
+        expect_comment = mode in ("overlapping_id", "get_unchanged", "push", "retry")
         calls = root / "body-path"
         bodies = calls.read_text(encoding="utf-8").splitlines() if calls.exists() else []
         if (len(bodies) != int(expect_comment) or events.count("github_comment_posted") != int(expect_comment)
@@ -205,5 +211,5 @@ if __name__ == "__main__":
     subprocess.run([exe, "--validate"], cwd=ROOT, check=True)
     with tempfile.TemporaryDirectory(prefix="workflow test ", dir=ROOT / ".build") as directory:
         exercise(exe, Path(directory))
-    print("Default workflow passed failed-turn, late label removal, workflow changes during GET, "
+    print("Default workflow passed overlapping requests, failed turns, late label removal, workflow changes during GET, "
           "UTF-8 comments, local push and PR retry checks.")
