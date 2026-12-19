@@ -116,6 +116,29 @@ feature -- App-server messages
 			else
 				assert ("valid wire item", False)
 			end
+
+			create answer.make ("main", "second")
+			record_wire_item (answer, "%"ph\u0061se%":%"commentary%"")
+			assert ("escaped phase is not a legacy answer", answer.text = Void)
+			record_wire_item (answer, "%"d\u0065livery%":%"async%"")
+			assert ("escaped asynchronous delivery ignored", answer.text = Void)
+			record_wire_item (answer, "%"ph\u0061se%":%"final_answer%", %"moderation%":{%"display%":{%"m\u006fde%":%"show%"}}")
+			assert ("escaped visible answer accepted", attached answer.text as shown and then shown.same_string ("result"))
+			record_wire_item (answer, "%"phase%":%"final_answer%", %"mo\u0064eration%":{%"displ\u0061y%":{%"mode%":%"hide%"}}")
+			assert ("hidden final invalidates visible answer", answer.text = Void)
+			record_wire_item (answer, "%"phase%":%"final_answer%", %"moderation%":{%"display%":%"hide%"}")
+			assert ("malformed display withheld", answer.text = Void)
+			record_wire_item (answer, "%"phase%":%"final_answer%", %"moderation%":false")
+			assert ("malformed moderation withheld", answer.text = Void)
+			assert ("nested keys normalize independently and string values retain wire bytes",
+				attached json.parsed_object ("{%"phase%":{%"ph\u0061se%":%"ph\u0061se%"}}") as outer and then
+				attached json.object (outer, "phase") as inner and then
+				attached {JSON_STRING} inner.item ("phase") as field and then field.item.same_string ("ph\u0061se"))
+			assert ("aliased keys rejected across nested objects",
+				json.parsed_object ("{%"phase%":null,%"item%":{%"phase%":null},%"ph\u0061se%":%"commentary%"}") = Void)
+			assert ("repeated keys rejected", json.parsed_object ("{%"phase%":null,%"phase%":%"commentary%"}") = Void)
+			record_wire_item (answer, "%"phase%":%"final_answer%", %"moderation%":null")
+			assert ("subsequent visible answer accepted", attached answer.text as later and then later.same_string ("result"))
 		end
 
 feature -- Workspace lifecycle tests
@@ -558,6 +581,17 @@ feature -- Scheduling policy tests
 		end
 
 feature {NONE} -- Fixtures
+
+	record_wire_item (a_answer: SYM_TURN_ANSWER; a_metadata: STRING_8)
+		do
+			if attached json.parsed_object ("{%"params%":{%"threadId%":%"main%",%"turnId%":%"second%",%"item%":{" +
+				"%"type%":%"agentMessage%",%"text%":%"result%"," + a_metadata + "}}}") as notification
+			then
+				a_answer.record_item (notification)
+			else
+				assert ("valid wire notification", False)
+			end
+		end
 
 	log_rescued_exception (a_exception: EXCEPTION; a_log_error: PROCEDURE)
 		local

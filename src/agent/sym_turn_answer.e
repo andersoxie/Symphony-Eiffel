@@ -44,9 +44,11 @@ feature {NONE} -- Implementation
 
 	visible_text (a_item: JSON_OBJECT): detachable STRING_32
 		do
-			if not attached json.object (a_item, "moderation") as moderation or else
-				not attached json.object (moderation, "display") as display or else
-				(attached json.string (display, "mode") as mode and then mode.same_string ("show"))
+				-- An explicit moderation decision must authorize display.
+			if not a_item.has_key ("moderation") or else attached {JSON_NULL} a_item.item ("moderation") or else
+				(attached json.object (a_item, "moderation") as moderation and then
+				attached json.object (moderation, "display") as display and then
+				attached json.string (display, "mode") as mode and then mode.same_string ("show"))
 			then
 				if attached json.string (a_item, "text") as value then
 					Result := {SYM_STRINGS}.unicode_scalars (value)

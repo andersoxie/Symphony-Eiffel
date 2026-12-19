@@ -8,7 +8,7 @@ feature -- Parsing
 
 	parsed_value (a_text: READABLE_STRING_8): detachable JSON_VALUE
 		local
-			p: JSON_PARSER
+			p: SYM_JSON_PARSER
 		do
 			create p.make_with_string (a_text.to_string_8)
 			p.parse_content
