@@ -20,8 +20,21 @@ function gh {
     $operation = "$($args[0]) $($args[1])"
     Add-Content -LiteralPath calls -Value $operation -Encoding Ascii
     switch ($operation) {
-        'pr list' { '[]' }
-        'issue view' { '{"state":"OPEN","labels":[{"name":"symphony"}]}' }
+        'pr list' {
+            if ($env:CHANGE -eq 'close') { $env:CHANGE = 'closed' }
+            '[]'
+        }
+        'issue view' {
+            if ($env:CHANGE -eq 'closed') {
+                '{"number":37,"state":"CLOSED","labels":[{"name":"symphony"}]}'
+            } elseif ($env:CHANGE -eq 'redirect') {
+                '{"number":38,"state":"OPEN","labels":[{"name":"symphony"}]}'
+            } elseif ($env:CHANGE -eq 'unlabel' -and (git -C "$PSScriptRoot/origin" branch --list codex/issue-37)) {
+                '{"number":37,"state":"OPEN","labels":[]}'
+            } else {
+                '{"number":37,"state":"OPEN","labels":[{"name":"symphony"}]}'
+            }
+        }
         'pr create' { 'https://github.com/andersoxie/Symphony-Eiffel/pull/999' }
         default { throw "Unexpected gh operation $operation" }
     }
@@ -139,6 +152,34 @@ class PublisherTest(unittest.TestCase):
         self.assertFalse(self.calls.exists())
         self.assertTrue(self.journal.exists())
         self.assertEqual(self.git("branch", "--list", BRANCH, cwd=self.origin), "")
+
+    def test_closed_during_pr_lookup_then_redirected_on_retry(self):
+        (self.checkout / "note").write_bytes(b"requested\n")
+        self.request("note")
+        for stage, change in (("Publish", "close"), ("Prepare", "redirect")):
+            self.env["CHANGE"] = change
+            self.handoff(stage, "no longer eligible")
+            self.assertTrue(self.journal.exists())
+            self.assertFalse((self.metadata / "symphony-attempt").exists())
+            self.assertNotIn("pr create", self.calls.read_text())
+            self.assertEqual(self.git("branch", "--list", BRANCH, cwd=self.origin), "")
+
+    def test_unlabelled_during_push_then_eligible_again(self):
+        (self.checkout / "note").write_bytes(b"requested\n")
+        self.request("note")
+        self.env["CHANGE"] = "unlabel"
+        self.handoff("Publish", "no longer eligible")
+        commit = self.git("rev-parse", "HEAD")
+        self.assertEqual(self.git("rev-parse", BRANCH, cwd=self.origin), commit)
+        self.assertNotIn("pr create", self.calls.read_text())
+        self.assertTrue(self.journal.exists())
+        self.assertFalse((self.metadata / "symphony-pr-body.md").exists())
+        del self.env["CHANGE"]
+        self.handoff("Prepare")
+        self.assertEqual(self.git("rev-parse", BRANCH, cwd=self.origin), commit)
+        self.assertEqual(self.calls.read_text().splitlines().count("pr create"), 1)
+        self.assertFalse(self.journal.exists())
+        self.assertFalse((self.metadata / "symphony-pr-body.md").exists())
 
 
 if __name__ == "__main__":

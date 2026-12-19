@@ -23,7 +23,7 @@ function gh {
     $operation = "$($args[0]) $($args[1])"
     Add-Content -LiteralPath "$env:SYMPHONY_WORKFLOW_DIR/calls" -Value $operation -Encoding Ascii
     switch ($operation) {
-        'issue view' { '{"state":"OPEN","labels":[{"name":"symphony"}]}' }
+        'issue view' { '{"number":37,"state":"OPEN","labels":[{"name":"symphony"}]}' }
         'pr list' { '[]' }
         'pr create' {
             if ($args -notcontains '--draft' -or $args -notcontains 'codex/issue-37') { throw 'Unexpected PR.' }

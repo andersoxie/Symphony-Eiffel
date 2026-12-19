@@ -94,6 +94,14 @@ function Assert-PublicationPaths($Pending) {
     }
 }
 
+function Assert-PublicationEligible {
+    $issue = Invoke-IssueGitHub issue view $number --repo $repo --json 'number,state,labels' | ConvertFrom-Json
+    if ([string]$issue.number -cne $number -or $issue.state -isnot [string] -or $issue.state -cne 'OPEN' -or
+        $issue.labels -isnot [array] -or 'symphony' -notin @($issue.labels | ForEach-Object { $_.name })) {
+        throw 'The issue is no longer eligible for publication.'
+    }
+}
+
 function Publish-PendingCommit {
     # The journal is written before commit. Retry only the exact reviewed tree.
     if ((Get-Item -LiteralPath $pendingFile -Force).Attributes -band [IO.FileAttributes]::ReparsePoint) {
@@ -120,21 +128,21 @@ function Publish-PendingCommit {
         throw 'The pending commit changed. Inspect it before publishing.'
     }
     Assert-PublicationPaths $pending
-    $issue = Invoke-IssueGitHub issue view $number --repo $repo --json 'state,labels' | ConvertFrom-Json
-    if ($issue.state -ne 'OPEN' -or 'symphony' -notin @($issue.labels | ForEach-Object { $_.name })) {
-        throw 'The issue is no longer eligible for publication.'
-    }
     $pulls = Invoke-IssueGitHub pr list --repo $repo --base main --head $branch --state all --json 'state,url,headRepositoryOwner' |
         ConvertFrom-Json
     $matchesForBranch = @($pulls | Where-Object { $_ -and $_.headRepositoryOwner.login -eq 'andersoxie' })
     $open = $matchesForBranch | Where-Object state -eq 'OPEN' | Select-Object -First 1
     if (-not $open -and $matchesForBranch.Count) { throw 'The pull request was already closed or merged.' }
+    # Both the PR lookup and push can block. Verify eligibility just before
+    # each write, including when Prepare resumes a pending publication.
+    Assert-PublicationEligible
     Invoke-CheckoutGit push origin "${commit}:refs/heads/$branch"
     if ($open) {
         $url = $open.url
     } else {
         Write-PublicationFile $bodyFile $pending.body
         try {
+            Assert-PublicationEligible
             $url = Invoke-IssueGitHub pr create --repo $repo --base main --head $branch --draft --title $pending.title --body-file $bodyFile
         } finally {
             [IO.File]::Delete($bodyFile)
