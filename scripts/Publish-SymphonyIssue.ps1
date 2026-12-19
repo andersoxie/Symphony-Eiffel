@@ -94,12 +94,36 @@ function Assert-PublicationPaths($Pending) {
     }
 }
 
+function Assert-CurrentWorkflow {
+    # Use the host's dispatch snapshot, including when Prepare resumes a journal.
+    $sha = [Security.Cryptography.SHA256]::Create()
+    try {
+        $bytes = [IO.File]::ReadAllBytes($env:SYMPHONY_WORKFLOW_PATH)
+        $digest = [BitConverter]::ToString($sha.ComputeHash($bytes)).Replace('-', '')
+    } finally {
+        $sha.Dispose()
+    }
+    if ($digest -ne $env:SYMPHONY_WORKFLOW_SHA256) {
+        throw 'Workflow changed or could not be verified before publication.'
+    }
+}
+
 function Assert-PublicationEligible {
     $issue = Invoke-IssueGitHub issue view $number --repo $repo --json 'number,state,labels' | ConvertFrom-Json
+    # Keep the array as an object property across PowerShell versions.
+    $routing = ConvertFrom-Json -InputObject ('{"required":' + $env:SYMPHONY_REQUIRED_LABELS + '}')
     if ([string]$issue.number -cne $number -or $issue.state -isnot [string] -or $issue.state -cne 'OPEN' -or
-        $issue.labels -isnot [array] -or 'symphony' -notin @($issue.labels | ForEach-Object { $_.name })) {
+        $issue.labels -isnot [array] -or $routing.required -isnot [array]) {
         throw 'The issue is no longer eligible for publication.'
     }
+    $labels = @($issue.labels | ForEach-Object { $_.name.Trim() })
+    foreach ($label in (@('symphony') + $routing.required)) {
+        if ($label -isnot [string] -or $label -notin $labels) {
+            throw 'The issue is no longer eligible for publication.'
+        }
+    }
+    # The issue lookup itself can block while the operator edits the workflow.
+    Assert-CurrentWorkflow
 }
 
 function Publish-PendingCommit {
@@ -240,6 +264,7 @@ $pending = @{
     body = "Closes #$number.`n`n$($request.summary)`n`n## Verification`n`n$($request.tests)`n"
 }
 Assert-PublicationPaths $pending
+Assert-CurrentWorkflow
 Write-PublicationFile $pendingFile ($pending | ConvertTo-Json)
 try {
     Invoke-CheckoutGit restore --staged "--source=$tree" '--' @paths

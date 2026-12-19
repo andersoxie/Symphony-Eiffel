@@ -33,6 +33,9 @@ function gh {
         default { throw "Unexpected gh operation $operation" }
     }
 }
+if ($Stage -eq 'Publish' -and $env:MOCK_RUN -like 'turn_*' -and $env:SYMPHONY_RUN_SUCCEEDED -cne '0') {
+    throw 'Workflow changed during the turn but the host authorized publication.'
+}
 & "$PSScriptRoot/publisher.ps1" -Stage $Stage
 if ($Stage -eq 'Publish' -and $env:SYMPHONY_RUN_SUCCEEDED -eq '1') {
     if ($env:MOCK_RUN -eq 'after_run') {
@@ -58,7 +61,8 @@ def exercise(exe, root):
                GIT_CONFIG_KEY_0="test.empty", GIT_CONFIG_VALUE_0="",
                GIT_AUTHOR_NAME="Offline test", GIT_COMMITTER_NAME="Offline test",
                GIT_AUTHOR_EMAIL="test@example.invalid", GIT_COMMITTER_EMAIL="test@example.invalid",
-               SYMPHONY_WORKFLOW_DIR="wrong", SYMPHONY_RUN_SUCCEEDED="1")
+               SYMPHONY_WORKFLOW_DIR="wrong", SYMPHONY_RUN_SUCCEEDED="1", SYMPHONY_WORKFLOW_PATH="wrong",
+               SYMPHONY_WORKFLOW_SHA256="wrong", SYMPHONY_REQUIRED_LABELS='["unexpected"]')
     env["PATH"] = os.pathsep.join(map(str, (root, Path(shutil.which("git")).parent, system,
                                             system / "WindowsPowerShell/v1.0")))
     for name in ("GH_TOKEN", "GITHUB_TOKEN", "GH_ENTERPRISE_TOKEN", "GITHUB_ENTERPRISE_TOKEN"):
@@ -90,7 +94,8 @@ def exercise(exe, root):
     git("commit", "--allow-empty", "-m", "Initial")
 
     # Retain the real GitHub tracker, opt-in, hooks, policy and prompt.
-    workflow = (ROOT / "WORKFLOW.md").read_text(encoding="utf-8")
+    # Verify the host and hook hash the same raw bytes even for non-ASCII prompts.
+    workflow = (ROOT / "WORKFLOW.md").read_text(encoding="utf-8") + "\nOffline test – å\n"
     workflow = workflow.replace("\ntracker:", "\nworkspace:\n  root: ./workspaces\ntracker:", 1)
     workflow = workflow.replace(ORIGIN, "'" + origin.as_posix().replace("'", "''") + "'")
     workflow = workflow.replace("codex.exe --disable", "bash ../../fake_codex.sh --disable")
@@ -110,20 +115,21 @@ def exercise(exe, root):
     if disabled == workflow or stricter == workflow:
         raise ValueError("Could not prepare the workflow changes.")
     during_get = {"get_opt_out": disabled, "get_missing": None, "get_label": stricter, "get_unchanged": workflow}
+    during_turn = {"turn_label": stricter, "turn_missing": None}
 
-    def run_with_paused_get(updated):
-        # The mock signals that the individual issue GET is in flight, then waits for release.
-        gate = root / "pause-get"
+    def run_with_pause(phase, ready, updated):
+        # Edit the workflow from outside the worker at a deterministic point.
+        gate = root / ("pause-" + phase)
         gate.touch()
         with ThreadPoolExecutor(max_workers=1) as pool:
             result = pool.submit(run, exe, "--once")
             try:
                 deadline = time.monotonic() + 45
-                while not refresh.exists():
+                while not ready.exists():
                     if result.done():
-                        raise ValueError(f"No individual issue GET in {mode}: {result.result()}")
+                        raise ValueError(f"Missing {phase} signal in {mode}: {result.result()}")
                     if time.monotonic() >= deadline:
-                        raise TimeoutError(f"Timed out waiting for the individual issue GET in {mode}.")
+                        raise TimeoutError(f"Timed out waiting for {phase} in {mode}.")
                     time.sleep(0.02)
                 if updated is None:
                     workflow_path.unlink()
@@ -134,12 +140,17 @@ def exercise(exe, root):
             return result.result()
 
     for mode in ("telemetry_request", "overlapping_id", "completion_request", "failed", "unlabelled",
-                 "after_run", "opt_out", "missing", "read_only", *during_get, "push", "retry"):
-        for name in ("unlabelled", "after_run", "refreshed.json", "body-path", "comment"):
+                 "after_run", "opt_out", "missing", "read_only", *during_turn, *during_get, "push", "retry"):
+        for name in ("unlabelled", "after_run", "turn-ready", "refreshed.json", "body-path", "comment"):
             (root / name).unlink(missing_ok=True)
         workflow_path.write_text(disabled if mode == "read_only" else workflow, encoding="utf-8")
         env["MOCK_RUN"] = mode
-        log = run_with_paused_get(during_get[mode]) if mode in during_get else run(exe, "--once")
+        if mode in during_turn:
+            log = run_with_pause("turn", root / "turn-ready", during_turn[mode])
+        elif mode in during_get:
+            log = run_with_pause("get", refresh, during_get[mode])
+        else:
+            log = run(exe, "--once")
         if "OFFLINE_ANSWER" in log:
             raise ValueError("The final answer leaked into the host log.")
         events = [json.loads(line)["event"] for line in log.splitlines() if line.startswith("{")]
@@ -158,15 +169,15 @@ def exercise(exe, root):
         else:
             finished = "turn_completed" in events and "worker_completed" in events
         if not finished or events.count("workspace_hook_failed") != int(mode == "push"):
-            raise ValueError(log)
+            raise ValueError(f"Unexpected worker or hook outcome in {mode}\n{log}")
         if mode == "after_run" and ("github_comment_skipped" not in events or json.loads(refresh.read_text())["labels"]):
             raise ValueError("The host did not observe label removal during after_run.")
-        if mode in ("opt_out", "missing", "read_only"):
+        if mode in ("opt_out", "missing", "read_only", *during_turn):
             if refresh.exists() or "workflow_reload_failed" in events:
                 raise ValueError("A disabled or unverified workflow reached the tracker or changed scheduler state.")
             if ("completion_skipped" in events) != (mode != "read_only"):
                 raise ValueError(f"Unexpected workflow check in {mode}.")
-            if mode != "opt_out" and workflow_path.exists():
+            if mode in ("missing", "read_only", "turn_missing") and workflow_path.exists():
                 raise ValueError("The mock did not remove the workflow.")
         # A failed PR creation does not change the successful worker outcome.
         expect_comment = mode in ("overlapping_id", "get_unchanged", "push", "retry")
@@ -211,5 +222,5 @@ if __name__ == "__main__":
     subprocess.run([exe, "--validate"], cwd=ROOT, check=True)
     with tempfile.TemporaryDirectory(prefix="workflow test ", dir=ROOT / ".build") as directory:
         exercise(exe, Path(directory))
-    print("Default workflow passed overlapping requests, failed turns, late label removal, workflow changes during GET, "
+    print("Default workflow passed overlapping requests, failed turns, late label removal, workflow changes during turn and GET, "
           "UTF-8 comments, local push and PR retry checks.")

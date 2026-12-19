@@ -530,10 +530,11 @@ feature {NONE} -- Cleanup
 			if not retried then
 				-- Cleanup always runs. Only allow a successful handoff while the
 				-- refreshed issue is still assigned to this workflow.
-				succeeded := attached outcome as result_info and then result_info.is_success and then
+				succeeded := a_config.after_run_hook /= Void and then
+					attached outcome as result_info and then result_info.is_success and then
 					not result_info.is_terminal and then attached result_info.latest_issue as latest and then
 					a_config.is_active_state (latest.state) and then is_routable (latest, a_config) and then
-					not is_cancellation_requested
+					a_config.workflow_is_current and then not is_cancellation_requested
 				workspace_manager.run_after_run (a_workspace, a_config, succeeded)
 			end
 		rescue

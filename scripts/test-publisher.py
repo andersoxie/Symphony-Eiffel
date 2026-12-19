@@ -1,5 +1,6 @@
 """Exercise the Windows publisher directly with local Git and a mock GitHub CLI."""
 
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -25,6 +26,7 @@ function gh {
             '[]'
         }
         'issue view' {
+            if ($env:CHANGE -eq 'edit') { [IO.File]::AppendAllText($env:SYMPHONY_WORKFLOW_PATH, 'edited') }
             if ($env:CHANGE -eq 'closed') {
                 '{"number":37,"state":"CLOSED","labels":[{"name":"symphony"}]}'
             } elseif ($env:CHANGE -eq 'redirect') {
@@ -58,6 +60,8 @@ class PublisherTest(unittest.TestCase):
         self.journal = self.metadata / "symphony-pending.json"
         self.calls = self.workspace / "calls"
         self.hook = root / "hook.ps1"
+        self.workflow = root / "workflow with spaces.md"
+        self.workflow.write_text("Test workflow – å\n", encoding="utf-8")
 
         # Keep installed gh, Git credentials and network transports out of these tests.
         system = Path(os.environ["SystemRoot"]) / "System32"
@@ -67,7 +71,9 @@ class PublisherTest(unittest.TestCase):
                         GIT_ALLOW_PROTOCOL="file", GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL=str(root / "config"),
                         GIT_AUTHOR_NAME="Offline", GIT_COMMITTER_NAME="Offline",
                         GIT_AUTHOR_EMAIL="test@example.invalid", GIT_COMMITTER_EMAIL="test@example.invalid",
-                        SYMPHONY_RUN_SUCCEEDED="1")
+                        SYMPHONY_RUN_SUCCEEDED="1", SYMPHONY_WORKFLOW_PATH=str(self.workflow),
+                        SYMPHONY_WORKFLOW_SHA256=hashlib.sha256(self.workflow.read_bytes()).hexdigest(),
+                        SYMPHONY_REQUIRED_LABELS=json.dumps(["symphony"]))
         self.hook.write_text(HOOK, encoding="utf-8")
         script = PUBLISHER.read_text(encoding="utf-8").replace(ORIGIN, self.origin.as_posix().replace("'", "''"))
         (root / "publisher.ps1").write_text(script, encoding="utf-8-sig")
@@ -163,6 +169,22 @@ class PublisherTest(unittest.TestCase):
             self.assertFalse((self.metadata / "symphony-attempt").exists())
             self.assertNotIn("pr create", self.calls.read_text())
             self.assertEqual(self.git("branch", "--list", BRANCH, cwd=self.origin), "")
+
+    def test_workflow_changes_during_issue_read_then_stricter_retry(self):
+        (self.checkout / "note").write_bytes(b"requested\n")
+        self.request("note")
+        self.env["CHANGE"] = "edit"
+        self.handoff("Publish", "Workflow changed")
+        self.assertTrue(self.journal.exists())
+        self.assertEqual(self.git("branch", "--list", BRANCH, cwd=self.origin), "")
+        del self.env["CHANGE"]
+        self.env["SYMPHONY_WORKFLOW_SHA256"] = hashlib.sha256(self.workflow.read_bytes()).hexdigest()
+        self.env["SYMPHONY_REQUIRED_LABELS"] = json.dumps(["symphony", "approved"])
+        self.handoff("Prepare", "no longer eligible")
+        self.assertNotIn("pr create", self.calls.read_text())
+        self.assertTrue(self.journal.exists())
+        self.assertFalse((self.metadata / "symphony-attempt").exists())
+        self.assertEqual(self.git("branch", "--list", BRANCH, cwd=self.origin), "")
 
     def test_unlabelled_during_push_then_eligible_again(self):
         (self.checkout / "note").write_bytes(b"requested\n")

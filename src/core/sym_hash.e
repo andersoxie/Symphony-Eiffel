@@ -7,6 +7,15 @@ class
 feature -- Hashing
 
 	sha_256_hex (a_value: READABLE_STRING_GENERAL): STRING_8
+		do
+			Result := sha_256_bytes (strings.utf_8 (a_value))
+		ensure
+			length: Result.count = 64
+			lowercase_hexadecimal: is_lowercase_hexadecimal (Result)
+		end
+
+	sha_256_bytes (a_bytes: STRING_8): STRING_8
+			-- Hash file bytes verbatim so host hooks can verify the same digest.
 		local
 			h: SHA256
 			bytes: SPECIAL [NATURAL_8]
@@ -14,7 +23,7 @@ feature -- Hashing
 			s: STRING_8
 		do
 			create h.make
-			h.sink_string (strings.utf_8 (a_value))
+			h.sink_string (a_bytes)
 			create bytes.make_filled (0, 32)
 			h.do_final (bytes, 0)
 			create Result.make (64)

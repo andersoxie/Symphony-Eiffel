@@ -204,15 +204,17 @@ Review the workflow and [PowerShell publisher](scripts/Publish-SymphonyIssue.ps1
 Use a trusted checkout and queue. The hooks run on the host with your credentials and rely on
 the issue checkout's Git metadata.
 
-Build the current source, then validate locally. The optional Python 3 test exercises the hooks
+Build the current source, then validate locally. The Python 3 tests exercise the hooks
 and completion comments with local Git, simulated Codex turns and a mock GitHub CLI.
-It checks that a server request can reuse the ID of a pending `turn/start` request and that a request named
-`turn/completed` cannot trigger a comment or publish a branch.
+They check file selection, retries and changes in publication eligibility. They also verify
+that a server request can reuse the ID of a pending `turn/start` request and that a request
+named `turn/completed` cannot trigger a comment or publish a branch.
 
 ```powershell
 powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File .\scripts\build.ps1
 $symphony = ".\.build\eiffel\EIFGENs\symphony\W_code\symphony.exe"
 & $symphony --validate
+python scripts/test-publisher.py
 python scripts/test-default-workflow.py
 ```
 
@@ -234,8 +236,11 @@ gh issue list --repo andersoxie/Symphony-Eiffel --state open --label symphony
 Suppose issue #37 is selected. The host clones Symphony into the issue workspace's `repository`
 directory and selects `codex/issue-37`. Codex runs the applicable Windows checks and can request
 publication by listing the verified files and test results in `.symphony-publish.json`. After
-a successful turn, the host checks the request, commits the listed changes, rechecks GitHub
-eligibility, pushes the branch and creates or updates a draft PR.
+a successful turn, the host checks that the workflow still matches the dispatch snapshot.
+An edit or a read failure prevents the handoff. The publisher verifies every changed path
+against the request before committing. Immediately before each push and draft PR creation,
+it checks that the issue is still open, has `symphony` and every required label, and that
+the workflow still matches. These checks also apply when retrying a pending publication.
 
 After the hook, Symphony posts the final answer on #37 if the issue is still eligible.
 This can happen even when Codex requested no changes or PR creation failed. Set
@@ -591,9 +596,12 @@ body is the prompt template. Unknown top-level YAML keys are ignored for forward
 
 Hook scripts run in the issue workspace. Ubuntu uses `sh -lc` and Windows uses noninteractive
 Windows PowerShell. `SYMPHONY_WORKFLOW_DIR` points to the directory containing the selected
-workflow, so hooks can load scripts from the host checkout. `SYMPHONY_RUN_SUCCEEDED` is `1`
-only when `after_run` starts after a successful, uncancelled attempt whose refreshed issue
-is still active and dispatchable with the required labels. All other hooks receive `0`.
+workflow, so hooks can load scripts from the host checkout. The host supplies the absolute
+file path in `SYMPHONY_WORKFLOW_PATH`, its dispatch-time digest in `SYMPHONY_WORKFLOW_SHA256`,
+and the required labels as a JSON array in `SYMPHONY_REQUIRED_LABELS`.
+`SYMPHONY_RUN_SUCCEEDED` is `1` only when `after_run` starts after a successful, uncancelled
+attempt, the workflow is unchanged, and the refreshed issue is still active and dispatchable
+with the required labels. All other hooks receive `0`.
 The value describes the attempt at hook launch. It does not certify the agent's tests.
 
 ### Prompt syntax

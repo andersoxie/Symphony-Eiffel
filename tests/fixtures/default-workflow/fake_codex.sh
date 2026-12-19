@@ -22,7 +22,7 @@ while IFS= read -r line; do
       fi
       echo '{"id":3,"result":{"turn":{"id":"one"}}}'
       status=completed
-      if [[ $MOCK_RUN == failed || $MOCK_RUN == completion_request || $MOCK_RUN == unlabelled || $MOCK_RUN == push ]]; then
+      if [[ $MOCK_RUN == failed || $MOCK_RUN == completion_request || $MOCK_RUN == unlabelled || $MOCK_RUN == push || $MOCK_RUN == turn_* ]]; then
         echo "$MOCK_RUN" > repository/selected.txt
         echo 'leave this local' > repository/unrelated.txt
         printf '{"attempt":"%s","files":["selected.txt"],"title":"Fix issue","summary":"Updated file","tests":"Passed"}' \
@@ -30,6 +30,10 @@ while IFS= read -r line; do
         if [[ $MOCK_RUN == failed ]]; then status=failed; fi
         if [[ $MOCK_RUN == unlabelled ]]; then
           : > ../../unlabelled
+        fi
+        if [[ $MOCK_RUN == turn_* ]]; then
+          : > ../../turn-ready
+          while [[ -f ../../pause-turn ]]; do sleep 0.05; done
         fi
       fi
       icon='📁'

@@ -397,30 +397,14 @@ feature {NONE} -- Worker completion
 			failed: BOOLEAN
 		do
 			if not failed then
-				if attached effective_workflow as active and then workflow_is_current (active) then
-					a_gateway.report_completion (a_config, a_issue, a_answer, agent workflow_is_current (active))
+				if attached effective_config as active and then active.workflow_is_current then
+					a_gateway.report_completion (a_config, a_issue, a_answer, agent active.workflow_is_current)
 				else
 					logger.warning ("completion_skipped", "Workflow changed or could not be verified after the run", a_context)
 				end
 			end
 		rescue
 			logger.error_last_exception_type ("completion_failed")
-			failed := True
-			retry
-		end
-
-	workflow_is_current (a_active: SYM_WORKFLOW): BOOLEAN
-			-- Compare both reads with the same accepted workflow, without reloading the scheduler.
-		local
-			loader: SYM_WORKFLOW_LOADER
-			failed: BOOLEAN
-		do
-			if not failed then
-				create loader.make
-				loader.load (a_active.path)
-				Result := attached loader.workflow as on_disk and then a_active.signature.same_string (on_disk.signature)
-			end
-		rescue
 			failed := True
 			retry
 		end

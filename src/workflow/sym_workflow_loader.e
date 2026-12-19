@@ -64,7 +64,7 @@ feature -- Loading
 							prompt_32 := decoded_utf_8 (prompt_8)
 							prompt_32.left_adjust
 							prompt_32.right_adjust
-							create workflow.make (config, prompt_32, a_path, hash.sha_256_hex (content))
+							create workflow.make (config, prompt_32, a_path, hash.sha_256_bytes (content))
 						end
 					end
 				else
@@ -72,7 +72,7 @@ feature -- Loading
 					prompt_32 := decoded_utf_8 (content)
 					prompt_32.left_adjust
 					prompt_32.right_adjust
-					create workflow.make (config, prompt_32, a_path, hash.sha_256_hex (content))
+					create workflow.make (config, prompt_32, a_path, hash.sha_256_bytes (content))
 				end
 			end
 		ensure
