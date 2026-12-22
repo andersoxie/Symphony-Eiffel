@@ -6,14 +6,32 @@ class
 
 inherit
 	SYM_ORCHESTRATOR
+		export
+			{TEST_SYM_ORCHESTRATOR} reload_workflow, process_worker_exits, process_due_retries
 		redefine
-			startup_terminal_cleanup, launched_worker
+			startup_terminal_cleanup, launched_worker, schedule_retry
 		end
 
 create
 	make
 
 feature -- Fixture
+
+	finish_worker (a_issue: SYM_ISSUE)
+			-- Complete before reload but let the scheduler reap this worker after it.
+		local
+			worker: SYM_TEST_EXIT_WORKER
+		do
+			check configured: attached effective_workflow as workflow and then
+				attached effective_config as config and then attached tracker as gateway
+			then
+				create worker.make (a_issue, Void, workflow, config, gateway, logger)
+				worker.launch
+				worker.join
+				running.force (create {SYM_RUNNING_ENTRY}.make (a_issue, worker, 0, config), a_issue.id)
+				claimed.force (True, a_issue.id)
+			end
+		end
 
 	enable_retries
 		do
@@ -31,6 +49,13 @@ feature -- Fixture
 
 feature {NONE} -- Service callbacks
 
+	schedule_retry (a_issue_id, a_identifier, a_workspace_identifier: STRING_32;
+		a_workspace_config: SYM_CONFIG; a_attempt: INTEGER; a_delay_ms: INTEGER_64; a_error: detachable READABLE_STRING_GENERAL)
+			-- Advance the next retry immediately, without sleeping or polling.
+		do
+			Precursor (a_issue_id, a_identifier, a_workspace_identifier, a_workspace_config, a_attempt, 0, a_error)
+		end
+
 	with_retries: BOOLEAN
 
 	startup_terminal_cleanup
@@ -40,9 +65,9 @@ feature {NONE} -- Service callbacks
 			create source.make_with_stop (agent request_stop)
 			reader := source
 			create tracker.make (source)
-			if with_retries then
+			if with_retries and then attached effective_config as config then
 				across source.issues as issue loop
-					schedule_retry (issue.item.id, issue.item.identifier, issue.item.identifier, 1, 0, Void)
+					schedule_retry (issue.item.id, issue.item.identifier, issue.item.identifier, config, 1, 0, Void)
 				end
 			end
 		end

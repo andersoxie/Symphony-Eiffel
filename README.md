@@ -159,7 +159,7 @@ failures, including native C compiler failures that some Eiffel driver versions 
 their exit code. The `tests` target can also be opened in EiffelStudio and run from the AutoTest
 tool.
 
-The harness currently runs 78 tests. GitHub coverage includes completion comments, configuration
+The harness currently runs 79 tests. GitHub coverage includes completion comments, configuration
 invalidation, fresh ID refreshes, multiple pages, pull-request exclusion, failure and recovery,
 malformed and duplicate records, truncated output, and secret-name retention across adapter
 replacement. Queued CLI outcomes keep those tracker tests independent of GitHub credentials and
@@ -395,7 +395,9 @@ tracker:
 
 Configure states using GitHub's `open` and `closed` names. The example dispatches open issues and
 treats closed issues as terminal. Terminal workspaces can be deleted during startup cleanup or
-when a running worker or scheduled retry observes closure. Closing an already unclaimed issue
+when a running worker or scheduled retry observes closure. If the workflow changes before a retry,
+terminal cleanup uses the previous dispatch's workspace root and removal hook. A new worker uses
+the reloaded configuration. Closing an already unclaimed issue
 may leave its workspace until the next service startup. Use `required_labels` to select work for
 Symphony; the core applies the usual case-insensitive label matching after each read.
 

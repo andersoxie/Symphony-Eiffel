@@ -32,6 +32,68 @@ feature -- Publication lifecycle
 			file.delete
 		end
 
+	test_retry_cleanup_after_workspace_reload
+			-- A closed retry must never delete the same key under a replacement root.
+		local
+			file, data, sentinel: RAW_FILE
+			old_root, new_root, original, other: DIRECTORY
+			service: SYM_TEST_STOP_SERVICE
+			tracker, entry: STRING_8
+			cleaned, preserved: BOOLEAN
+		do
+			create file.make_open_temporary
+			create data.make_open_temporary
+			data.put_string ("{}")
+			data.close
+			create old_root.make_with_path (file.path.absolute_path.appended_with_extension ("old"))
+			create new_root.make_with_path (file.path.absolute_path.appended_with_extension ("new"))
+			old_root.create_dir
+			new_root.create_dir
+			create original.make_with_path (old_root.path.extended ("ISSUE-37"))
+			create other.make_with_path (new_root.path.extended ("ISSUE-37"))
+			original.create_dir
+			other.create_dir
+			create sentinel.make_with_path (other.path.extended ("pending"))
+			sentinel.open_write
+			sentinel.close
+			tracker := "---%Ntracker:%N  kind: json_file%N  active_states: [open]%N  terminal_states: [closed]%N  provider:%N    path: '"
+			tracker.append ({UTF_CONVERTER}.utf_32_string_to_utf_8_string_8 (data.path.absolute_path.name))
+			tracker.append ("'%Nworkspace:%N  root: '")
+			file.put_string (tracker + {UTF_CONVERTER}.utf_32_string_to_utf_8_string_8 (old_root.path.name) + "'%N---%NTest")
+			file.close
+			create service.make (create {SYM_WORKFLOW_STORE}.make (file.path), create {SYM_LOGGER}.make_stdout)
+			service.finish_worker (create {SYM_ISSUE}.make ("37", "ISSUE-37", "Test", "open"))
+			file.open_write
+			file.put_string (tracker + {UTF_CONVERTER}.utf_32_string_to_utf_8_string_8 (new_root.path.name) + "'%N---%NTest")
+			file.close
+			service.reload_workflow
+			service.process_worker_exits (True)
+			assert ("continuation scheduled", service.is_ready and service.retrying_count = 1)
+			service.process_due_retries
+			assert ("bad tracker data requeues", service.retrying_count = 1 and not service.attempted_launch)
+			entry := "[{%"id%":%"37%",%"identifier%":%"ISSUE-37%",%"title%":%"Test%",%"dispatchable%":true,%"state%":%""
+			data.open_write
+			data.put_string (entry + "open%"}]")
+			data.close
+			service.process_due_retries
+			assert ("failed spawn requeues", service.retrying_count = 1 and service.attempted_launch)
+			data.open_write
+			data.put_string (entry + "closed%"}]")
+			data.close
+			service.process_due_retries
+			cleaned := not original.exists
+			preserved := sentinel.exists
+			if sentinel.exists then sentinel.delete end
+			if other.exists then other.delete end
+			if original.exists then original.delete end
+			old_root.delete
+			new_root.delete
+			file.delete
+			data.delete
+			assert ("only dispatched workspace removed", cleaned and preserved)
+			assert ("terminal retry released", service.retrying_count = 0 and service.claims_released)
+		end
+
 	test_stop_drains_finished_worker_only
 		do
 			exercise_stop (False, False, False, False)
