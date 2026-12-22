@@ -1,4 +1,4 @@
-"""Verify that slow GitHub comments never masquerade as a second Codex worker stalling."""
+"""Check that slow GitHub comments neither cause false stalls nor mask real ones."""
 
 import argparse
 import json
@@ -25,7 +25,7 @@ agent:
   max_concurrent_agents: 2
 codex:
   command: /bin/bash ../../mock.sh
-  turn_timeout_ms: 10000
+  turn_timeout_ms: 25000
   stall_timeout_ms: 1500
 ---
 Handle {{ issue.identifier }}
@@ -46,21 +46,32 @@ if sys.argv[1] == "api":
         print(json.dumps([issues]))
 elif sys.argv[1:3] == ["issue", "comment"]:
     number = sys.argv[3]
+    with open("attempts", "a") as out:
+        print(number, file=out)
     if Path(sys.argv[-1]).read_text() != "Answer " + number:
         sys.exit(1)
     if number == "37":
         Path("posting").touch()
-        # Hold the gateway while the other worker finishes its first turn.
+        # Start the delay when #38 either finishes turn one or begins its silence.
         for _ in range(500):
-            if Path("finished").exists():
+            if Path("ready").exists():
                 break
             time.sleep(.01)
         else:
             sys.exit(2)
-        if Path("slow").exists():
-            time.sleep(3)
-    with open("comments", "a") as out:
-        print(number, file=out)
+        delay = int(Path("delay").read_text())
+        time.sleep(delay)
+        if delay and Path("silence").exists():
+            # Inspect the actual app-server before returning the POST. The scheduler
+            # logs worker_stopped_by_reconciliation only after joining the worker.
+            pid = int(Path("active-pid").read_text())
+            try:
+                state = Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()[0]
+            except FileNotFoundError:
+                pass
+            else:
+                if state != "Z":
+                    sys.exit(5)
 else:
     sys.exit(3)
 '''
@@ -82,22 +93,33 @@ while IFS= read -r line; do
           /bin/sleep .1
         done
         [[ -f ../../posting ]]
+        if [[ -f ../../silence ]]; then
+          # Stay inside this active turn. Bash's timed read avoids a sleeping child.
+          echo $$ > ../../active-pid
+          : > ../../ready
+          IFS= read -r -t "$(<../../silence)" unexpected || :
+          : > ../../resumed
+        fi
       elif [[ $number == 38 && -f ../../silent ]]; then
         # A silent continuation must still be cancelled by the stall timer.
         continue
       fi
       printf '{"method":"item/completed","params":{"threadId":"offline","turnId":"%d","item":{"type":"agentMessage","phase":"final_answer","text":"Answer %d"}}}\n' "$turn" "$number"
       printf '{"method":"turn/completed","params":{"threadId":"offline","turn":{"id":"%d","status":"completed"}}}\n' "$turn"
-      if [[ $number == 38 && $turn == 1 ]]; then : > ../../finished; fi ;;
+      if [[ $number == 38 && $turn == 1 ]]; then : > ../../ready; fi ;;
   esac
 done
 '''
 
 
-def exercise(executable, mode):
+def exercise(executable, mode, delay, silence):
     with tempfile.TemporaryDirectory(prefix="symphony-stalls-") as temp:
         root = Path(temp)
-        (root / mode).touch()
+        (root / "delay").write_text(str(delay))
+        if silence:
+            (root / "silence").write_text(str(silence))
+        if mode == "silent":
+            (root / "silent").touch()
         (root / "WORKFLOW.md").write_text(WORKFLOW)
         (root / "mock.sh").write_text(CODEX)
         (root / "gh").write_text(GH)
@@ -108,13 +130,16 @@ def exercise(executable, mode):
         events = [json.loads(line) for line in result.stdout.splitlines() if line.startswith("{")]
         completed = [e for e in events if e["event"] == "worker_completed"]
         stops = [e for e in events if e["event"] == "worker_stopped_by_reconciliation"]
-        comments = (root / "comments").read_text().splitlines() if (root / "comments").exists() else []
-        expected = ["37"] if mode == "silent" else ["37", "38"]
-        if (result.returncode or comments != expected or len(completed) != len(expected)
-                or len(stops) != (mode == "silent") or any(root.glob("symphony-comment-*"))
+        posted = [e for e in events if e["event"] == "github_comment_posted"]
+        attempts = (root / "attempts").read_text().splitlines() if (root / "attempts").exists() else []
+        stalled = mode == "silent" or silence > 0
+        expected = ["37"] if stalled else ["37", "38"]
+        if (result.returncode or attempts != expected or len(completed) != len(expected)
+                or len(posted) != len(expected) or len(stops) != int(stalled)
+                or any(root.glob("symphony-comment-*")) or (root / "resumed").exists()
                 or any(e["message"] != "codex stall timeout" or not e["issue_identifier"].endswith("#38")
                        for e in stops)):
-            raise ValueError(f"{mode}: unexpected comments {comments} or worker outcomes\n{result.stdout}")
+            raise ValueError(f"{mode}: unexpected comments {attempts} or worker outcomes\n{result.stdout}")
 
 
 if __name__ == "__main__":
@@ -123,6 +148,7 @@ if __name__ == "__main__":
     args = parser.parse_args()
     if os.name != "posix":
         parser.error("This test uses Ubuntu shell fixtures.")
-    for case in ("fast", "slow", "silent"):
-        exercise(args.executable.resolve(strict=True), case)
+    for case, delay, silence in (("fast", 0, 0), ("slow", 3, 0), ("silent", 0, 0),
+                                 ("stall-fast", 0, 5), ("stall-slow", 7, 5), ("stall-long", 7, 17)):
+        exercise(args.executable.resolve(strict=True), case, delay, silence)
         print(f"Concurrent completion check passed ({case}).")

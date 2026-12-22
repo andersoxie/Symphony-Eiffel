@@ -154,7 +154,7 @@ failures, including native C compiler failures that some Eiffel driver versions 
 their exit code. The `tests` target can also be opened in EiffelStudio and run from the AutoTest
 tool.
 
-The harness currently runs 52 tests. GitHub coverage includes completion comments, configuration
+The harness currently runs 53 tests. GitHub coverage includes completion comments, configuration
 invalidation, fresh ID refreshes, multiple pages, pull-request exclusion, failure and recovery,
 malformed and duplicate records, truncated output, and secret-name retention across adapter
 replacement. Queued CLI outcomes keep those tracker tests independent of GitHub credentials and
@@ -457,12 +457,26 @@ copied into errors or logs. Malformed responses fail the whole operation without
 The root Windows workflow and the GitHub example enable `tracker.provider.comment_on_completion`.
 Once the `after_run` hook finishes and the worker exits successfully, the host checks the
 workflow file against the active configuration. Unreadable files and edits awaiting reload
-suppress the comment.
-The host fetches the individual issue by number. Its ID and number must still match, and it
+suppress the comment. The host queues eligible answers in completion order. One background
+thread publishes them with its own GitHub client so a slow comment does not interrupt stall
+checks or block other workers' tracker reads. `worker_completed` records the worker outcome.
+Use `github_comment_posted` to confirm delivery.
+
+The publisher rechecks the workflow when it takes an answer from the queue, then fetches the
+individual issue by number. Its ID and number must still match, and it
 must meet the routing rules from both dispatch and completion. Immediately before running
 `gh issue comment`, the host compares the workflow file with the same active signature again.
 If the file changed or cannot be read, the host logs `completion_skipped` and skips the write.
 The host removes the temporary UTF-8 answer file whether the comment is posted, skipped or fails.
+An accepted workflow change or failed reload cancels waiting comments. A request that has
+already been sent can still complete.
+
+The scheduler defers another attempt for the same issue until its comment finishes. It also
+defers new dispatches when active workers plus outstanding comments reach twice
+`agent.max_concurrent_agents`. Existing workers continue through reconciliation.
+`--once` and graceful service shutdown wait for accepted comments and file cleanup. Each
+GitHub read and write uses the configured `request_timeout_ms`.
+
 For older models that omit the message phase, Symphony uses the last synchronous agent message.
 Only enable this for issues whose readers may see the answer. The agent receives no extra tools
 or permissions. The tracker leaves labels and issue state alone. The

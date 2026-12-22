@@ -173,8 +173,8 @@ feature -- Completion
 			then
 				create context.make_with_values (a_issue.id, a_issue.identifier, Void)
 				create policy
-					-- The worker's snapshot predates after_run. Refresh under the gateway
-					-- lock, without replacing the last polling result or its error.
+					-- The worker's snapshot predates after_run and the publication queue.
+					-- The publisher owns this adapter independently of the polling gateway.
 				if not attached refreshed_issue (number.item) as fresh then
 					runner.logger.warning ("github_comment_refresh_failed", "Could not verify the issue before commenting", context)
 				elseif not fresh.id.same_string (a_issue.id) or else not fresh.identifier.same_string (a_issue.identifier) or else

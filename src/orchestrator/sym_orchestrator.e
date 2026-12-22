@@ -109,6 +109,7 @@ feature -- Service lifecycle
 					environment.sleep (100_000_000)
 				end
 				shutdown_workers
+				finish_publications
 			end
 		ensure
 			workers_released: running.is_empty
@@ -116,6 +117,7 @@ feature -- Service lifecycle
 		rescue
 			request_stop_safely
 			shutdown_workers_safely
+			finish_publications
 		end
 
 	run_once
@@ -147,6 +149,7 @@ feature -- Service lifecycle
 					end
 				end
 				release_all_retries
+				finish_publications
 			end
 		ensure
 			workers_released: running.is_empty
@@ -154,6 +157,7 @@ feature -- Service lifecycle
 		rescue
 			request_stop_safely
 			shutdown_workers_safely
+			finish_publications
 		end
 
 	request_stop
@@ -189,6 +193,9 @@ feature {NONE} -- Workflow and preflight
 				apply_workflow_candidate
 				dispatch_blocked_by_reload := last_error /= Void
 			end
+			if dispatch_blocked_by_reload and then attached publisher as active_publisher then
+				active_publisher.invalidate
+			end
 		end
 
 	apply_workflow_candidate
@@ -203,6 +210,7 @@ feature {NONE} -- Workflow and preflight
 				if must_replace_adapter or else tracker = Void then
 					candidate_adapter := factory.new_adapter_with_logger (config, logger)
 					if attached candidate_adapter as adapter then
+						if attached publisher as active_publisher then active_publisher.invalidate end
 						if attached tracker as gateway then gateway.replace_adapter (adapter) else create tracker.make (adapter) end
 						effective_workflow := workflow
 						effective_config := config
@@ -254,7 +262,15 @@ feature {NONE} -- Polling and dispatch
 		do
 			Result := policy.is_candidate (a_issue, a_config) and then not running.has (a_issue.id) and then
 				not claimed.has (a_issue.id) and then running.count < a_config.max_concurrent_agents and then
-				running_in_state (a_issue.state) < a_config.state_limit (a_issue.state)
+				running_in_state (a_issue.state) < a_config.state_limit (a_issue.state) and then
+				has_publication_capacity (a_issue.id, a_config)
+		end
+
+	has_publication_capacity (a_id: STRING_32; a_config: SYM_CONFIG): BOOLEAN
+			-- Defer new work under backpressure without delaying active workers.
+		do
+			Result := not attached publisher as p or else
+				p.can_dispatch (a_id, running.count, a_config.max_concurrent_agents)
 		end
 
 	dispatch (a_issue: SYM_ISSUE; a_attempt: INTEGER; a_workflow: SYM_WORKFLOW;
@@ -359,7 +375,7 @@ feature {NONE} -- Worker completion
 						latest.identifier.same_string (a_entry.workspace_identifier) and then
 						attached tracker as gateway and then gateway.can_report_completion (a_entry.config)
 					then
-						report_completion (gateway, a_entry.config, latest, answer, context)
+						queue_completion (a_entry.config, latest, answer, context)
 					end
 					completed.force (True, a_issue_id)
 					if a_schedule_retries and attached effective_config as config then
@@ -389,16 +405,26 @@ feature {NONE} -- Worker completion
 			end
 		end
 
-	report_completion (a_gateway: SYM_TRACKER_GATEWAY; a_config: SYM_CONFIG; a_issue: SYM_ISSUE;
+	queue_completion (a_config: SYM_CONFIG; a_issue: SYM_ISSUE;
 		a_answer: STRING_32; a_context: SYM_LOG_CONTEXT)
-			-- An edit during after_run can revoke consent before the next poll.
-			-- Leave scheduler state and the other workers' adapter alone.
+			-- Check consent at handoff. The publisher checks again when dequeuing
+			-- and immediately before posting, including during shutdown.
 		local
 			failed: BOOLEAN
+			candidate: SYM_COMPLETION_PUBLISHER
 		do
 			if not failed then
 				if attached effective_config as active and then active.workflow_is_current then
-					a_gateway.report_completion (a_config, a_issue, a_answer, agent active.workflow_is_current)
+					if publisher = Void then
+						create candidate.make (logger)
+						candidate.launch
+						if candidate.is_last_launch_successful then publisher := candidate end
+					end
+					if attached publisher as p then
+						p.enqueue (a_config, active, a_issue, a_answer)
+					else
+						logger.warning ("completion_failed", "Could not start the completion publisher", a_context)
+					end
 				else
 					logger.warning ("completion_skipped", "Workflow changed or could not be verified after the run", a_context)
 				end
@@ -407,6 +433,16 @@ feature {NONE} -- Worker completion
 			logger.error_last_exception_type ("completion_failed")
 			failed := True
 			retry
+		end
+
+	finish_publications
+			-- Join only after the last worker has been reaped. A later run_once
+			-- must launch a new thread instead of reusing the stopped publisher.
+		do
+			if attached publisher as p then
+				p.finish
+				publisher := Void
+			end
 		end
 
 feature {NONE} -- Reconciliation
@@ -507,7 +543,13 @@ feature {NONE} -- Retry queue
 		do
 			now_ms := clock.monotonic_milliseconds
 			create ids.make (retries.count)
-			across retries as retry_cursor loop if retry_cursor.item.due_at_ms <= now_ms then ids.extend (retry_cursor.key.twin) end end
+			across retries as retry_cursor loop
+				if retry_cursor.item.due_at_ms <= now_ms and then attached effective_config as current_config and then
+					has_publication_capacity (retry_cursor.key, current_config)
+				then
+					ids.extend (retry_cursor.key.twin)
+				end
+			end
 			if not ids.is_empty and then not dispatch_blocked_by_reload then
 				-- A retry is a dispatch cycle too: preflight the workflow immediately
 				-- before launching it, rather than waiting for the next poll tick.
@@ -515,7 +557,7 @@ feature {NONE} -- Retry queue
 			end
 			if not ids.is_empty and then not dispatch_blocked_by_reload and then attached effective_config as config and attached effective_workflow as workflow and attached tracker as gateway then
 				across ids as id_cursor loop
-					if retries.has (id_cursor.item) then
+					if retries.has (id_cursor.item) and then has_publication_capacity (id_cursor.item, config) then
 						entry := retries.definite_item (id_cursor.item)
 						retries.remove (id_cursor.item)
 						read := gateway.fetch_issues_by_ids (single_id (id_cursor.item))
@@ -747,6 +789,8 @@ feature {NONE} -- State
 	effective_config: detachable SYM_CONFIG
 
 	tracker: detachable SYM_TRACKER_GATEWAY
+
+	publisher: detachable SYM_COMPLETION_PUBLISHER
 
 	running: HASH_TABLE [SYM_RUNNING_ENTRY, STRING_32]
 

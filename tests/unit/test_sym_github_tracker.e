@@ -89,6 +89,33 @@ feature -- Configuration lifecycle
 
 feature -- Completion comments
 
+	test_publisher_reservations
+			-- Hold the consumer until all admission and reload checks are complete.
+		local
+			publisher: SYM_COMPLETION_PUBLISHER
+			first, second: SYM_ISSUE
+			c: SYM_CONFIG
+		do
+			create publisher.make ({SYM_LOGGER}.default_logger)
+			c := config (provider ("owner/repo"), "open", "closed")
+			create first.make ("1", "owner/repo#1", "First", "open")
+			create second.make ("2", "owner/repo#2", "Second", "open")
+			publisher.enqueue (c, c, first, "first")
+			publisher.enqueue (c, c, first, "duplicate")
+			assert ("same issue waits for delivery", not publisher.can_dispatch ("1", 0, 1))
+			assert ("duplicate did not consume a slot", publisher.can_dispatch ("2", 0, 1))
+			publisher.enqueue (c, c, second, "second")
+			assert ("capacity includes running jobs", not publisher.can_dispatch ("3", 2, 2))
+			assert ("limit reduction defers new work", not publisher.can_dispatch ("3", 0, 1))
+			publisher.invalidate
+			assert ("revocation releases both reservations", publisher.can_dispatch ("1", 0, 1) and then
+				publisher.can_dispatch ("2", 0, 1) and then publisher.can_dispatch ("3", 0, 1))
+			publisher.launch
+			assert ("publisher launched", publisher.is_last_launch_successful)
+			publisher.finish
+			assert ("idle publisher joined and closed", publisher.terminated and then not publisher.can_dispatch ("1", 0, 1))
+		end
+
 	test_comment_requires_opt_in_across_reloads
 		local
 			runner: SYM_FAKE_SHELL_RUNNER
@@ -107,7 +134,7 @@ feature -- Completion comments
 			runner.enqueue_success (snapshot (<<page (<<record (101, 42, "open")>>)>>))
 			issue := gateway.fetch_issues_by_states (strings (<<"open">>)).issues.first
 			assert ("default skips the completion check", not gateway.can_report_completion (original))
-			gateway.report_completion (original, issue, "default", agent workflow_unchanged)
+			tracker.report_completion (original, issue, "default", agent workflow_unchanged)
 			p.put_boolean (True, "comment_on_completion")
 			enabled := config (p, "open", "closed")
 			create replacement.make_with_runner (runner)
@@ -115,16 +142,16 @@ feature -- Completion comments
 			gateway.replace_adapter (replacement)
 			assert ("require opt-in at dispatch and completion", not gateway.can_report_completion (original) and
 				gateway.can_report_completion (enabled))
-			gateway.report_completion (original, issue, "dispatched before opt-in", agent workflow_unchanged)
-			gateway.report_completion (enabled, issue, " %N ", agent workflow_unchanged)
+			replacement.report_completion (original, issue, "dispatched before opt-in", agent workflow_unchanged)
+			replacement.report_completion (enabled, issue, " %N ", agent workflow_unchanged)
 			p.replace_with_string ("Other/Repo", "repository")
 			replacement.validate_config (config (p, "open", "closed"))
-			gateway.report_completion (enabled, issue, "different repository", agent workflow_unchanged)
+			replacement.report_completion (enabled, issue, "different repository", agent workflow_unchanged)
 			p.replace_with_string ("Owner/Repo", "repository")
 			p.replace_with_boolean (False, "comment_on_completion")
 			replacement.validate_config (config (p, "open", "closed"))
 			assert ("opt-out revokes completion", not gateway.can_report_completion (enabled))
-			gateway.report_completion (enabled, issue, "finished after opt-out", agent workflow_unchanged)
+			replacement.report_completion (enabled, issue, "finished after opt-out", agent workflow_unchanged)
 			assert ("only the original read ran", runner.call_count = 1)
 		end
 
@@ -171,7 +198,7 @@ feature -- Completion comments
 			runner.enqueue (create {SYM_PROCESS_RESULT}.make (True, False, 1, "", "missing issue"))
 			from remaining := runner.pending_count until remaining = 0 loop
 				before := runner.call_count
-				gateway.report_completion (dispatched, issue, "stale", agent workflow_unchanged)
+				tracker.report_completion (dispatched, issue, "stale", agent workflow_unchanged)
 				assert ("only one targeted refresh and no comment", runner.call_count = before + 1 and then
 					runner.body_file = Void and then runner.arguments.first.same_string ("api") and then
 					has_argument (runner.arguments, "/repos/owner/repo/issues/42") and then
@@ -179,18 +206,18 @@ feature -- Completion comments
 				remaining := remaining - 1
 			end
 			runner.raise_after_queued_runs (create {DEVELOPER_EXCEPTION})
-			gateway.report_completion (dispatched, issue, "refresh raised", agent workflow_unchanged)
+			tracker.report_completion (dispatched, issue, "refresh raised", agent workflow_unchanged)
 			assert ("refresh exception never reaches the body writer", runner.body_file = Void)
 				-- The workflow is current up to the point where the GET consumes its response.
 			before := runner.call_count
 			runner.enqueue_success (source.representation)
-			gateway.report_completion (dispatched, issue, "opted out", agent refresh_pending (runner))
+			tracker.report_completion (dispatched, issue, "opted out", agent refresh_pending (runner))
 			assert ("revocation during refresh vetoes the write", runner.call_count = before + 1 and then
 				runner.pending_count = 0 and then runner.body_file = Void and then runner.arguments.first.same_string ("api"))
 			assert ("a skipped write leaves the invalidated polling snapshot empty", tracker.last_error = Void and then tracker.last_issues.is_empty)
 			runner.enqueue_success (source.representation)
 			runner.enqueue_success ("")
-			gateway.report_completion (dispatched, issue, "eligible again", agent workflow_unchanged)
+			tracker.report_completion (dispatched, issue, "eligible again", agent workflow_unchanged)
 			assert ("a subsequent eligible attempt posts and removes only its own body", runner.pending_count = 0 and then
 				attached runner.body_file as sent and then sent.last_string.same_string ("eligible again") and then not sent.exists)
 		end
@@ -220,11 +247,11 @@ feature -- Completion comments
 			issue := gateway.fetch_issues_by_states (strings (<<"open">>)).issues.first
 			runner.enqueue_success (source.representation)
 			runner.enqueue (create {SYM_PROCESS_RESULT}.make (True, False, 1, "", "private CLI error"))
-			gateway.report_completion (c, issue, "first", agent workflow_unchanged)
+			tracker.report_completion (c, issue, "first", agent workflow_unchanged)
 			assert ("nonzero exit removes body", attached runner.body_file as failed and then not failed.exists)
 			runner.enqueue_success (source.representation)
 			runner.raise_after_queued_runs (create {DEVELOPER_EXCEPTION})
-			gateway.report_completion (c, issue, "second", agent workflow_unchanged)
+			tracker.report_completion (c, issue, "second", agent workflow_unchanged)
 			assert ("exception removes new body", attached runner.body_file as raised and then
 				raised.last_string.same_string ("second") and then not raised.exists)
 			assert ("failed comments preserve read", tracker.last_error = Void and then tracker.last_issues.first = issue)
@@ -232,7 +259,7 @@ feature -- Completion comments
 			answer := {STRING_32} "## Result %/9731/%N%N--repo other/repo $(echo) %"quoted%""
 			runner.enqueue_success (source.representation)
 			runner.enqueue_success ("")
-			gateway.report_completion (c, issue, answer, agent workflow_unchanged)
+			tracker.report_completion (c, issue, answer, agent workflow_unchanged)
 			assert ("one read and one write per report", runner.call_count = 7 and runner.pending_count = 0)
 			assert ("configured host command", runner.executable.same_string ("gh") and then
 				runner.cwd.is_equal (c.workflow_path.parent) and then runner.timeouts.last = 12_345)
