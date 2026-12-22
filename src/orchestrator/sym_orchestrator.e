@@ -214,6 +214,9 @@ feature {NONE} -- Workflow and preflight
 						if attached tracker as gateway then gateway.replace_adapter (adapter) else create tracker.make (adapter) end
 						effective_workflow := workflow
 						effective_config := config
+						across running as entry loop
+							entry.item.worker.set_stall_timeout (config.stall_timeout_ms)
+						end
 						logger.info ("workflow_applied", "Loaded effective workflow configuration", Void)
 					else
 						if attached factory.last_error as adapter_error then last_error := adapter_error else create last_error.make ("invalid_tracker_config", "Tracker adapter validation failed") end
@@ -353,6 +356,11 @@ feature {NONE} -- Worker completion
 			end
 			worker_outcome := a_entry.worker.outcome_snapshot
 			create context.make_with_values (a_issue_id, a_entry.issue.identifier, a_entry.worker.current_session_id)
+				-- The worker owns the deadline. Preserve a terminal or routing stop
+				-- established by the scheduler while the worker was exiting.
+			if a_entry.worker.stall_detected and then a_entry.forced_reason.is_empty then
+				a_entry.mark_forced_stop ("codex stall timeout", True, False)
+			end
 			if a_entry.forced_terminal then
 				cleanup_workspace (a_entry.workspace_identifier, a_entry.config)
 				claimed.remove (a_issue_id)
@@ -453,23 +461,10 @@ feature {NONE} -- Reconciliation
 			read: SYM_TRACKER_RESULT
 			returned: HASH_TABLE [BOOLEAN, STRING_32]
 			entry: SYM_RUNNING_ENTRY
-			now_ms: INTEGER_64
 		do
 			process_worker_exits (a_schedule_retries)
 			if not running.is_empty and attached effective_config as config and attached tracker as gateway then
-				now_ms := clock.monotonic_milliseconds
 				ids := running_ids
-				if config.stall_timeout_ms > 0 then
-					across ids as id_cursor loop
-						if running.has (id_cursor.item) then
-							entry := running.definite_item (id_cursor.item)
-							if entry.forced_reason.is_empty and then entry.worker.is_codex_stalled (now_ms, config.stall_timeout_ms) then
-								entry.mark_forced_stop ("codex stall timeout", True, False)
-								entry.worker.cancel
-							end
-						end
-					end
-				end
 				read := gateway.fetch_issues_by_ids (ids)
 				if attached read.error as tracker_error then
 					logger.log_debug ("reconciliation_refresh_failed", tracker_error.out, Void)

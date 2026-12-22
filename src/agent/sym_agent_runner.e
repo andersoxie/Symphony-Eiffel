@@ -47,12 +47,12 @@ feature -- Result
 
 feature {SYM_AGENT_WORKER} -- Stall detection
 
-	set_codex_monitor (a_monitor: PROCEDURE [BOOLEAN])
-			-- The worker installs this callback before launching the first session.
+	set_stall_timer (a_timer: SYM_CODEX_STALL_TIMER)
+			-- Owned by the worker for exactly one attempt.
 		require
 			idle: not is_running
 		do
-			codex_monitor := a_monitor
+			stall_timer := a_timer
 		end
 
 feature -- Events and cancellation
@@ -173,15 +173,14 @@ feature -- Execution
 								set_failure (failure, True, False, a_issue)
 							else
 								create new_client.make_with_logger (logger)
+								if attached stall_timer as timer then new_client.set_stall_timer (timer) end
 								publish_client (new_client)
 								new_client.set_event_handler (current_event_handler)
 								secret_names := a_tracker.secret_environment_names
 								if is_cancellation_requested then
 									set_cancelled (a_issue)
 								else
-									monitor_codex (True)
 									new_client.start_session (prepared_workspace, a_config, secret_names)
-									monitor_codex (False)
 									if attached new_client.last_error as startup_error then
 										set_client_failure (startup_error, a_issue)
 									elseif is_cancellation_requested then
@@ -213,7 +212,6 @@ feature -- Execution
 			-- A tracker, app-server call or hook callback may raise with its input in the description.
 			caught := {EXCEPTION_MANAGER}.last_exception
 			retried := True
-			monitor_codex (False)
 			if outcome = Void then
 				create failure.make ("agent_runner_error", "Unexpected per-issue runner failure")
 				set_failure (failure, True, False, a_issue)
@@ -231,13 +229,6 @@ feature -- Execution
 		end
 
 feature {NONE} -- Turn loop
-
-	monitor_codex (a_active: BOOLEAN)
-			-- Only the handshake and turns expect activity from the app-server.
-			-- Host hooks and tracker requests have their own timeouts.
-		do
-			if attached codex_monitor as monitor then monitor.call ([a_active]) end
-		end
 
 	execute_turns (
 		a_initial_prompt: READABLE_STRING_GENERAL;
@@ -270,9 +261,7 @@ feature {NONE} -- Turn loop
 					create Result.make_failure (failure, False, False,
 						session_id_for (a_client), a_client.turn_count, current_issue)
 				else
-					monitor_codex (True)
 					a_client.run_turn (prompt, current_issue, a_workspace, a_config)
-					monitor_codex (False)
 					remember_session (a_client)
 					if is_cancellation_requested then
 						create failure.make ("agent_cancelled", "Agent run was cancelled")
@@ -696,7 +685,7 @@ feature {NONE} -- Collaborators
 
 	event_handler: detachable PROCEDURE [SYM_AGENT_EVENT]
 
-	codex_monitor: detachable PROCEDURE [BOOLEAN]
+	stall_timer: detachable SYM_CODEX_STALL_TIMER
 
 	cancel_requested: BOOLEAN
 

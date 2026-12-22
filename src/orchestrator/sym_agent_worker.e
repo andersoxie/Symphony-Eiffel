@@ -38,7 +38,7 @@ feature {NONE} -- Initialization
 			create session_id.make_empty
 			create last_event.make_empty
 			started_at_ms := clock.monotonic_milliseconds
-			last_activity_ms := started_at_ms
+			create stall_timer.make (a_config.stall_timeout_ms)
 		ensure
 			issue_set: issue = a_issue
 			attempt_copied:
@@ -49,7 +49,7 @@ feature {NONE} -- Initialization
 			config_set: config = a_config
 			tracker_set: tracker = a_tracker
 			logger_set: logger = a_logger
-			clock_initialized: started_at_ms >= 0 and last_activity_ms = started_at_ms
+			clock_initialized: started_at_ms >= 0
 			empty_session: session_id.is_empty
 		end
 
@@ -57,24 +57,12 @@ feature -- Status snapshots
 
 	started_at_ms: INTEGER_64
 
-	is_codex_stalled (a_now_ms, a_timeout_ms: INTEGER_64): BOOLEAN
-			-- Read the phase and timestamp together. A delayed tracker refresh can
-			-- span multiple checks without any activity expected from Codex.
-		local
-			locked, retried: BOOLEAN
+	stall_detected: BOOLEAN
+			-- Inspect only after joining this attempt.
+		require
+			worker_finished: terminated
 		do
-			if not retried then
-				state_lock.lock
-				locked := True
-				Result := monitoring_codex and then a_timeout_ms > 0 and then a_now_ms - last_activity_ms > a_timeout_ms
-				state_lock.unlock
-				locked := False
-			end
-		rescue
-			if locked then state_lock.unlock end
-			logger.error_last_exception ("worker_read_last_activity_failed")
-			retried := True
-			retry
+			Result := stall_timer.detected
 		end
 
 	current_session_id: STRING_32
@@ -266,6 +254,11 @@ feature -- Status snapshots
 
 feature -- Control
 
+	set_stall_timeout (a_timeout_ms: INTEGER_64)
+		do
+			stall_timer.set_timeout (a_timeout_ms)
+		end
+
 	cancel
 		local
 			active_runner: detachable SYM_AGENT_RUNNER
@@ -306,7 +299,7 @@ feature {NONE} -- Thread execution
 				state_lock.unlock
 				locked := False
 				new_runner.set_event_handler (agent receive_event)
-				new_runner.set_codex_monitor (agent set_monitoring_codex)
+				new_runner.set_stall_timer (stall_timer)
 				if cancel_now then new_runner.cancel end
 				new_runner.run (issue, attempt, workflow, config, tracker)
 				state_lock.lock
@@ -332,21 +325,6 @@ feature {NONE} -- Thread execution
 			retry
 		end
 
-	set_monitoring_codex (a_active: BOOLEAN)
-			-- Every new turn gets its own full inactivity window.
-		local
-			locked: BOOLEAN
-		do
-			state_lock.lock
-			locked := True
-			if a_active then last_activity_ms := clock.monotonic_milliseconds end
-			monitoring_codex := a_active
-			state_lock.unlock
-			locked := False
-		rescue
-			if locked then state_lock.unlock end
-		end
-
 	receive_event (a_event: SYM_AGENT_EVENT)
 		local
 			context: SYM_LOG_CONTEXT
@@ -359,7 +337,6 @@ feature {NONE} -- Thread execution
 			if not retried then
 				state_lock.lock
 				locked := True
-				last_activity_ms := clock.monotonic_milliseconds
 				last_event := a_event.event.twin
 				if a_event.event.same_string ("session_started") and attached a_event.message as value then
 					session_id := value.twin
@@ -371,7 +348,7 @@ feature {NONE} -- Thread execution
 				end
 				if attached a_event.rate_limits as limits and then attached {JSON_OBJECT} json.cloned (limits) as copied_limits then
 					rate_limit_value := copied_limits
-					rate_limit_update_ms := last_activity_ms
+					rate_limit_update_ms := clock.monotonic_milliseconds
 				end
 				current_session := session_id.twin
 				current_input := input_token_count
@@ -441,9 +418,7 @@ feature {NONE} -- Attempt snapshot
 
 	cancel_requested: BOOLEAN
 
-	monitoring_codex: BOOLEAN
-
-	last_activity_ms: INTEGER_64
+	stall_timer: SYM_CODEX_STALL_TIMER
 
 	session_id, last_event: STRING_32
 
@@ -464,7 +439,6 @@ feature {NONE} -- Attempt snapshot
 
 invariant
 	started_at_non_negative: started_at_ms >= 0
-	last_activity_non_negative: last_activity_ms >= 0
 	turn_count_non_negative: turn_count >= 0
 	input_tokens_non_negative: input_token_count >= 0
 	output_tokens_non_negative: output_token_count >= 0

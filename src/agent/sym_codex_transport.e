@@ -232,11 +232,30 @@ feature -- Messaging
 			message_or_error: (last_message /= Void) /= (last_error /= Void)
 		end
 
+feature {SYM_APP_SERVER_CLIENT} -- Stall detection
+
+	set_stall_timer (a_timer: SYM_CODEX_STALL_TIMER)
+		do
+			stall_timer := a_timer
+		end
+
+	begin_activity_window
+		do
+			if attached stall_timer as timer then timer.record_activity (clock.monotonic_milliseconds) end
+		end
+
+	record_activity
+			-- Only recognized protocol events count. Use receipt time so that
+			-- processing a backlog cannot extend the peer's inactivity deadline.
+		do
+			if attached stall_timer as timer then timer.record_activity (last_received_ms) end
+		end
+
 feature {NONE} -- Message wait implementation
 
 	read_next_message (a_timeout_ms: INTEGER_64; a_activity_extends_timeout: BOOLEAN)
 		local
-			line: detachable STRING_8
+			line: detachable TUPLE [text: STRING_8; received_ms: INTEGER_64]
 			started_at, deadline_base, now: INTEGER_64
 			done: BOOLEAN
 		do
@@ -246,17 +265,24 @@ feature {NONE} -- Message wait implementation
 			deadline_base := inbox.activity_milliseconds
 			from until done loop
 				now := clock.monotonic_milliseconds
-				if not a_activity_extends_timeout and then now - started_at >= a_timeout_ms then
+				line := inbox.next_record
+					-- A blocked log sink can delay consumption of an on-time reply.
+				if attached stall_timer as timer and then
+					timer.check_expired (if attached line as received then received.received_ms else now end)
+				then
+					create last_error.make ("codex_stall_timeout", "codex stall timeout")
+					done := True
+				elseif not a_activity_extends_timeout and then now - started_at >= a_timeout_ms then
 					create last_error.make ("codex_timeout", "App-server response was not received before the configured timeout")
 					done := True
 				else
-					line := inbox.next_line
 					if attached line as l then
 						if a_activity_extends_timeout then deadline_base := inbox.activity_milliseconds end
-						if attached json.parsed_object (l) as m then
+						if attached json.parsed_object (l.text) as m then
+							last_received_ms := l.received_ms
 							last_message := m
 							done := True
-						elseif not l.is_empty and then l [1] = '{' then
+						elseif not l.text.is_empty and then l.text [1] = '{' then
 							create last_error.make ("codex_malformed_message", "Malformed JSON object from app-server")
 							done := True
 						end
@@ -335,6 +361,10 @@ feature {NONE} -- Collaborators
 	containment_failed: BOOLEAN
 
 	inbox: SYM_JSONL_INBOX
+
+	stall_timer: detachable SYM_CODEX_STALL_TIMER
+
+	last_received_ms: INTEGER_64
 
 	json: SYM_JSON
 

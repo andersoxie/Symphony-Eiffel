@@ -82,6 +82,13 @@ feature -- Session state
 			handler_set: event_handler = a_handler
 		end
 
+feature {SYM_AGENT_RUNNER} -- Stall detection
+
+	set_stall_timer (a_timer: SYM_CODEX_STALL_TIMER)
+		do
+			transport.set_stall_timer (a_timer)
+		end
+
 feature -- Lifecycle
 
 	start_session (a_workspace: SYM_WORKSPACE; a_config: SYM_CONFIG; a_secret_names: ITERABLE [STRING_32])
@@ -97,6 +104,7 @@ feature -- Lifecycle
 			if attached transport.last_error as e then
 				fail ("startup_failed", e)
 			else
+				transport.begin_activity_window
 				create request.make_empty
 				request.put_string ("initialize", "method")
 				request.put_integer (1, "id")
@@ -158,6 +166,8 @@ feature -- Turns
 			if not is_started then
 				create last_error.make ("codex_session_error", "Cannot start a turn before the session handshake")
 			else
+					-- Each turn starts a new inactivity window after any tracker wait.
+				transport.begin_activity_window
 				create request.make_empty
 				request.put_string ("turn/start", "method")
 				request.put_integer (3, "id")
@@ -272,6 +282,8 @@ feature {NONE} -- Handshake
 								-- propagated error because worker errors are written to logs.
 								create last_error.make ("codex_protocol_error", "App-server returned an error response")
 							else
+									-- A successful initialize reply restarts the clock for thread/start.
+								transport.record_activity
 								response := m
 							end
 							done := True
@@ -509,6 +521,7 @@ feature {NONE} -- Responses and telemetry
 
 	deliver (a_event: SYM_AGENT_EVENT)
 		do
+			transport.record_activity
 			last_event := a_event
 			if attached event_handler as h then h.call ([a_event]) end
 		end

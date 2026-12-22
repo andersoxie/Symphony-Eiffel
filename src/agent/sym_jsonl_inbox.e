@@ -42,7 +42,7 @@ feature -- Callback input
 						lines.wipe_out
 						partial.wipe_out
 					else
-						lines.extend (line)
+						lines.extend ([line, last_activity_ms])
 						partial.remove_head (i)
 						i := partial.index_of ('%N', 1)
 					end
@@ -78,6 +78,16 @@ feature -- Consumption
 
 	next_line: detachable STRING_8
 		do
+			if attached next_record as record then Result := record.text end
+		ensure
+			line_size_bounded: attached Result as line implies line.count <= max_line_size
+			line_terminator_removed: attached Result as line implies not line.ends_with ("%R")
+		end
+
+	next_record: detachable TUPLE [text: STRING_8; received_ms: INTEGER_64]
+			-- Preserve the time the complete line arrived, even when the worker
+			-- is still handling an earlier event.
+		do
 			mutex.lock
 			if not lines.is_empty then
 				lines.start
@@ -86,8 +96,8 @@ feature -- Consumption
 			end
 			mutex.unlock
 		ensure
-			line_size_bounded: attached Result as line implies line.count <= max_line_size
-			line_terminator_removed: attached Result as line implies not line.ends_with ("%R")
+			line_size_bounded: attached Result as record implies record.text.count <= max_line_size
+			line_terminator_removed: attached Result as record implies not record.text.ends_with ("%R")
 		rescue
 			mutex.unlock
 			Result := Void
@@ -134,7 +144,7 @@ feature {NONE} -- Storage
 
 	partial: STRING_8
 
-	lines: ARRAYED_LIST [STRING_8]
+	lines: ARRAYED_LIST [TUPLE [text: STRING_8; received_ms: INTEGER_64]]
 
 	diagnostics: STRING_8
 

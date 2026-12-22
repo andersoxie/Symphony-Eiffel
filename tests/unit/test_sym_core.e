@@ -52,6 +52,40 @@ feature -- App-server messages
 			assert ("oversized line not queued", inbox.next_line = Void)
 		end
 
+	test_stall_timeout_reload
+		local
+			timer: SYM_CODEX_STALL_TIMER
+			transport: SYM_TEST_BUFFERED_TRANSPORT
+		do
+			create timer.make (0)
+			timer.record_activity (100)
+			assert ("disabled", not timer.check_expired (2_000))
+			timer.set_timeout (2_000)
+			assert ("enable preserves activity time", not timer.check_expired (2_100))
+			timer.record_activity (2_100)
+			assert ("fresh activity", not timer.check_expired (3_800))
+			timer.set_timeout (1_500)
+			assert ("reduced timeout applies to active turn", timer.check_expired (3_800))
+			timer.record_activity (3_801)
+			timer.set_timeout (0)
+			assert ("late activity and reload cannot revive the attempt", timer.detected)
+
+				-- Simulate a slow logger delaying the consumer. Only the first
+				-- reply arrived inside the inactivity window.
+			create transport.make
+			create timer.make (250)
+			transport.set_stall_timer (timer)
+			transport.begin_activity_window
+			transport.queue_reply
+			execution_environment.sleep (400_000_000)
+			transport.queue_reply
+			transport.next_message (5_000)
+			assert ("on-time buffered reply accepted", transport.last_message /= Void and then not timer.detected)
+			transport.record_activity
+			transport.next_message (5_000)
+			assert ("late buffered reply rejected", transport.last_message = Void and then timer.detected)
+		end
+
 	test_turn_answer_selection
 		local
 			answer: SYM_TURN_ANSWER
