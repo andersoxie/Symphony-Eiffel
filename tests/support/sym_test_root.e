@@ -108,11 +108,12 @@ feature {NONE} -- Initialization
 			service.test_failed_reload_revokes_before_logging
 			service.test_stop_drains_finished_worker_only
 			service.test_stop_after_snapshot_before_join
+			service.test_delayed_rate_limit_callbacks
 			service.test_stop_during_tracker_read
 			service.test_terminal_cleanup_during_stop
 			service.test_worker_finishes_while_stopped_poll_is_blocked
 
-			io.put_string ("76 Eiffel tests passed.%N")
+			io.put_string ("77 Eiffel tests passed.%N")
 		end
 
 end

@@ -743,16 +743,16 @@ feature {NONE} -- Workspace cleanup and shutdown
 		end
 
 	capture_worker_rate_limits (a_worker: SYM_AGENT_WORKER)
-		local
-			updated_at: INTEGER_64
+			-- Delayed observers may drain in a different order than protocol reads.
 		do
-			updated_at := a_worker.rate_limit_update_milliseconds
-			if updated_at > 0 and then updated_at >= rate_limit_update_ms and then
-				attached a_worker.current_rate_limits as limits and then
-				attached {JSON_OBJECT} json.cloned (limits) as copied_limits
+			if attached a_worker.rate_limit_snapshot as update and then
+				(update.received_ms > rate_limit_update_ms or else
+					(update.received_ms = rate_limit_update_ms and then update.sequence > rate_limit_sequence)) and then
+				attached {JSON_OBJECT} json.cloned (update.limits) as copied_limits
 			then
 				codex_rate_limits := copied_limits
-				rate_limit_update_ms := updated_at
+				rate_limit_update_ms := update.received_ms
+				rate_limit_sequence := update.sequence
 			end
 		end
 
@@ -857,7 +857,7 @@ feature {NONE} -- State
 
 	ended_runtime_ms: INTEGER_64
 
-	rate_limit_update_ms: INTEGER_64
+	rate_limit_update_ms, rate_limit_sequence: INTEGER_64
 
 	dispatch_blocked_by_reload: BOOLEAN
 

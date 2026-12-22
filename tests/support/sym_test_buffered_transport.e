@@ -32,6 +32,11 @@ feature -- Fixture
 			Result := Precursor
 		end
 
+	set_received_time (a_time: INTEGER_64)
+		do
+			last_received_ms := a_time
+		end
+
 	queue_reply
 		do
 			inbox.append_stdout ("{%"id%":1,%"result%":{}}%N")

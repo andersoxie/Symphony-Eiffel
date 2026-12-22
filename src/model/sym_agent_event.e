@@ -48,6 +48,9 @@ feature -- Access
 
 	rate_limits: detachable JSON_OBJECT
 
+	rate_limit_received_ms, rate_limit_sequence: INTEGER_64
+			-- Order before dispatch, independent of observer delays.
+
 	set_usage (a_input, a_output, a_total: INTEGER_64)
 		require
 			input_non_negative: a_input >= 0
@@ -63,14 +66,37 @@ feature -- Access
 			total_set: total_tokens = a_total
 		end
 
-	set_rate_limits (a_value: JSON_OBJECT)
+	set_rate_limits (a_value: JSON_OBJECT; a_received_ms: INTEGER_64)
+			-- Separate workers can receive updates in the same millisecond.
+			-- Break ties by emission order before either callback can block.
+		require
+			non_negative: a_received_ms >= 0
+		local
+			ordering: like rate_limit_order
+			locked: BOOLEAN
 		do
+			ordering := rate_limit_order
+			ordering.lock.lock
+			locked := True
+			ordering.sequence := ordering.sequence + 1
+			rate_limit_sequence := ordering.sequence
+			ordering.lock.unlock
+			locked := False
+			rate_limit_received_ms := a_received_ms
 			rate_limits := a_value
 		ensure
 			rate_limits_set: rate_limits = a_value
+			time_set: rate_limit_received_ms = a_received_ms
+		rescue
+			if locked then rate_limit_order.lock.unlock end
 		end
 
 feature {NONE} -- Helper
+
+	rate_limit_order: TUPLE [lock: MUTEX; sequence: INTEGER_64]
+		once ("PROCESS")
+			Result := [create {MUTEX}.make, {INTEGER_64} 0]
+		end
 
 	clock: SYM_CLOCK once create Result end
 

@@ -318,7 +318,10 @@ feature -- Messaging
 			message_or_error: (last_message /= Void) /= (last_error /= Void)
 		end
 
-feature {SYM_APP_SERVER_CLIENT} -- Stall detection
+feature {SYM_APP_SERVER_CLIENT} -- Message receipt
+
+	last_received_ms: INTEGER_64
+			-- Monotonic time the last complete JSON record reached the inbox.
 
 	set_stall_timer (a_timer: SYM_CODEX_STALL_TIMER)
 		do
@@ -458,8 +461,6 @@ feature {NONE} -- Collaborators
 	inbox: SYM_JSONL_INBOX
 
 	stall_timer: detachable SYM_CODEX_STALL_TIMER
-
-	last_received_ms: INTEGER_64
 
 	json: SYM_JSON
 

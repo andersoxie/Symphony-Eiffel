@@ -7,7 +7,7 @@ class
 inherit
 	SYM_ORCHESTRATOR
 		export
-			{TEST_SYM_ORCHESTRATOR} reload_workflow
+			{TEST_SYM_ORCHESTRATOR} reload_workflow, capture_worker_rate_limits
 		redefine
 			startup_terminal_cleanup, poll_and_dispatch, handle_worker_exit, cleanup_workspace
 		end
@@ -16,6 +16,18 @@ create
 	make
 
 feature -- Fixture
+
+	telemetry_worker (a_id: STRING_32): SYM_TEST_EXIT_WORKER
+		local
+			issue: SYM_ISSUE
+		do
+			create issue.make (a_id, a_id, "Test", "open")
+			check configured: attached effective_workflow as workflow and then
+				attached effective_config as config and then attached tracker as gateway
+			then
+				create Result.make (issue, Void, workflow, config, gateway, logger)
+			end
+		end
 
 	install_publisher (a_publisher: SYM_TEST_COMPLETION_PUBLISHER)
 		do

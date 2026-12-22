@@ -53,6 +53,52 @@ feature -- Publication lifecycle
 			exercise_stop (False, False, True, False)
 		end
 
+feature -- Telemetry
+
+	test_delayed_rate_limit_callbacks
+		local
+			file: RAW_FILE
+			service: SYM_TEST_ORCHESTRATOR
+			client: SYM_TEST_RATE_CLIENT
+			first, second: SYM_TEST_EXIT_WORKER
+			older, newer: SYM_AGENT_EVENT
+			json: SYM_JSON
+		do
+			create file.make_open_temporary
+			file.put_string (source)
+			file.close
+			create service.make (create {SYM_WORKFLOW_STORE}.make (file.path), create {SYM_LOGGER}.make_stdout)
+			first := service.telemetry_worker ("first")
+			second := service.telemetry_worker ("second")
+			create client.make
+			create json
+				-- A reader can parse an old record late. Receipt time wins over
+				-- both emission order and the order observers finish callbacks.
+			newer := client.rate_event (11, 2)
+			older := client.rate_event (10, 1)
+			second.receive_event (newer)
+			service.capture_worker_rate_limits (second)
+			first.receive_event (older)
+			service.capture_worker_rate_limits (first)
+			assert ("time and payload stay paired", first.rate_limit_update_milliseconds = 10 and then
+				attached first.current_rate_limits as limits and then
+				attached json.integer_64 (limits, "remaining") as remaining and then remaining.item = 1)
+			assert ("late observer cannot replace newer limits", attached service.codex_rate_limits as limits and then
+				attached json.integer_64 (limits, "remaining") as remaining and then remaining.item = 2)
+				-- Same millisecond, emitted in order but delivered in reverse.
+			older := client.rate_event (12, 3)
+			newer := client.rate_event (12, 4)
+			second.receive_event (newer)
+			if attached newer.rate_limits as original then original.put_string ("changed", "extra") end
+			service.capture_worker_rate_limits (second)
+			first.receive_event (older)
+			service.capture_worker_rate_limits (first)
+			assert ("stable order and independent payload", attached service.codex_rate_limits as limits and then
+				not limits.has_key ("extra") and then
+				attached json.integer_64 (limits, "remaining") as remaining and then remaining.item = 4)
+			file.delete
+		end
+
 feature {NONE} -- Stop fixture
 
 	exercise_stop (a_terminal, a_self_cleaned, a_delay_poll, a_delay_exit: BOOLEAN)

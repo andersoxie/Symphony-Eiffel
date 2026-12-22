@@ -190,45 +190,20 @@ feature -- Status snapshots
 		end
 
 	current_rate_limits: detachable JSON_OBJECT
-			-- Most recent rate-limit payload observed by this worker.
-		local
-			locked, retried: BOOLEAN
+			-- Independent copy of the most recent rate-limit payload.
 		do
-			if not retried then
-				state_lock.lock
-				locked := True
-				Result := rate_limit_value
-				state_lock.unlock
-				locked := False
+			if attached rate_limit_snapshot as snapshot and then
+				attached {JSON_OBJECT} json.cloned (snapshot.limits) as limits
+			then
+				Result := limits
 			end
-		ensure
-			attached_snapshot_is_json_object:
-				attached Result as value implies not value.representation.is_empty
-		rescue
-			if locked then state_lock.unlock end
-			logger.error_last_exception ("worker_read_rate_limits_failed")
-			retried := True
-			retry
 		end
 
 	rate_limit_update_milliseconds: INTEGER_64
-		local
-			locked, retried: BOOLEAN
 		do
-			if not retried then
-				state_lock.lock
-				locked := True
-				Result := rate_limit_update_ms
-				state_lock.unlock
-				locked := False
-			end
+			if attached rate_limit_snapshot as snapshot then Result := snapshot.received_ms end
 		ensure
 			non_negative: Result >= 0
-		rescue
-			if locked then state_lock.unlock end
-			logger.error_last_exception ("worker_read_rate_limit_update_time_failed")
-			retried := True
-			retry
 		end
 
 	outcome_snapshot: detachable SYM_WORKER_OUTCOME
@@ -248,6 +223,27 @@ feature -- Status snapshots
 		rescue
 			if locked then state_lock.unlock end
 			logger.error_last_exception ("worker_read_outcome_failed")
+			retried := True
+			retry
+		end
+
+feature {SYM_ORCHESTRATOR} -- Telemetry
+
+	rate_limit_snapshot: detachable TUPLE [received_ms, sequence: INTEGER_64; limits: JSON_OBJECT]
+			-- Borrow one immutable snapshot. The observer replaces it as a unit.
+		local
+			locked, retried: BOOLEAN
+		do
+			if not retried then
+				state_lock.lock
+				locked := True
+				Result := rate_limit_value
+				state_lock.unlock
+				locked := False
+			end
+		rescue
+			if locked then state_lock.unlock end
+			logger.error_last_exception ("worker_read_rate_limits_failed")
 			retried := True
 			retry
 		end
@@ -355,11 +351,16 @@ feature {NONE} -- Thread execution
 			message: STRING_32
 			current_session: STRING_32
 			current_input, current_output, current_total: INTEGER_64
+			update: like rate_limit_snapshot
 			locked, retried: BOOLEAN
 		do
 			if not retried then
+				if attached a_event.rate_limits as limits and then attached {JSON_OBJECT} json.cloned (limits) as copied_limits then
+					update := [a_event.rate_limit_received_ms, a_event.rate_limit_sequence, copied_limits]
+				end
 				state_lock.lock
 				locked := True
+				if update /= Void then rate_limit_value := update end
 				last_event := a_event.event.twin
 				if a_event.event.same_string ("session_started") and attached a_event.message as value then
 					session_id := value.twin
@@ -368,10 +369,6 @@ feature {NONE} -- Thread execution
 					input_token_count := a_event.input_tokens
 					output_token_count := a_event.output_tokens
 					total_token_count := a_event.total_tokens
-				end
-				if attached a_event.rate_limits as limits and then attached {JSON_OBJECT} json.cloned (limits) as copied_limits then
-					rate_limit_value := copied_limits
-					rate_limit_update_ms := clock.monotonic_milliseconds
 				end
 				current_session := session_id.twin
 				current_input := input_token_count
@@ -449,9 +446,7 @@ feature {NONE} -- Attempt snapshot
 
 	input_token_count, output_token_count, total_token_count: INTEGER_64
 
-	rate_limit_value: detachable JSON_OBJECT
-
-	rate_limit_update_ms: INTEGER_64
+	rate_limit_value: like rate_limit_snapshot
 
 	json: SYM_JSON once create Result end
 
@@ -466,6 +461,6 @@ invariant
 	input_tokens_non_negative: input_token_count >= 0
 	output_tokens_non_negative: output_token_count >= 0
 	total_tokens_non_negative: total_token_count >= 0
-	rate_limit_update_non_negative: rate_limit_update_ms >= 0
+	rate_limit_update_non_negative: attached rate_limit_value as update implies update.received_ms >= 0
 
 end

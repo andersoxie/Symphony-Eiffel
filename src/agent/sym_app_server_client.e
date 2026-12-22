@@ -547,7 +547,9 @@ feature {NONE} -- Responses and telemetry
 			e: SYM_AGENT_EVENT
 		do
 			create e.make ("notification", transport.process_id, json.string (a_message, "method"))
-			if attached json.object (a_message, "params") as params then e.set_rate_limits (params) end
+			if attached json.object (a_message, "params") as params then
+				e.set_rate_limits (params, transport.last_received_ms)
+			end
 			transport.record_activity
 			deliver (e)
 		end
