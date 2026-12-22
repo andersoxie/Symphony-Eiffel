@@ -86,6 +86,7 @@ feature {NONE} -- Initialization
 			process_output.test_shell_runner_timeout_and_reuse
 			process_output.test_completion_waits_for_confirmed_exit
 			process_output.test_completion_reaps_partial_launch
+			process_output.test_hook_waits_for_confirmed_exit
 			process_output.test_shell_runner_stops_child_before_logging_launch_failure
 
 			create windows_launch
@@ -102,7 +103,7 @@ feature {NONE} -- Initialization
 			service.test_stop_during_tracker_read
 			service.test_terminal_cleanup_during_stop
 
-			io.put_string ("66 Eiffel tests passed.%N")
+			io.put_string ("67 Eiffel tests passed.%N")
 		end
 
 end

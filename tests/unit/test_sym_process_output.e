@@ -89,6 +89,34 @@ feature -- Completion cleanup
 			end
 		end
 
+	test_hook_waits_for_confirmed_exit
+			-- A workspace must not be handed to the next attempt with a live writer.
+		local
+			file: RAW_FILE
+			store: SYM_WORKFLOW_STORE
+			cwd: PATH
+			runner: SYM_TEST_DELAYED_EXIT_SHELL
+		do
+			create cwd.make_current
+			create file.make_open_temporary
+			file.put_string ("---%Ntracker: {kind: memory, active_states: [Todo], terminal_states: [Done]}%N---%NOffline test")
+			file.close
+			create store.make (file.path)
+			check attached store.config as config then
+				across <<False, True>> as raises loop
+					create runner.make_delayed (raises.item)
+					runner.run_workflow_hook ("offline", cwd, config, True)
+					assert ("retry rejected termination", runner.child.termination_attempts = 2 and
+						runner.child.waits_after_rejection = 1)
+					assert ("hook and listeners exited before return", runner.child.waits_after_kill = 2 and
+						runner.child.has_exited and not runner.child.is_running)
+					assert ("still failed", not runner.last_result.is_success and
+						runner.last_result.timed_out = not raises.item)
+				end
+			end
+			file.delete
+		end
+
 	test_completion_reaps_partial_launch
 		local
 			runner: SYM_TEST_PARTIAL_SHELL

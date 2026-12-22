@@ -159,7 +159,7 @@ failures, including native C compiler failures that some Eiffel driver versions 
 their exit code. The `tests` target can also be opened in EiffelStudio and run from the AutoTest
 tool.
 
-The harness currently runs 66 tests. GitHub coverage includes completion comments, configuration
+The harness currently runs 67 tests. GitHub coverage includes completion comments, configuration
 invalidation, fresh ID refreshes, multiple pages, pull-request exclusion, failure and recovery,
 malformed and duplicate records, truncated output, and secret-name retention across adapter
 replacement. Queued CLI outcomes keep those tracker tests independent of GitHub credentials and
@@ -606,7 +606,7 @@ body is the prompt template. Unknown top-level YAML keys are ignored for forward
 | `hooks.before_run` | absent | Runs before each attempt; failure aborts the attempt |
 | `hooks.after_run` | absent | Runs after each attempt; failure emits a structured event and is ignored |
 | `hooks.before_remove` | absent | Runs before terminal cleanup; failure emits a structured event and cleanup continues |
-| `hooks.timeout_ms` | `60000` | Positive timeout shared by all hooks |
+| `hooks.timeout_ms` | `60000` | Positive timeout shared by all hooks. After a timeout, the worker retains the workspace until the hook exits. A failed termination can delay retries and shutdown. |
 | `agent.max_concurrent_agents` | `10` | Positive global cap |
 | `agent.max_turns` | `20` | Positive per-worker session cap |
 | `agent.max_retry_backoff_ms` | `300000` | Positive exponential-backoff cap |
