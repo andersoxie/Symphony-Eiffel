@@ -81,27 +81,8 @@ feature -- Execution
 			-- Keep the trusted workflow directory and this attempt's status local to the hook process.
 		local
 			variables: HASH_TABLE [READABLE_STRING_GENERAL, READABLE_STRING_GENERAL]
-			json: SYM_JSON
-			utf: UTF_CONVERTER
 		do
-			create variables.make (environment.starting_environment.count + 5)
-			across environment.starting_environment as entry loop
-				if not entry.key.is_case_insensitive_equal_general ("SYMPHONY_WORKFLOW_DIR") and then
-					not entry.key.is_case_insensitive_equal_general ("SYMPHONY_WORKFLOW_PATH") and then
-					not entry.key.is_case_insensitive_equal_general ("SYMPHONY_WORKFLOW_SHA256") and then
-					not entry.key.is_case_insensitive_equal_general ("SYMPHONY_REQUIRED_LABELS") and then
-					not entry.key.is_case_insensitive_equal_general ("SYMPHONY_RUN_SUCCEEDED")
-				then
-					variables.force (entry.item, entry.key)
-				end
-			end
-			variables.force (a_config.workflow_path.absolute_path.parent.name, "SYMPHONY_WORKFLOW_DIR")
-			variables.force (a_config.workflow_path.absolute_path.name, "SYMPHONY_WORKFLOW_PATH")
-			variables.force (a_config.workflow_signature, "SYMPHONY_WORKFLOW_SHA256")
-			create json
-			create utf
-			variables.force (utf.utf_8_string_8_to_string_32 (json.string_array (a_config.required_labels).representation),
-				"SYMPHONY_REQUIRED_LABELS")
+			variables := workflow_environment (a_config)
 			if attached a_can_publish as allowed then
 				variables.force ("1", "SYMPHONY_RUN_SUCCEEDED")
 				run_hook_with_environment (a_script, a_cwd, a_config.hook_timeout_ms, variables,
@@ -117,7 +98,45 @@ feature -- Execution
 			result_recorded: last_result /= old last_result
 		end
 
+	run_before_run_hook (a_script: READABLE_STRING_GENERAL; a_cwd: PATH; a_config: SYM_CONFIG; a_permitted: FUNCTION [BOOLEAN])
+			-- Preparation can resume an earlier commit even with RUN_SUCCEEDED=0.
+			-- Deny the launch outright on cancellation, without a cleanup retry.
+		local
+			variables: HASH_TABLE [READABLE_STRING_GENERAL, READABLE_STRING_GENERAL]
+		do
+			variables := workflow_environment (a_config)
+			variables.force ("0", "SYMPHONY_RUN_SUCCEEDED")
+			run_hook_with_environment (a_script, a_cwd, a_config.hook_timeout_ms, variables, Void, a_permitted)
+		ensure
+			result_recorded: last_result /= old last_result
+		end
+
 feature {NONE} -- Hook launch
+
+	workflow_environment (a_config: SYM_CONFIG): HASH_TABLE [READABLE_STRING_GENERAL, READABLE_STRING_GENERAL]
+		local
+			json: SYM_JSON
+			utf: UTF_CONVERTER
+		do
+			create Result.make (environment.starting_environment.count + 5)
+			across environment.starting_environment as entry loop
+				if not entry.key.is_case_insensitive_equal_general ("SYMPHONY_WORKFLOW_DIR") and then
+					not entry.key.is_case_insensitive_equal_general ("SYMPHONY_WORKFLOW_PATH") and then
+					not entry.key.is_case_insensitive_equal_general ("SYMPHONY_WORKFLOW_SHA256") and then
+					not entry.key.is_case_insensitive_equal_general ("SYMPHONY_REQUIRED_LABELS") and then
+					not entry.key.is_case_insensitive_equal_general ("SYMPHONY_RUN_SUCCEEDED")
+				then
+					Result.force (entry.item, entry.key)
+				end
+			end
+			Result.force (a_config.workflow_path.absolute_path.parent.name, "SYMPHONY_WORKFLOW_DIR")
+			Result.force (a_config.workflow_path.absolute_path.name, "SYMPHONY_WORKFLOW_PATH")
+			Result.force (a_config.workflow_signature, "SYMPHONY_WORKFLOW_SHA256")
+			create json
+			create utf
+			Result.force (utf.utf_8_string_8_to_string_32 (json.string_array (a_config.required_labels).representation),
+				"SYMPHONY_REQUIRED_LABELS")
+		end
 
 	run_hook_with_environment (a_script: READABLE_STRING_GENERAL; a_cwd: PATH; a_timeout_ms: INTEGER_64;
 		a_variables: detachable HASH_TABLE [READABLE_STRING_GENERAL, READABLE_STRING_GENERAL];

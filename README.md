@@ -159,7 +159,7 @@ failures, including native C compiler failures that some Eiffel driver versions 
 their exit code. The `tests` target can also be opened in EiffelStudio and run from the AutoTest
 tool.
 
-The harness currently runs 74 tests. GitHub coverage includes completion comments, configuration
+The harness currently runs 75 tests. GitHub coverage includes completion comments, configuration
 invalidation, fresh ID refreshes, multiple pages, pull-request exclusion, failure and recovery,
 malformed and duplicate records, truncated output, and secret-name retention across adapter
 replacement. Queued CLI outcomes keep those tracker tests independent of GitHub credentials and
@@ -628,6 +628,8 @@ and the required labels as a JSON array in `SYMPHONY_REQUIRED_LABELS`.
 `SYMPHONY_RUN_SUCCEEDED` is `1` only when `after_run` starts after a successful, uncancelled
 attempt, the workflow is unchanged, and the refreshed issue is still active and dispatchable
 with the required labels. All other hooks receive `0`.
+A cancellation or graceful stop before `before_run` launches leaves a pending publication
+for a future attempt. The `after_run` cleanup hook still runs with status `0`.
 The value describes the attempt at hook launch. It does not certify the agent's tests.
 
 Each attempt delivers app-server events in order on a separate thread. A slow log

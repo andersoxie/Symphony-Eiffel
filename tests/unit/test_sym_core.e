@@ -156,6 +156,18 @@ feature -- App-server messages
 			assert ("only cleanup ran", attached hook_status as denied and then denied.same_string ("0"))
 		end
 
+	test_cancel_before_pending_recovery
+			-- A cancelled attempt and a graceful stop must both preserve a
+			-- pending journal. A later eligible attempt may consume it once.
+		local
+			runner: SYM_TEST_TIMED_RUNNER
+		do
+			create runner.make
+			run_test_peer (runner, "hook-prepare")
+			assert ("both cleanups and one eligible handoff", attached hook_status as status and then status.same_string ("001"))
+			assert ("eligible attempt recovered", attached runner.outcome as info and then info.is_success)
+		end
+
 	test_stall_during_event_delivery
 			-- A callback takes longer than the peer's three-second timer.
 			-- The child must be stopped before it can touch the workspace.
@@ -252,6 +264,43 @@ feature {NONE} -- Timed app-server fixture
 			end
 		end
 
+	prepare_stopped: BOOLEAN
+
+	revoke_prepare (a_event: SYM_AGENT_EVENT; a_runner: SYM_AGENT_RUNNER; a_stop: BOOLEAN)
+		do
+			if a_event.event.same_string ("workspace_hook_started") and then
+				attached a_event.message as detail and then detail.has_substring ("before_run")
+			then
+				if a_stop then prepare_stopped := True else a_runner.cancel end
+			end
+		end
+
+	check_revoked_preparation (a_issue: SYM_ISSUE; a_workflow: SYM_WORKFLOW; a_config: SYM_CONFIG; a_tracker: SYM_MEMORY_TRACKER)
+		local
+			manager: SYM_WORKSPACE_MANAGER
+			runner: SYM_TEST_TIMED_RUNNER
+			pending, published: RAW_FILE
+		do
+			create manager.make
+			manager.create_for_issue (a_issue.identifier, a_config)
+			check attached manager.workspace as workspace then
+				create pending.make_with_path (workspace.path.extended ("pending"))
+				create published.make_with_path (workspace.path.extended ("published"))
+				pending.open_write
+				pending.close
+				across <<False, True>> as stop loop
+					create runner.make
+					prepare_stopped := False
+					runner.set_stop_check (agent: BOOLEAN do Result := prepare_stopped end)
+					runner.set_event_handler (agent revoke_prepare (?, runner, stop.item))
+					runner.run (a_issue, Void, a_workflow, a_config, create {SYM_TRACKER_GATEWAY}.make (a_tracker))
+					assert ("no recovery on revocation", pending.exists and not published.exists)
+					assert ("cancelled without launch or retry", runner.client = Void and then attached runner.outcome as info and then
+						not info.should_retry and then attached info.error as failure and then failure.code.same_string ("agent_cancelled"))
+				end
+			end
+		end
+
 	diagnostic_count: INTEGER
 
 	diagnostic_has_pid, alive_at_diagnostic, resumed: BOOLEAN
@@ -323,6 +372,13 @@ feature {NONE} -- Timed app-server fixture
 				else
 					hooks.put_string ("printf %"%%s%" %"$SYMPHONY_RUN_SUCCEEDED%" >> status", "after_run")
 				end
+				if a_mode.same_string ("hook-prepare") then
+					if {PLATFORM}.is_windows then
+						hooks.put_string ("if ($env:SYMPHONY_RUN_SUCCEEDED -ne '0') {exit 1}; Move-Item pending published -ErrorAction Stop", "before_run")
+					else
+						hooks.put_string ("[ %"$SYMPHONY_RUN_SUCCEEDED%" = 0 ] && mv pending published", "before_run")
+					end
+				end
 				root.put (hooks, "hooks")
 				workflow_file.open_write
 				workflow_file.put_string ("prompt")
@@ -334,12 +390,19 @@ feature {NONE} -- Timed app-server fixture
 			create issue.make ("test", "TIME-1", "Timed peer", "Todo")
 			create tracker.make
 			tracker.put (issue)
+			if a_mode.same_string ("hook-prepare") then
+				check_revoked_preparation (issue, workflow, config, tracker)
+			end
 			create observer_ready.make_with_path (folder.path.extended (issue.identifier).extended ("observer-ready"))
 			a_runner.set_stall_timer (create {SYM_CODEX_STALL_TIMER}.make (config.stall_timeout_ms))
 			a_runner.run (issue, Void, workflow, config, create {SYM_TRACKER_GATEWAY}.make (tracker))
 			observer_ready := Void
 			create file.make_with_path (folder.path.extended (issue.identifier).extended ("late-write"))
 			resumed := file.exists
+			if a_mode.same_string ("hook-prepare") then
+				create file.make_with_path (folder.path.extended (issue.identifier).extended ("published"))
+				assert ("pending journal recovered", file.exists)
+			end
 			if a_mode.starts_with ("hook-") then
 				create file.make_with_path (folder.path.extended (issue.identifier).extended ("status"))
 				if file.exists then

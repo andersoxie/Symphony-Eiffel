@@ -161,9 +161,9 @@ feature -- Execution
 					if attached workspace as prepared_workspace then
 						if is_cancellation_requested then
 							set_cancelled (a_issue)
-						elseif not workspace_manager.run_before_run (prepared_workspace, a_config) then
+						elseif not workspace_manager.run_before_run (prepared_workspace, a_config, agent publication_permitted) then
 							if attached workspace_manager.error as hook_error then
-								set_failure (hook_error, True, False, a_issue)
+								set_failure (hook_error, not hook_error.code.same_string ("agent_cancelled"), False, a_issue)
 							else
 								create failure.make ("workspace_hook_error", "before_run hook failed")
 								set_failure (failure, True, False, a_issue)
@@ -590,8 +590,7 @@ feature {NONE} -- Cleanup
 
 	publication_permitted: BOOLEAN
 		do
-			Result := not is_cancellation_requested and then
-				not (attached stop_check as stopped and then stopped.item ([]))
+			Result := not is_cancellation_requested
 		end
 
 feature {NONE} -- Synchronized control state
@@ -650,6 +649,9 @@ feature {NONE} -- Synchronized control state
 				Result := cancel_requested
 				control_lock.unlock
 				locked := False
+					-- The scheduler may still be polling when a graceful stop
+					-- arrives. Do not start recovery while waiting for cancel.
+				Result := Result or else (attached stop_check as stopped and then stopped.item ([]))
 			end
 		rescue
 			if locked then control_lock.unlock end

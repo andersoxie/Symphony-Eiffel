@@ -30,6 +30,7 @@ feature {NONE} -- Initialization
 			core.test_handshake_deadline_after_slow_event
 			core.test_stop_before_stall_diagnostic
 			core.test_cancel_before_hook_launch
+			core.test_cancel_before_pending_recovery
 			core.test_stall_during_event_delivery
 			core.test_event_dispatch_backpressure
 			core.test_turn_answer_selection
@@ -110,7 +111,7 @@ feature {NONE} -- Initialization
 			service.test_terminal_cleanup_during_stop
 			service.test_worker_finishes_while_stopped_poll_is_blocked
 
-			io.put_string ("74 Eiffel tests passed.%N")
+			io.put_string ("75 Eiffel tests passed.%N")
 		end
 
 end

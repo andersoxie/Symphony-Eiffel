@@ -154,7 +154,7 @@ feature {NONE} -- Workspace creation
 
 feature -- Hooks
 
-	run_before_run (a_workspace: SYM_WORKSPACE; a_config: SYM_CONFIG): BOOLEAN
+	run_before_run (a_workspace: SYM_WORKSPACE; a_config: SYM_CONFIG; a_permitted: FUNCTION [BOOLEAN]): BOOLEAN
 		require
 			config_valid: a_config.is_valid
 		do
@@ -166,14 +166,19 @@ feature -- Hooks
 				set_error ("workspace_path_escape", "Workspace became a symbolic link or moved outside the configured root")
 			elseif attached a_config.before_run_hook as hook and then not strings.is_blank (hook) then
 				emit_hook_event ("before_run", "started", Void)
-				shell.run_workflow_hook (hook, a_workspace.path, a_config, Void)
+				shell.run_before_run_hook (hook, a_workspace.path, a_config, a_permitted)
 				Result := shell.last_result.is_success and then safety.is_existing_workspace_directory (a_config.workspace_root, a_workspace.path)
-				if not shell.last_result.is_success then
-					set_hook_error ("before_run", shell.last_result)
-				elseif not Result then
-					set_error ("workspace_path_escape", "before_run replaced the workspace with a symbolic link or moved it outside the root")
+				if shell.last_launch_skipped then
+					set_error ("agent_cancelled", "Agent run was cancelled before launching before_run")
+					emit_hook_event ("before_run", "skipped", error)
+				else
+					if not shell.last_result.is_success then
+						set_hook_error ("before_run", shell.last_result)
+					elseif not Result then
+						set_error ("workspace_path_escape", "before_run replaced the workspace with a symbolic link or moved it outside the root")
+					end
+					if attached error as hook_error then emit_hook_event ("before_run", "failed", hook_error) else emit_hook_event ("before_run", "completed", Void) end
 				end
-				if attached error as hook_error then emit_hook_event ("before_run", "failed", hook_error) else emit_hook_event ("before_run", "completed", Void) end
 			end
 		ensure
 			result_matches_error: Result = (error = Void)

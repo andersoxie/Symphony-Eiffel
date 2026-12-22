@@ -7,7 +7,7 @@ class
 inherit
 	SYM_AGENT_RUNNER
 		export
-			{TEST_SYM_CORE} set_stall_timer
+			{TEST_SYM_CORE} set_stall_timer, set_stop_check
 		end
 
 create
