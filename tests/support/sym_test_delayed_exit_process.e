@@ -25,7 +25,7 @@ feature {NONE} -- Initialization
 
 feature -- Process doubles
 
-	termination_attempts, waits_after_kill: INTEGER
+	termination_attempts, waits_after_kill, waits_after_rejection: INTEGER
 
 	launch
 		do
@@ -48,7 +48,9 @@ feature -- Process doubles
 			if force_terminated then
 				waits_after_kill := waits_after_kill + 1
 				has_exited := waits_after_kill >= 2
-			elseif termination_attempts = 0 and then raise_on_failure then
+			elseif termination_attempts > 0 then
+				waits_after_rejection := waits_after_rejection + 1
+			elseif raise_on_failure then
 				(create {DEVELOPER_EXCEPTION}).raise
 			end
 		end

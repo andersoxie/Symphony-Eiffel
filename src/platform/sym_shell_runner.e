@@ -293,9 +293,22 @@ feature {NONE} -- Process cleanup
 			retried: BOOLEAN
 		do
 			if not retried and then a_process.is_running then
-				if not a_process.force_terminated then a_process.terminate_tree end
+				request_termination (a_process, a_log_error)
 				a_process.wait_for_exit_with_timeout (5_000)
 			end
+		rescue
+			if a_log_error then logger.error_last_exception_type ("shell_termination_failed") end
+			retried := True
+			retry
+		end
+
+	request_termination (a_process: PROCESS; a_log_error: BOOLEAN)
+			-- A failed kill can race a natural exit. Poll even if the request
+			-- raised, especially when startup failed before the monitor began.
+		local
+			retried: BOOLEAN
+		do
+			if not retried and then not a_process.force_terminated then a_process.terminate_tree end
 		rescue
 			if a_log_error then logger.error_last_exception_type ("shell_termination_failed") end
 			retried := True

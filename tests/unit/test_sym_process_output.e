@@ -82,9 +82,45 @@ feature -- Completion cleanup
 				create runner.make_delayed (raises.item)
 				runner.run_for_completion ("gh", args, cwd, 100, Void)
 				assert ("retry a rejected kill only", runner.child.termination_attempts = 2)
+				assert ("poll for natural exit even when kill raises", runner.child.waits_after_rejection = 1)
 				assert ("keep ownership after accepted kill", runner.child.waits_after_kill = 2 and then runner.child.has_exited)
 				assert ("late exit does not turn failure into success", not runner.last_result.is_success)
 				assert ("distinguish timeout from exception", runner.last_result.timed_out = not raises.item)
+			end
+		end
+
+	test_completion_reaps_partial_launch
+		local
+			runner: SYM_TEST_PARTIAL_SHELL
+			cwd: PATH
+			executable: STRING_32
+			args: ARRAYED_LIST [READABLE_STRING_GENERAL]
+		do
+			create cwd.make_current
+			create args.make (4)
+			if {PLATFORM}.is_windows then
+				executable := "powershell.exe"
+				args.extend ("-NoProfile")
+				args.extend ("-NonInteractive")
+				args.extend ("-Command")
+				args.extend ("Start-Sleep -Seconds 30")
+			else
+				executable := "/bin/sleep"
+				args.extend ("30")
+			end
+			create runner.make
+			across <<False, True>> as timer_failure loop
+				if timer_failure.item then runner.break_timer end
+					-- Exercise bounded cleanup first so a regression fails before
+					-- entering the publisher's wait for confirmed exit.
+				runner.run (executable, args, cwd, 5_000)
+				assert ("bounded cleanup reaped child and listeners", attached runner.child as first and then
+					first.launched and then first.cleanup_complete)
+				runner.run_for_completion (executable, args, cwd, 5_000, Void)
+				assert ("publisher reaped child and listeners", attached runner.child as second and then
+					second.launched and then second.cleanup_complete)
+				assert ("startup failure reported", not runner.last_result.launched and then
+					runner.last_result.error_output.same_string ("unexpected process launch failure"))
 			end
 		end
 

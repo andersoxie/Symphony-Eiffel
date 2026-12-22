@@ -5,7 +5,7 @@ deferred class
 	SYM_GUARDED_PROCESS
 
 inherit
-	PROCESS_IMP
+	SYM_MONITORED_PROCESS
 		redefine
 			platform_launch
 		end
