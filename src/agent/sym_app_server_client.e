@@ -89,6 +89,15 @@ feature {SYM_AGENT_RUNNER} -- Stall detection
 			transport.set_stall_timer (a_timer)
 		end
 
+	report_stall_after_stop
+			-- The runner has released its stop lock and confirmed child exit.
+		do
+			if attached pending_stall as event and then not has_live_process then
+				pending_stall := Void
+				deliver (event)
+			end
+		end
+
 feature -- Lifecycle
 
 	start_session (a_workspace: SYM_WORKSPACE; a_config: SYM_CONFIG; a_secret_names: ITERABLE [STRING_32])
@@ -100,6 +109,7 @@ feature -- Lifecycle
 		do
 			last_error := Void
 			final_answer := Void
+			pending_stall := Void
 			transport.start (a_config.codex_command, a_workspace.path, a_config.workspace_root, a_secret_names)
 			if attached transport.last_error as e then
 				fail ("startup_failed", e)
@@ -235,7 +245,7 @@ feature {NONE} -- Handshake
 			send_request (request)
 			wait_response (2, a_config.read_timeout_ms)
 			if attached last_error as failure then
-				emit ("startup_failed", failure.message)
+				report_read_error ("startup_failed", failure)
 			elseif attached response as r and then attached json.object (r, "result") as result_object and then
 				attached json.object (result_object, "thread") as thread and then attached json.string (thread, "id") as id and then not id.is_empty
 			then
@@ -314,7 +324,7 @@ feature {NONE} -- Streaming
 				transport.next_message (a_config.turn_timeout_ms)
 				if attached transport.last_error as e then
 					last_error := e
-					emit ("turn_ended_with_error", e.message)
+					report_read_error ("turn_ended_with_error", e)
 					done := True
 				elseif attached transport.last_message as m then
 					method := json.string (m, "method")
@@ -513,6 +523,19 @@ feature {NONE} -- Responses and telemetry
 				Result := n.item
 			elseif attached json.integer_64 (a_usage, a_legacy_key) as n then
 				Result := n.item
+			end
+		end
+
+	pending_stall: detachable SYM_AGENT_EVENT
+
+	report_read_error (a_event: READABLE_STRING_GENERAL; a_error: SYM_ERROR)
+			-- Preserve the time and PID, but do not enter a blocking callback
+			-- while a stalled child could resume writing to the workspace.
+		do
+			if a_error.code.same_string ("codex_stall_timeout") then
+				create pending_stall.make (a_event, transport.process_id, a_error.message)
+			else
+				emit (a_event, a_error.message)
 			end
 		end
 

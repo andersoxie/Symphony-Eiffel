@@ -99,7 +99,40 @@ feature -- App-server messages
 				result_info.is_success and then result_info.turn_count = 1)
 		end
 
+	test_stop_before_stall_diagnostic
+		local
+			runner: SYM_TEST_TIMED_RUNNER
+		do
+			across <<"silent", "silent-start">> as mode loop
+				create runner.make
+				diagnostic_count := 0
+				runner.set_event_handler (agent observe_stall (?, runner))
+				run_test_peer (runner, mode.item)
+				assert ("delivered one diagnostic with original PID", diagnostic_count = 1 and then diagnostic_has_pid)
+				assert ("process stopped before diagnostic", not alive_at_diagnostic and not resumed)
+				assert ("retryable stall without an answer", attached runner.outcome as info and then
+					info.should_retry and then info.final_answer = Void and then attached info.error as failure and then
+					failure.code.same_string ("codex_stall_timeout"))
+			end
+		end
+
 feature {NONE} -- Timed app-server fixture
+
+	diagnostic_count: INTEGER
+
+	diagnostic_has_pid, alive_at_diagnostic, resumed: BOOLEAN
+
+	observe_stall (a_event: SYM_AGENT_EVENT; a_runner: SYM_AGENT_RUNNER)
+		do
+			if (a_event.event.same_string ("turn_ended_with_error") or a_event.event.same_string ("startup_failed"))
+				and then attached a_event.message as detail and then detail.same_string ("codex stall timeout")
+			then
+				diagnostic_count := diagnostic_count + 1
+				diagnostic_has_pid := attached a_event.codex_app_server_pid as pid and then not pid.is_empty
+				alive_at_diagnostic := attached a_runner.client as client and then client.has_live_process
+				execution_environment.sleep (2_000_000_000)
+			end
+		end
 
 	delayed_handshake: BOOLEAN
 
@@ -151,6 +184,8 @@ feature {NONE} -- Timed app-server fixture
 			tracker.put (issue)
 			a_runner.set_stall_timer (create {SYM_CODEX_STALL_TIMER}.make (config.stall_timeout_ms))
 			a_runner.run (issue, Void, workflow, config, create {SYM_TRACKER_GATEWAY}.make (tracker))
+			create file.make_with_path (folder.path.extended (issue.identifier).extended ("late-write"))
+			resumed := file.exists
 			create manager.make
 			manager.remove_for_issue (issue.identifier, config)
 			script.delete
@@ -159,15 +194,21 @@ feature {NONE} -- Timed app-server fixture
 
 	peer_script: STRING_8 = "[
 		set -eu
+		resume_after_stall() {
+		  IFS= read -r -t 3 unexpected || :
+		  : > late-write
+		}
 		while IFS= read -r line; do
 		  case "$line" in
 		    *'"method":"initialize"'*)
 		      echo '{"method":"ready-for-init","params":{}}'
 		      echo '{"id":1,"result":{}}' ;;
 		    *'"method":"thread/start"'*)
+		      if [[ $1 == silent-start ]]; then resume_after_stall; fi
 		      echo '{"id":2,"result":{"thread":{"id":"offline"}}}' ;;
 		    *'"method":"turn/start"'*)
 		      echo '{"id":3,"result":{"turn":{"id":"one"}}}'
+		      if [[ $1 == silent ]]; then resume_after_stall; fi
 		      echo '{"method":"turn/completed","params":{"threadId":"offline","turn":{"id":"one","status":"completed"}}}' ;;
 		  esac
 		done

@@ -27,6 +27,7 @@ feature {NONE} -- Initialization
 			core.test_jsonl_complete_line_limit
 			core.test_stall_timeout_reload
 			core.test_handshake_deadline_after_slow_event
+			core.test_stop_before_stall_diagnostic
 			core.test_turn_answer_selection
 			core.test_rescued_exception_logging
 			core.test_log_json_escaped_unicode
@@ -97,7 +98,7 @@ feature {NONE} -- Initialization
 			service.test_failed_reload_revokes_before_logging
 			service.test_stop_drains_finished_worker_only
 
-			io.put_string ("61 Eiffel tests passed.%N")
+			io.put_string ("62 Eiffel tests passed.%N")
 		end
 
 end

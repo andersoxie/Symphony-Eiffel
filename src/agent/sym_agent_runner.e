@@ -491,6 +491,7 @@ feature {NONE} -- Cleanup
 							stop_client_safely (active_client)
 						end
 					end
+					report_stall_safely (active_client)
 				end
 				run_after_run_safely (a_workspace, a_config)
 				if attached outcome as current_outcome and then current_outcome.is_terminal then
@@ -514,6 +515,17 @@ feature {NONE} -- Cleanup
 					current_outcome.session_id, current_outcome.turn_count,
 					current_outcome.latest_issue)
 			end
+			retry
+		end
+
+	report_stall_safely (a_client: SYM_APP_SERVER_CLIENT)
+			-- A failed observer must not prevent hooks or workspace cleanup.
+		local
+			failed: BOOLEAN
+		do
+			if not failed then a_client.report_stall_after_stop end
+		rescue
+			failed := True
 			retry
 		end
 
