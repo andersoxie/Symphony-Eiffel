@@ -93,20 +93,18 @@ feature -- Service lifecycle
 			if not is_ready then
 				log_current_error ("startup_failed", "Symphony startup validation failed")
 			else
-				startup_terminal_cleanup
+				if not is_stop_requested then startup_terminal_cleanup end
 				next_poll_ms := clock.monotonic_milliseconds
 				from until is_stop_requested loop
 					process_worker_exits (True)
-					process_due_retries
+					if not is_stop_requested then process_due_retries end
 					now_ms := clock.monotonic_milliseconds
 					if now_ms >= next_poll_ms then
-						reload_workflow
-						reconcile_running (True)
-						poll_and_dispatch (True)
+						poll_tick (True)
 						if attached effective_config as config then interval_ms := config.poll_interval_ms else interval_ms := 30_000 end
 						next_poll_ms := clock.monotonic_milliseconds + interval_ms
 					end
-					environment.sleep (100_000_000)
+					if not is_stop_requested then environment.sleep (100_000_000) end
 				end
 				shutdown_workers (True)
 				finish_publications
@@ -131,12 +129,10 @@ feature -- Service lifecycle
 			if not is_ready then
 				log_current_error ("startup_failed", "Symphony validation failed")
 			else
-				startup_terminal_cleanup
-				reload_workflow
-				reconcile_running (False)
-				poll_and_dispatch (False)
+				if not is_stop_requested then startup_terminal_cleanup end
+				poll_tick (False)
 				next_reconciliation_ms := clock.monotonic_milliseconds
-				from until running.is_empty loop
+				from until running.is_empty or else is_stop_requested loop
 					now_ms := clock.monotonic_milliseconds
 					if now_ms >= next_reconciliation_ms then
 						reconcile_running (False)
@@ -144,11 +140,11 @@ feature -- Service lifecycle
 					else
 						process_worker_exits (False)
 					end
-					if not running.is_empty then
+					if not running.is_empty and then not is_stop_requested then
 						environment.sleep (25_000_000)
 					end
 				end
-				release_all_retries
+				shutdown_workers (True)
 				finish_publications
 			end
 		ensure
@@ -242,6 +238,14 @@ feature {NONE} -- Workflow and preflight
 
 feature {NONE} -- Polling and dispatch
 
+	poll_tick (a_schedule_retries: BOOLEAN)
+			-- A stop can arrive during any blocking stage of the poll.
+		do
+			if not is_stop_requested then reload_workflow end
+			if not is_stop_requested then reconcile_running (a_schedule_retries) end
+			if not is_stop_requested then poll_and_dispatch (a_schedule_retries) end
+		end
+
 	poll_and_dispatch (a_schedule_retries: BOOLEAN)
 		local
 			read: SYM_TRACKER_RESULT
@@ -251,9 +255,9 @@ feature {NONE} -- Polling and dispatch
 				read := gateway.fetch_issues_by_states (config.active_states)
 				if attached read.error as tracker_error then
 					logger.warning ("tracker_candidate_fetch_failed", tracker_error.out, Void)
-				else
+				elseif not is_stop_requested then
 					issues := policy.sorted_for_dispatch (read.issues)
-					across issues as issue_cursor until running.count >= config.max_concurrent_agents loop
+					across issues as issue_cursor until running.count >= config.max_concurrent_agents or else is_stop_requested loop
 						if can_dispatch_candidate (issue_cursor.item, config) then
 							dispatch (issue_cursor.item, 0, workflow, config, gateway,
 								a_schedule_retries)
@@ -297,6 +301,8 @@ feature {NONE} -- Polling and dispatch
 				create entry.make (a_issue, active_worker, a_attempt, a_config)
 				running.force (entry, a_issue.id)
 				logger.info ("issue_dispatched", "Started agent worker", context)
+			elseif is_stop_requested then
+				claimed.remove (a_issue.id)
 			elseif a_schedule_retries then
 				schedule_failure_retry (a_issue.id, a_issue.identifier, a_issue.identifier,
 					next_attempt (a_attempt), "failed to spawn agent", a_config)
@@ -308,17 +314,24 @@ feature {NONE} -- Polling and dispatch
 
 	launched_worker (a_issue: SYM_ISSUE; a_attempt: detachable INTEGER_64_REF; a_workflow: SYM_WORKFLOW; a_config: SYM_CONFIG; a_tracker: SYM_TRACKER_GATEWAY): detachable SYM_AGENT_WORKER
 		local
-			failed: BOOLEAN
+			failed, locked: BOOLEAN
 			candidate: SYM_AGENT_WORKER
 		do
 			if not failed then
 				create candidate.make (a_issue, a_attempt, a_workflow, a_config, a_tracker, logger)
-				candidate.launch
-				if candidate.is_last_launch_successful then
-					Result := candidate
+					-- Order the final admission decision and launch with request_stop.
+					-- No tracker, queue or logging operation holds this mutex.
+				stop_lock.lock
+				locked := True
+				if not stop_requested then
+					candidate.launch
+					if candidate.is_last_launch_successful then Result := candidate end
 				end
+				stop_lock.unlock
+				locked := False
 			end
 		rescue
+			if locked then stop_lock.unlock end
 			logger.error_last_exception ("orchestrator_launch_worker_failed")
 			failed := True
 			Result := Void
@@ -467,7 +480,7 @@ feature {NONE} -- Reconciliation
 			entry: SYM_RUNNING_ENTRY
 		do
 			process_worker_exits (a_schedule_retries)
-			if not running.is_empty and attached effective_config as config and attached tracker as gateway then
+			if not running.is_empty and then not is_stop_requested and then attached effective_config as config and then attached tracker as gateway then
 				ids := running_ids
 				read := gateway.fetch_issues_by_ids (ids)
 				if attached read.error as tracker_error then
@@ -549,18 +562,20 @@ feature {NONE} -- Retry queue
 					ids.extend (retry_cursor.key.twin)
 				end
 			end
-			if not ids.is_empty and then not dispatch_blocked_by_reload then
+			if not ids.is_empty and then not dispatch_blocked_by_reload and then not is_stop_requested then
 				-- A retry is a dispatch cycle too: preflight the workflow immediately
 				-- before launching it, rather than waiting for the next poll tick.
 				reload_workflow
 			end
 			if not ids.is_empty and then not dispatch_blocked_by_reload and then attached effective_config as config and attached effective_workflow as workflow and attached tracker as gateway then
-				across ids as id_cursor loop
+				across ids as id_cursor until is_stop_requested loop
 					if retries.has (id_cursor.item) and then has_publication_capacity (id_cursor.item, config) then
 						entry := retries.definite_item (id_cursor.item)
 						retries.remove (id_cursor.item)
 						read := gateway.fetch_issues_by_ids (single_id (id_cursor.item))
-						if attached read.error as tracker_error then
+						if is_stop_requested and then read.error /= Void then
+							claimed.remove (id_cursor.item)
+						elseif attached read.error as tracker_error then
 							schedule_failure_retry (id_cursor.item, entry.identifier, entry.workspace_identifier,
 								entry.attempt + 1, "retry refresh failed: " + tracker_error.out, config)
 						else
@@ -570,7 +585,7 @@ feature {NONE} -- Retry queue
 							elseif config.is_terminal_state (current_issue.state) then
 								cleanup_workspace (entry.workspace_identifier, config)
 								claimed.remove (id_cursor.item)
-							elseif not config.is_active_state (current_issue.state) or else not policy.is_routable (current_issue, config) then
+							elseif is_stop_requested or else not config.is_active_state (current_issue.state) or else not policy.is_routable (current_issue, config) then
 								claimed.remove (id_cursor.item)
 							elseif running.count >= config.max_concurrent_agents or else running_in_state (current_issue.state) >= config.state_limit (current_issue.state) then
 								schedule_failure_retry (id_cursor.item, current_issue.identifier,

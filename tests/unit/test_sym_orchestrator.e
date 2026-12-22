@@ -9,6 +9,29 @@ inherit
 
 feature -- Publication lifecycle
 
+	test_stop_during_tracker_read
+		local
+			file: RAW_FILE
+			service: SYM_TEST_STOP_SERVICE
+		do
+			create file.make_open_temporary
+			file.put_string ("---%Ntracker: {kind: memory, active_states: [open], terminal_states: [closed]}%N---%NOffline test")
+			file.close
+			across <<False, True>> as with_retries loop
+				create service.make (create {SYM_WORKFLOW_STORE}.make (file.path), create {SYM_LOGGER}.make_stdout)
+				assert ("service configured", service.is_ready)
+				if with_retries.item then service.enable_retries end
+				service.run
+				assert ("no worker launched from late fetch", not service.attempted_launch)
+				assert ("no reads after stop", attached service.reader as reader and then
+					not reader.last_issues.is_empty and then
+					(if with_retries.item then reader.retry_reads = 1 and reader.candidate_reads = 0
+					else reader.retry_reads = 0 and reader.candidate_reads = 1 end))
+				assert ("all claims released", service.retrying_count = 0 and service.claims_released)
+			end
+			file.delete
+		end
+
 	test_stop_drains_finished_worker_only
 		local
 			file: RAW_FILE

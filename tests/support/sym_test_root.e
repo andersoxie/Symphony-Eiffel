@@ -97,8 +97,9 @@ feature {NONE} -- Initialization
 			create service
 			service.test_failed_reload_revokes_before_logging
 			service.test_stop_drains_finished_worker_only
+			service.test_stop_during_tracker_read
 
-			io.put_string ("62 Eiffel tests passed.%N")
+			io.put_string ("63 Eiffel tests passed.%N")
 		end
 
 end
