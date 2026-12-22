@@ -7,7 +7,7 @@ class
 inherit
 	SYM_AGENT_WORKER
 		redefine
-			execute, cancel
+			run_attempt, cancel
 		end
 
 create
@@ -28,6 +28,11 @@ feature -- Control
 			report_terminal := a_self_cleaned
 		end
 
+	release_worker
+		do
+			if attached gate as waiting then waiting.post end
+		end
+
 	cancellation_sent: BOOLEAN
 			-- Read and written only by the scheduler.
 
@@ -46,7 +51,7 @@ feature {NONE} -- Worker
 
 	await_shutdown, report_terminal: BOOLEAN
 
-	execute
+	run_attempt
 		do
 			if attached gate as waiting then waiting.wait end
 			if report_terminal then

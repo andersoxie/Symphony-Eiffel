@@ -29,6 +29,11 @@ feature -- Fixture
 
 	cancelled_before_handoff: BOOLEAN
 
+	delay_poll_return
+		do
+			wait_for_late_exit := True
+		end
+
 	request_terminal_cleanup (a_self_cleaned: BOOLEAN)
 		do
 			terminal := True
@@ -41,7 +46,7 @@ feature -- Fixture
 
 feature {NONE} -- One controlled service tick
 
-	terminal, self_cleaned: BOOLEAN
+	terminal, self_cleaned, wait_for_late_exit: BOOLEAN
 
 	cleanup_workspace (a_identifier: READABLE_STRING_GENERAL; a_config: SYM_CONFIG)
 		do
@@ -79,6 +84,7 @@ feature {NONE} -- One controlled service tick
 						if terminal then worker.hold_through_reconciliation (self_cleaned)
 						else worker.hold_until_cancelled end
 					end
+					worker.set_stop_check (agent is_stop_requested)
 					worker.launch
 					check launched: worker.is_last_launch_successful then
 						create entry.make (issue, worker, 0, config)
@@ -94,6 +100,12 @@ feature {NONE} -- One controlled service tick
 				end
 			end
 			request_stop
+			if wait_for_late_exit and then attached {SYM_TEST_EXIT_WORKER} running.definite_item ("late").worker as late then
+					-- The scheduler is still inside the poll. Let the active
+					-- worker return success after request_stop but before shutdown.
+				late.release_worker
+				late.join
+			end
 		end
 
 end

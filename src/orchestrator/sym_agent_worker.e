@@ -254,6 +254,18 @@ feature -- Status snapshots
 
 feature -- Control
 
+	set_stop_check (a_check: FUNCTION [BOOLEAN])
+			-- Bound before launch. The scheduler may still be inside a tracker
+			-- call when the worker finishes, so sample its synchronized flag here.
+		require
+			before_launch: is_launchable
+		do
+			stop_check := a_check
+		end
+
+	finished_after_stop: BOOLEAN
+			-- Read only after join. A later poll must not admit a late answer.
+
 	set_stall_timeout (a_timeout_ms: INTEGER_64)
 		do
 			stall_timer.set_timeout (a_timeout_ms)
@@ -284,7 +296,17 @@ feature -- Control
 
 feature {NONE} -- Thread execution
 
+	stop_check: detachable FUNCTION [BOOLEAN]
+
 	execute
+		do
+			run_attempt
+				-- Order the final outcome with request_stop using the same
+				-- mutex as admission. No clock comparison or polling delay.
+			finished_after_stop := attached stop_check as stopped and then stopped.item ([])
+		end
+
+	run_attempt
 		local
 			new_runner: SYM_AGENT_RUNNER
 			caught: detachable EXCEPTION
@@ -300,6 +322,7 @@ feature {NONE} -- Thread execution
 				locked := False
 				new_runner.set_event_handler (agent receive_event)
 				new_runner.set_stall_timer (stall_timer)
+				new_runner.set_stop_check (stop_check)
 				if cancel_now then new_runner.cancel end
 				new_runner.run (issue, attempt, workflow, config, tracker)
 				state_lock.lock

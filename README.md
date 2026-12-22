@@ -159,7 +159,7 @@ failures, including native C compiler failures that some Eiffel driver versions 
 their exit code. The `tests` target can also be opened in EiffelStudio and run from the AutoTest
 tool.
 
-The harness currently runs 71 tests. GitHub coverage includes completion comments, configuration
+The harness currently runs 72 tests. GitHub coverage includes completion comments, configuration
 invalidation, fresh ID refreshes, multiple pages, pull-request exclusion, failure and recovery,
 malformed and duplicate records, truncated output, and secret-name retention across adapter
 replacement. Queued CLI outcomes keep those tracker tests independent of GitHub credentials and
@@ -479,8 +479,9 @@ already been sent can still complete.
 The scheduler defers another attempt for the same issue until its comment finishes. It also
 defers new dispatches when active workers plus outstanding comments reach twice
 `agent.max_concurrent_agents`. Existing workers continue through reconciliation.
-On a graceful stop the scheduler accepts results from workers that have already exited
-and cancels active workers without publishing their late answers. Both `--once` and
+On a graceful stop the scheduler accepts results finalized before the stop request.
+A worker that finishes later cannot publish an answer, even if a blocked tracker read
+delays cancellation. Hooks already launched may finish. Both `--once` and
 graceful service shutdown wait for accepted comments and file cleanup. Each
 GitHub read and write uses the configured `request_timeout_ms`. If a completion request
 times out, the publisher retains the issue reservation and any comment file until the

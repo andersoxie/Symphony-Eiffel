@@ -106,8 +106,9 @@ feature {NONE} -- Initialization
 			service.test_stop_drains_finished_worker_only
 			service.test_stop_during_tracker_read
 			service.test_terminal_cleanup_during_stop
+			service.test_worker_finishes_while_stopped_poll_is_blocked
 
-			io.put_string ("71 Eiffel tests passed.%N")
+			io.put_string ("72 Eiffel tests passed.%N")
 		end
 
 end

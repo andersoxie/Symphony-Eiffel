@@ -45,7 +45,15 @@ feature -- Result
 
 	is_running: BOOLEAN
 
-feature {SYM_AGENT_WORKER} -- Stall detection
+feature {SYM_AGENT_WORKER} -- Worker controls
+
+	set_stop_check (a_check: detachable FUNCTION [BOOLEAN])
+			-- A graceful stop may precede the scheduler's cancellation callback.
+		require
+			idle: not is_running
+		do
+			stop_check := a_check
+		end
 
 	set_stall_timer (a_timer: SYM_CODEX_STALL_TIMER)
 			-- Owned by the worker for exactly one attempt.
@@ -578,9 +586,12 @@ feature {NONE} -- Cleanup
 			retry
 		end
 
+	stop_check: detachable FUNCTION [BOOLEAN]
+
 	publication_permitted: BOOLEAN
 		do
-			Result := not is_cancellation_requested
+			Result := not is_cancellation_requested and then
+				not (attached stop_check as stopped and then stopped.item ([]))
 		end
 
 feature {NONE} -- Synchronized control state

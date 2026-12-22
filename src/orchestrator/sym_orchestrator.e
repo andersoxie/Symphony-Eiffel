@@ -319,6 +319,7 @@ feature {NONE} -- Polling and dispatch
 		do
 			if not failed then
 				create candidate.make (a_issue, a_attempt, a_workflow, a_config, a_tracker, logger)
+				candidate.set_stop_check (agent is_stop_requested)
 					-- Order the final admission decision and launch with request_stop.
 					-- No tracker, queue or logging operation holds this mutex.
 				stop_lock.lock
@@ -350,7 +351,7 @@ feature {NONE} -- Worker completion
 				if running.has (id_cursor.item) then
 					entry := running.definite_item (id_cursor.item)
 					capture_worker_rate_limits (entry.worker)
-					if entry.worker.join_with_timeout (0) then
+					if entry.worker.join_with_timeout (0) and then not entry.worker.finished_after_stop then
 						handle_worker_exit (id_cursor.item, entry, a_schedule_retries)
 					end
 				end
@@ -650,7 +651,7 @@ feature {NONE} -- Workspace cleanup and shutdown
 	shutdown_workers (a_accept_completions: BOOLEAN)
 			-- A graceful stop may arrive between a successful exit and the
 			-- next scheduler tick. Reap such exits normally, without retries.
-			-- Workers still running at cancellation cannot publish late results.
+			-- Results finalized after request_stop go through cancellation cleanup.
 		local
 			ids, finished: ARRAYED_LIST [STRING_32]
 			entry: SYM_RUNNING_ENTRY
@@ -658,12 +659,14 @@ feature {NONE} -- Workspace cleanup and shutdown
 			shutdown_error: SYM_ERROR
 			joined, warned: BOOLEAN
 		do
-				-- Classify all exits before cancellation, logging or cleanup can
-				-- block and let another worker finish during shutdown.
+				-- A worker that joined during a blocked poll may already have
+				-- crossed the stop boundary. Its own completion check decides.
 			create ids.make (running.count)
 			create finished.make (running.count)
 			across running as cursor loop
-				if a_accept_completions and then cursor.item.worker.join_with_timeout (0) then
+				if a_accept_completions and then cursor.item.worker.join_with_timeout (0) and then
+					not cursor.item.worker.finished_after_stop
+				then
 					finished.extend (cursor.key)
 				else
 					ids.extend (cursor.key)

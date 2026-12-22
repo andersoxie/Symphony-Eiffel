@@ -34,18 +34,23 @@ feature -- Publication lifecycle
 
 	test_stop_drains_finished_worker_only
 		do
-			exercise_stop (False, False)
+			exercise_stop (False, False, False)
 		end
 
 	test_terminal_cleanup_during_stop
 		do
-			exercise_stop (True, False)
-			exercise_stop (True, True)
+			exercise_stop (True, False, False)
+			exercise_stop (True, True, False)
+		end
+
+	test_worker_finishes_while_stopped_poll_is_blocked
+		do
+			exercise_stop (False, False, True)
 		end
 
 feature {NONE} -- Stop fixture
 
-	exercise_stop (a_terminal, a_self_cleaned: BOOLEAN)
+	exercise_stop (a_terminal, a_self_cleaned, a_delay_poll: BOOLEAN)
 		local
 			file: RAW_FILE
 			service: SYM_TEST_ORCHESTRATOR
@@ -59,6 +64,7 @@ feature {NONE} -- Stop fixture
 			create service.make (create {SYM_WORKFLOW_STORE}.make (file.path), logger)
 			assert ("service configured", service.is_ready)
 			if a_terminal then service.request_terminal_cleanup (a_self_cleaned) end
+			if a_delay_poll then service.delay_poll_return end
 			create publisher.make (logger)
 			service.install_publisher (publisher)
 			publisher.launch
