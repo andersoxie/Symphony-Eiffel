@@ -7,7 +7,7 @@ class
 inherit
 	SYM_GUARDED_PROCESS
 		redefine
-			platform_launch
+			acquire_launch_slot, release_launch_slot
 		end
 
 create {SYM_SHELL_RUNNER}
@@ -22,21 +22,27 @@ feature {SYM_SHELL_RUNNER} -- Configuration
 
 feature {NONE} -- Process creation
 
-	platform_launch
+	acquire_launch_slot (a_recheck_after_wait: BOOLEAN): BOOLEAN
 			-- WEL temporarily creates inheritable pipe ends and calls CreateProcess
 			-- with handle inheritance enabled. Serialize that window across all
 			-- workers, hooks and GitHub clients, including closure of the child ends.
 			-- Listener startup, callbacks and exit waits are outside this routine.
-		local
-			locked: BOOLEAN
 		do
-			creation_mutex.lock
-			locked := True
-			Precursor
+			if not a_recheck_after_wait then
+				creation_mutex.lock
+				Result := True
+			elseif creation_mutex.try_lock then
+				Result := True
+			else
+					-- Wait without spinning, then repeat file I/O outside the mutex.
+				creation_mutex.lock
+				creation_mutex.unlock
+			end
+		end
+
+	release_launch_slot
+		do
 			creation_mutex.unlock
-			locked := False
-		rescue
-			if locked then creation_mutex.unlock end
 		end
 
 	creation_mutex: MUTEX

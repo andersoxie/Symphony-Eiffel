@@ -231,7 +231,7 @@ feature {NONE} -- Requests and atomic snapshots
 					-- The issue GET can block while the operator revokes permission.
 				if a_workflow_is_current.item ([]) then
 						-- A Windows launch may queue behind another child. Revalidate
-						-- again after acquiring the slot, before starting the CLI.
+						-- again after any wait, before starting the CLI.
 					runner.run_for_completion ("gh", args, request_directory, request_timeout_ms, a_workflow_is_current)
 					skipped := runner.last_launch_skipped
 					posted := runner.last_result.is_success

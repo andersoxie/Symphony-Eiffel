@@ -9,6 +9,42 @@ inherit
 
 feature -- Tests
 
+	test_slow_comment_check_allows_other_launches
+			-- A blocked file read must not occupy the inheritable-handle window.
+		local
+			entered, resume_check: SEMAPHORE
+			other, publication: WORKER_THREAD
+			probe: SYM_TEST_LAUNCH_PROBE
+			shell: SYM_TEST_COMMENT_SHELL
+			args: ARRAYED_LIST [READABLE_STRING_GENERAL]
+			cwd: PATH
+			finished: BOOLEAN
+			remaining: INTEGER
+		do
+			if {PLATFORM}.is_windows then
+				create entered.make (0)
+				create resume_check.make (0)
+				create shell.make_with_logger ({SYM_LOGGER}.default_logger)
+				create args.make (0)
+				create cwd.make_current
+				create publication.make (agent shell.run_for_completion ("gh", args, cwd, 500,
+					agent blocked_check (entered, resume_check)))
+				create probe.make_probe (Void)
+				create other.make (agent probe.attempt)
+				publication.launch
+				from remaining := 500 until remaining = 0 or else entered.try_wait loop
+					(create {EXECUTION_ENVIRONMENT}).sleep (10_000_000)
+					remaining := remaining - 1
+				end
+				other.launch
+				finished := other.join_with_timeout (2_000)
+				resume_check.post
+				assert ("both threads released", publication.join_with_timeout (5_000) and then other.join_with_timeout (5_000))
+				assert ("unrelated launch reached native setup during the check", remaining > 0 and finished and probe.setup_failed)
+				assert ("denied check skipped launch", shell.last_launch_skipped and not shell.setup_attempted)
+			end
+		end
+
 	test_revoked_comment_waiting_for_launch
 			-- A publisher can pass its final issue check, then wait inside
 			-- platform_launch while another child owns the creation mutex.
@@ -85,6 +121,13 @@ feature -- Tests
 		end
 
 feature {NONE} -- Synchronization
+
+	blocked_check (a_entered, a_release: SEMAPHORE): BOOLEAN
+		do
+			a_entered.post
+			a_release.wait
+			Result := False
+		end
 
 	waited_for_setup: BOOLEAN
 

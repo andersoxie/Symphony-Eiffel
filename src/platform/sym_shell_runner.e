@@ -196,7 +196,7 @@ feature {NONE} -- Process execution
 				process.redirect_error_to_agent (agent capture.append_error)
 				if attached a_guard as guard then
 					if attached {SYM_GUARDED_PROCESS} process as guarded then
-						guarded.set_launch_guard (guard)
+						guarded.set_launch_preflight (guard)
 						guarded.launch
 						last_launch_skipped := guarded.launch_skipped
 					else
