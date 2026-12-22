@@ -476,9 +476,8 @@ feature {NONE} -- Expression evaluation
 					else
 						name := a_path.substring (start, position - 1)
 						if attached {JSON_OBJECT} current_value as object_value then
-							if object_value.has_key (name) then
-								current_value := object_value.item (name)
-							else
+							current_value := member_named (object_value, name)
+							if current_value = Void then
 								set_error ("template_render_error", "Unknown variable: " + a_path.substring (1, position - 1))
 							end
 						else
@@ -513,6 +512,20 @@ feature {NONE} -- Expression evaluation
 			end
 			if error = Void then
 				Result := current_value
+			end
+		end
+
+	member_named (a_object: JSON_OBJECT; a_name: STRING_32): detachable JSON_VALUE
+			-- JSON_STRING hashes the encoded bytes. Try literal UTF-8 first,
+			-- then compare escaped keys by scalar value without rewriting native_ref.
+		do
+			Result := a_object.item ({SYM_JSON}.encoded_string (a_name))
+			if Result = Void then
+				across a_object as field until Result /= Void loop
+					if field.key.item.has ('\') and then {SYM_JSON}.decoded_string (field.key).same_string (a_name) then
+						Result := field.item
+					end
+				end
 			end
 		end
 
