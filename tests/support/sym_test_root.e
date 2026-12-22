@@ -25,6 +25,7 @@ feature {NONE} -- Initialization
 			core.test_workspace_key_collision_resistance
 			core.test_reset_incomplete_workspace_with_read_only_git_object
 			core.test_jsonl_complete_line_limit
+			core.test_drain_messages_on_exit
 			core.test_stall_timeout_reload
 			core.test_handshake_deadline_after_slow_event
 			core.test_stop_before_stall_diagnostic
@@ -109,7 +110,7 @@ feature {NONE} -- Initialization
 			service.test_terminal_cleanup_during_stop
 			service.test_worker_finishes_while_stopped_poll_is_blocked
 
-			io.put_string ("73 Eiffel tests passed.%N")
+			io.put_string ("74 Eiffel tests passed.%N")
 		end
 
 end

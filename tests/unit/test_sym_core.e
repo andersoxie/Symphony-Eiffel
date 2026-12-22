@@ -52,6 +52,32 @@ feature -- App-server messages
 			assert ("oversized line not queued", inbox.next_line = Void)
 		end
 
+	test_drain_messages_on_exit
+		local
+			transport: SYM_TEST_BUFFERED_TRANSPORT
+		do
+			create transport.make
+			transport.set_exit_output ("{%"method%":%"item/completed%"}%N{%"method%":%"turn/completed%"}%N")
+			across <<"item/completed", "turn/completed">> as expected loop
+				transport.next_message (5_000)
+				assert ("last notifications in order", attached transport.last_message as message and then
+					attached json.string (message, "method") as name and then name.same_string_general (expected.item))
+			end
+			transport.next_message (5_000)
+			assert ("exit only after draining", attached transport.last_error as failure and then
+				failure.code.same_string ("codex_process_exit") and then transport.last_message = Void)
+
+			create transport.make
+			transport.set_exit_output ("{%"id%":1,%"result%":{}}%N")
+			transport.next_message_with_absolute_timeout (5_000)
+			assert ("request reply preserved", transport.last_message /= Void and transport.last_error = Void)
+			transport.queue_reply
+			transport.request_cancel
+			transport.next_message (5_000)
+			assert ("cancellation still takes precedence", attached transport.last_error as cancelled and then
+				cancelled.code.same_string ("agent_cancelled") and then transport.last_message = Void)
+		end
+
 	test_stall_timeout_reload
 		local
 			timer: SYM_CODEX_STALL_TIMER

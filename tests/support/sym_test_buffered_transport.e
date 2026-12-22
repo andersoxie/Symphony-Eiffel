@@ -7,7 +7,9 @@ class
 inherit
 	SYM_CODEX_TRANSPORT
 		export
-			{TEST_SYM_CORE} set_stall_timer, begin_activity_window, record_activity
+			{TEST_SYM_CORE} set_stall_timer, begin_activity_window, record_activity, request_cancel
+		redefine
+			is_running
 		end
 
 create
@@ -15,9 +17,28 @@ create
 
 feature -- Fixture
 
+	set_exit_output (a_output: STRING_8)
+			-- Simulate the last listener callback just before the monitor reports exit.
+		do
+			exit_output := a_output
+		end
+
+	is_running: BOOLEAN
+		do
+			if attached exit_output as output then
+				exit_output := Void
+				inbox.append_stdout (output)
+			end
+			Result := Precursor
+		end
+
 	queue_reply
 		do
 			inbox.append_stdout ("{%"id%":1,%"result%":{}}%N")
 		end
+
+feature {NONE} -- Pending callback
+
+	exit_output: detachable STRING_8
 
 end

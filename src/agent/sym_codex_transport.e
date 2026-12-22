@@ -343,15 +343,21 @@ feature {NONE} -- Message wait implementation
 		local
 			line: detachable TUPLE [text: STRING_8; received_ms: INTEGER_64]
 			started_at, deadline_base, now: INTEGER_64
-			done: BOOLEAN
+			done, exited: BOOLEAN
 		do
 			last_error := Void
 			last_message := Void
 			started_at := clock.monotonic_milliseconds
 			deadline_base := inbox.activity_milliseconds
 			from until done loop
-				now := clock.monotonic_milliseconds
 				line := inbox.next_record
+				exited := line = Void and then not is_running
+				if exited then
+						-- Exit is published after the listeners drain. A callback may
+						-- have queued a final record since our first empty read.
+					line := inbox.next_record
+				end
+				now := clock.monotonic_milliseconds
 					-- A blocked log sink can delay consumption of an on-time reply.
 				if not launch_allowed then
 					create last_error.make ("agent_cancelled", "Agent run was cancelled")
@@ -378,7 +384,7 @@ feature {NONE} -- Message wait implementation
 					elseif inbox.has_overflowed then
 						create last_error.make ("codex_line_too_large", "App-server output exceeded the 10 MiB line limit")
 						done := True
-					elseif not is_running then
+					elseif exited then
 						create last_error.make ("codex_process_exit", "App-server exited while awaiting a message")
 						done := True
 					else
