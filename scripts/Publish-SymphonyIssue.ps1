@@ -236,7 +236,6 @@ function Publish-PendingCommit {
     # The push may have outlasted the PR. Discover a concurrent creation too.
     $open = Get-OpenPullRequest
     if ($open) {
-        Assert-PublishedTip $commit
         $url = $open.url
     } else {
         Write-PublicationFile $bodyFile $pending.body
@@ -254,6 +253,9 @@ function Publish-PendingCommit {
     if ($url -notmatch '^https://github\.com/andersoxie/Symphony-Eiffel/pull/[0-9]+$') {
         throw 'No pull request URL returned.'
     }
+    # PR creation and branch changes are separate GitHub operations. Do not
+    # consume the journal if the tip moved while the request was in flight.
+    Assert-PublishedTip $commit
     Write-PublicationFile $resultFile $url
     [IO.File]::Delete($pendingFile)
     Write-Output $url

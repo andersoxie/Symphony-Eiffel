@@ -23,7 +23,9 @@ function gh {
     switch ($operation) {
         'pr list' {
             if ($env:CHANGE -eq 'close') { $env:CHANGE = 'closed' }
-            if ($env:CHANGE -eq 'close-pr') {
+            if (Test-Path -LiteralPath 'opened') {
+                '[{"state":"OPEN","url":"https://github.com/andersoxie/Symphony-Eiffel/pull/999","headRepositoryOwner":{"login":"andersoxie"}}]'
+            } elseif ($env:CHANGE -eq 'close-pr') {
                 $state = if (git -C "$PSScriptRoot/origin" branch --list codex/issue-37) { 'CLOSED' } else { 'OPEN' }
                 '[{"state":"' + $state + '","url":"https://github.com/andersoxie/Symphony-Eiffel/pull/42","headRepositoryOwner":{"login":"andersoxie"}}]'
             } else {
@@ -47,7 +49,13 @@ function gh {
                 '{"number":37,"state":"OPEN","labels":[{"name":"symphony"}]}'
             }
         }
-        'pr create' { 'https://github.com/andersoxie/Symphony-Eiffel/pull/999' }
+        'pr create' {
+            if ($env:CHANGE -eq 'move-creating') {
+                git -C "$PSScriptRoot/origin" update-ref refs/heads/codex/issue-37 HEAD
+                Set-Content -LiteralPath opened -Value 999
+            }
+            'https://github.com/andersoxie/Symphony-Eiffel/pull/999'
+        }
         default { throw "Unexpected gh operation $operation" }
     }
 }
@@ -282,6 +290,21 @@ class PublisherTest(unittest.TestCase):
         self.handoff("Prepare")
         self.assertEqual(self.git("rev-parse", BRANCH, cwd=self.origin), self.git("rev-parse", "HEAD"))
         self.assertEqual(self.calls.read_text().splitlines().count("pr create"), 1)
+        self.assertFalse(self.journal.exists())
+
+    def test_remote_tip_changed_during_pr_creation(self):
+        (self.checkout / "note").write_bytes(b"selected\n")
+        self.request("note")
+        self.env["CHANGE"] = "move-creating"
+        self.handoff("Publish", "remote branch changed")
+        self.assertTrue(self.journal.exists())
+        self.assertFalse((self.metadata / "symphony-pr-url").exists())
+        self.assertFalse((self.metadata / "symphony-pr-body.md").exists())
+        del self.env["CHANGE"]
+        self.handoff("Prepare")
+        self.assertEqual(self.git("rev-parse", BRANCH, cwd=self.origin), self.git("rev-parse", "HEAD"))
+        self.assertEqual(self.calls.read_text().splitlines().count("pr create"), 1)
+        self.assertTrue((self.metadata / "symphony-pr-url").read_text().endswith("/999"))
         self.assertFalse(self.journal.exists())
 
     def test_existing_pr_closed_during_push(self):
