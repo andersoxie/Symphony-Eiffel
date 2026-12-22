@@ -29,6 +29,11 @@ feature -- Fixture
 
 	cancelled_before_handoff: BOOLEAN
 
+	delay_finished_exit
+		do
+			wait_for_snapshot := True
+		end
+
 	delay_poll_return
 		do
 			wait_for_late_exit := True
@@ -46,7 +51,9 @@ feature -- Fixture
 
 feature {NONE} -- One controlled service tick
 
-	terminal, self_cleaned, wait_for_late_exit: BOOLEAN
+	terminal, self_cleaned, wait_for_late_exit, wait_for_snapshot: BOOLEAN
+
+	late_worker: detachable SYM_TEST_EXIT_WORKER
 
 	cleanup_workspace (a_identifier: READABLE_STRING_GENERAL; a_config: SYM_CONFIG)
 		do
@@ -58,7 +65,7 @@ feature {NONE} -- One controlled service tick
 
 	handle_worker_exit (a_id: STRING_32; a_entry: SYM_RUNNING_ENTRY; a_schedule_retries: BOOLEAN)
 		do
-			cancelled_before_handoff := attached {SYM_TEST_EXIT_WORKER} running.definite_item ("late").worker as late and then
+			cancelled_before_handoff := attached late_worker as late and then
 				late.cancellation_sent
 			Precursor (a_id, a_entry, a_schedule_retries)
 		end
@@ -81,8 +88,11 @@ feature {NONE} -- One controlled service tick
 					create issue.make (id.item, id.item, "Test", "open")
 					create worker.make (issue, Void, workflow, config, gateway, logger)
 					if id.item.same_string ("late") then
+						late_worker := worker
 						if terminal then worker.hold_through_reconciliation (self_cleaned)
 						else worker.hold_until_cancelled end
+					elseif wait_for_snapshot then
+						worker.hold_after_snapshot
 					end
 					worker.set_stop_check (agent is_stop_requested)
 					worker.launch
@@ -96,7 +106,9 @@ feature {NONE} -- One controlled service tick
 							worker.cancel
 						end
 					end
-					if id.item.same_string ("finished") then worker.join end
+					if id.item.same_string ("finished") then
+						if wait_for_snapshot then worker.wait_for_snapshot else worker.join end
+					end
 				end
 			end
 			request_stop

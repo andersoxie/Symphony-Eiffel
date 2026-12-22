@@ -364,14 +364,8 @@ feature {NONE} -- Worker completion
 			context: SYM_LOG_CONTEXT
 			message: STRING_32
 		do
-			capture_worker_rate_limits (a_entry.worker)
+			account_worker (a_entry.worker)
 			running.remove (a_issue_id)
-			input_tokens := input_tokens + a_entry.worker.input_tokens
-			output_tokens := output_tokens + a_entry.worker.output_tokens
-			total_tokens := total_tokens + a_entry.worker.total_tokens
-			if clock.monotonic_milliseconds > a_entry.worker.started_at_ms then
-				ended_runtime_ms := ended_runtime_ms + clock.monotonic_milliseconds - a_entry.worker.started_at_ms
-			end
 			worker_outcome := a_entry.worker.outcome_snapshot
 			create context.make_with_values (a_issue_id, a_entry.issue.identifier, a_entry.worker.current_session_id)
 				-- The worker owns the deadline. Preserve a terminal or routing stop
@@ -428,6 +422,20 @@ feature {NONE} -- Worker completion
 					claimed.remove (a_issue_id)
 				end
 				logger.error ("worker_outcome_missing", message, context)
+			end
+		end
+
+	account_worker (a_worker: SYM_AGENT_WORKER)
+			-- Count each joined attempt exactly once, including cancelled attempts.
+		require
+			worker_finished: a_worker.terminated
+		do
+			capture_worker_rate_limits (a_worker)
+			input_tokens := input_tokens + a_worker.input_tokens
+			output_tokens := output_tokens + a_worker.output_tokens
+			total_tokens := total_tokens + a_worker.total_tokens
+			if clock.monotonic_milliseconds > a_worker.started_at_ms then
+				ended_runtime_ms := ended_runtime_ms + clock.monotonic_milliseconds - a_worker.started_at_ms
 			end
 		end
 
@@ -697,18 +705,18 @@ feature {NONE} -- Workspace cleanup and shutdown
 						entry.worker.cancel
 						joined := entry.worker.join_with_timeout (shutdown_join_timeout_ms)
 					end
-					if entry.forced_terminal then
-						cleanup_forced_terminal (entry, entry.worker.outcome_snapshot)
+						-- A finalized result can precede thread termination. The
+						-- initial zero-time join only decides which workers to cancel.
+					if a_accept_completions and then not entry.worker.finished_after_stop then
+						handle_worker_exit (id_cursor.item, entry, False)
+					else
+						if entry.forced_terminal then
+							cleanup_forced_terminal (entry, entry.worker.outcome_snapshot)
+						end
+						account_worker (entry.worker)
+						running.remove (id_cursor.item)
+						claimed.remove (id_cursor.item)
 					end
-					capture_worker_rate_limits (entry.worker)
-					input_tokens := input_tokens + entry.worker.input_tokens
-					output_tokens := output_tokens + entry.worker.output_tokens
-					total_tokens := total_tokens + entry.worker.total_tokens
-					if clock.monotonic_milliseconds > entry.worker.started_at_ms then
-						ended_runtime_ms := ended_runtime_ms + clock.monotonic_milliseconds - entry.worker.started_at_ms
-					end
-					running.remove (id_cursor.item)
-					claimed.remove (id_cursor.item)
 				end
 			end
 			release_all_retries

@@ -34,23 +34,28 @@ feature -- Publication lifecycle
 
 	test_stop_drains_finished_worker_only
 		do
-			exercise_stop (False, False, False)
+			exercise_stop (False, False, False, False)
+		end
+
+	test_stop_after_snapshot_before_join
+		do
+			exercise_stop (False, False, False, True)
 		end
 
 	test_terminal_cleanup_during_stop
 		do
-			exercise_stop (True, False, False)
-			exercise_stop (True, True, False)
+			exercise_stop (True, False, False, False)
+			exercise_stop (True, True, False, False)
 		end
 
 	test_worker_finishes_while_stopped_poll_is_blocked
 		do
-			exercise_stop (False, False, True)
+			exercise_stop (False, False, True, False)
 		end
 
 feature {NONE} -- Stop fixture
 
-	exercise_stop (a_terminal, a_self_cleaned, a_delay_poll: BOOLEAN)
+	exercise_stop (a_terminal, a_self_cleaned, a_delay_poll, a_delay_exit: BOOLEAN)
 		local
 			file: RAW_FILE
 			service: SYM_TEST_ORCHESTRATOR
@@ -65,15 +70,17 @@ feature {NONE} -- Stop fixture
 			assert ("service configured", service.is_ready)
 			if a_terminal then service.request_terminal_cleanup (a_self_cleaned) end
 			if a_delay_poll then service.delay_poll_return end
+			if a_delay_exit then service.delay_finished_exit end
 			create publisher.make (logger)
 			service.install_publisher (publisher)
 			publisher.launch
 			assert ("publisher launched", publisher.is_last_launch_successful)
 			service.run
-			assert ("cancel active workers before processing exits", service.cancelled_before_handoff)
 			assert ("publisher drained and joined", publisher.terminated)
 			assert ("only pre-stop result delivered", publisher.delivery_count = 1 and then
 				attached publisher.last_answer as answer and then answer.same_string ("finished"))
+			assert ("cancel active workers before processing exits", service.cancelled_before_handoff)
+			assert ("both workers accounted once", service.input_tokens = 6 and service.output_tokens = 4 and service.total_tokens = 10)
 			if a_terminal and then not a_self_cleaned then
 				assert ("original workspace cleaned once after join while claimed",
 					service.cleanup_count = 1 and service.cleaned_after_join)
