@@ -130,7 +130,87 @@ feature -- App-server messages
 			assert ("only cleanup ran", attached hook_status as denied and then denied.same_string ("0"))
 		end
 
+	test_stall_during_event_delivery
+			-- A callback takes longer than the peer's three-second timer.
+			-- The child must be stopped before it can touch the workspace.
+		local
+			runner: SYM_TEST_TIMED_RUNNER
+			events: ARRAYED_LIST [STRING_32]
+		do
+			across <<"busy-init", "busy-session", "busy-message", "turn-timeout">> as mode loop
+				create runner.make
+				create events.make (4)
+				callback_delayed := False
+				runner.set_event_handler (agent observe_busy_peer (?, runner, mode.item, events))
+				run_test_peer (runner, mode.item)
+				assert ("observer blocked, no late write: " + mode.item, callback_delayed and not resumed)
+				assert ("timeout, no handoff: " + mode.item, attached runner.outcome as info and then
+					info.should_retry and then info.final_answer = Void and then attached info.error as failure and then
+					failure.code.same_string (if mode.item.same_string ("turn-timeout") then "codex_timeout" else "codex_stall_timeout" end))
+				assert ("startup notification delivered", events.first.same_string ("notification"))
+				if not mode.item.same_string ("busy-init") then
+					assert ("events drained in order", events.count = (if mode.item.same_string ("busy-message") then 4 else 3 end)
+						and then events [2].same_string ("session_started") and then events.last.same_string ("turn_ended_with_error"))
+					assert ("read error delivered only after exit", not alive_at_diagnostic)
+				end
+			end
+		end
+
+	test_event_dispatch_backpressure
+			-- Stop reading on saturation, retain the first rejected event
+			-- and drain the queue despite one observer exception.
+		local
+			runner: SYM_TEST_TIMED_RUNNER
+		do
+			create runner.make
+			progress_count := 0
+			progress_ordered := True
+			runner.set_event_handler (agent observe_backlog)
+			run_test_peer (runner, "backlog")
+			assert ("backlog causes retry", attached runner.outcome as info and then info.should_retry and then
+				attached info.error as failure and then failure.code.same_string ("codex_event_backlog"))
+			assert ("bounded drain, in order", progress_ordered and then progress_count = {SYM_AGENT_EVENT_DISPATCHER}.capacity + 1)
+			assert ("no late workspace write", not resumed)
+		end
+
 feature {NONE} -- Timed app-server fixture
+
+	callback_delayed, progress_ordered: BOOLEAN
+
+	progress_count: INTEGER
+
+	observer_ready: detachable RAW_FILE
+
+	observe_backlog (a_event: SYM_AGENT_EVENT)
+		do
+			if a_event.event.same_string ("session_started") and then attached observer_ready as marker then
+				marker.open_write
+				marker.close
+				execution_environment.sleep (3_500_000_000)
+			elseif attached a_event.message as method and then method.is_integer then
+				progress_count := progress_count + 1
+				progress_ordered := progress_ordered and then method.to_integer = progress_count
+				if progress_count = 1 then
+					(create {DEVELOPER_EXCEPTION}).raise
+				end
+			end
+		end
+
+	observe_busy_peer (a_event: SYM_AGENT_EVENT; a_runner: SYM_AGENT_RUNNER; a_mode: STRING_8; a_events: ARRAYED_LIST [STRING_32])
+		do
+			a_events.extend (a_event.event)
+			if a_event.event.same_string ("turn_ended_with_error") then
+				alive_at_diagnostic := attached a_runner.client as client and then client.has_live_process
+			end
+			if (a_mode.same_string ("busy-init") and a_event.event.same_string ("notification")) or else
+				(a_mode.same_string ("busy-session") and a_event.event.same_string ("session_started")) or else
+				(a_mode.same_string ("busy-message") and then attached a_event.message as method and then method.same_string ("heartbeat")) or else
+				(a_mode.same_string ("turn-timeout") and a_event.event.same_string ("turn_ended_with_error"))
+			then
+				callback_delayed := True
+				execution_environment.sleep (3_500_000_000)
+			end
+		end
 
 	hook_status: detachable STRING_8
 
@@ -202,7 +282,7 @@ feature {NONE} -- Timed app-server fixture
 			create codex.make_empty
 			codex.put_string ("bash ../peer.sh " + a_mode, "command")
 			codex.put_integer (1_500, "stall_timeout_ms")
-			codex.put_integer (8_000, "turn_timeout_ms")
+			codex.put_integer (if a_mode.same_string ("turn-timeout") then 900 else 8_000 end, "turn_timeout_ms")
 			root.put (codex, "codex")
 			create settings.make_empty
 			settings.put_integer (1, "max_turns")
@@ -228,8 +308,10 @@ feature {NONE} -- Timed app-server fixture
 			create issue.make ("test", "TIME-1", "Timed peer", "Todo")
 			create tracker.make
 			tracker.put (issue)
+			create observer_ready.make_with_path (folder.path.extended (issue.identifier).extended ("observer-ready"))
 			a_runner.set_stall_timer (create {SYM_CODEX_STALL_TIMER}.make (config.stall_timeout_ms))
 			a_runner.run (issue, Void, workflow, config, create {SYM_TRACKER_GATEWAY}.make (tracker))
+			observer_ready := Void
 			create file.make_with_path (folder.path.extended (issue.identifier).extended ("late-write"))
 			resumed := file.exists
 			if a_mode.starts_with ("hook-") then
@@ -258,13 +340,19 @@ feature {NONE} -- Timed app-server fixture
 		  case "$line" in
 		    *'"method":"initialize"'*)
 		      echo '{"method":"ready-for-init","params":{}}'
+		      if [[ $1 == busy-init ]]; then resume_after_stall; fi
 		      echo '{"id":1,"result":{}}' ;;
 		    *'"method":"thread/start"'*)
 		      if [[ $1 == silent-start ]]; then resume_after_stall; fi
 		      echo '{"id":2,"result":{"thread":{"id":"offline"}}}' ;;
 		    *'"method":"turn/start"'*)
 		      echo '{"id":3,"result":{"turn":{"id":"one"}}}'
-		      if [[ $1 == silent ]]; then resume_after_stall; fi
+		      if [[ $1 == busy-message ]]; then echo '{"method":"heartbeat","params":{}}'; fi
+		      if [[ $1 == backlog ]]; then
+		        while [[ ! -f observer-ready ]]; do sleep .01; done
+		        for i in {1..1200}; do echo '{"method":"'"$i"'","params":{}}'; done
+		      fi
+		      if [[ $1 == silent || $1 == busy-* || $1 == turn-timeout || $1 == backlog ]]; then resume_after_stall; fi
 		      echo '{"method":"turn/completed","params":{"threadId":"offline","turn":{"id":"one","status":"completed"}}}' ;;
 		  esac
 		done

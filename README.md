@@ -159,7 +159,7 @@ failures, including native C compiler failures that some Eiffel driver versions 
 their exit code. The `tests` target can also be opened in EiffelStudio and run from the AutoTest
 tool.
 
-The harness currently runs 68 tests. GitHub coverage includes completion comments, configuration
+The harness currently runs 70 tests. GitHub coverage includes completion comments, configuration
 invalidation, fresh ID refreshes, multiple pages, pull-request exclusion, failure and recovery,
 malformed and duplicate records, truncated output, and secret-name retention across adapter
 replacement. Queued CLI outcomes keep those tracker tests independent of GitHub credentials and
@@ -628,6 +628,12 @@ and the required labels as a JSON array in `SYMPHONY_REQUIRED_LABELS`.
 attempt, the workflow is unchanged, and the refreshed issue is still active and dispatchable
 with the required labels. All other hooks receive `0`.
 The value describes the attempt at hook launch. It does not certify the agent's tests.
+
+Each attempt delivers app-server events in order on a separate thread. A slow log
+destination cannot block protocol reads. If 1,024 events are waiting and another
+arrives, the worker stops the child and reports a retryable `codex_event_backlog`
+failure. The worker drains events before running hooks or releasing the workspace,
+so a blocked destination can still delay shutdown.
 
 ### Prompt syntax
 

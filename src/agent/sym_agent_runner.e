@@ -180,6 +180,7 @@ feature -- Execution
 								if is_cancellation_requested then
 									set_cancelled (a_issue)
 								else
+									new_client.start_event_delivery (logger)
 									new_client.start_session (prepared_workspace, a_config, secret_names)
 									if attached new_client.last_error as startup_error then
 										set_client_failure (startup_error, a_issue)
@@ -491,7 +492,7 @@ feature {NONE} -- Cleanup
 							stop_client_safely (active_client)
 						end
 					end
-					report_stall_safely (active_client)
+					finish_event_delivery_safely (active_client)
 				end
 				run_after_run_safely (a_workspace, a_config)
 				if attached outcome as current_outcome and then current_outcome.is_terminal then
@@ -518,12 +519,12 @@ feature {NONE} -- Cleanup
 			retry
 		end
 
-	report_stall_safely (a_client: SYM_APP_SERVER_CLIENT)
+	finish_event_delivery_safely (a_client: SYM_APP_SERVER_CLIENT)
 			-- A failed observer must not prevent hooks or workspace cleanup.
 		local
 			failed: BOOLEAN
 		do
-			if not failed then a_client.report_stall_after_stop end
+			if not failed then a_client.finish_event_delivery end
 		rescue
 			failed := True
 			retry

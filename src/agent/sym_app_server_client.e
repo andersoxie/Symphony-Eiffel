@@ -89,11 +89,34 @@ feature {SYM_AGENT_RUNNER} -- Stall detection
 			transport.set_stall_timer (a_timer)
 		end
 
-	report_stall_after_stop
-			-- The runner has released its stop lock and confirmed child exit.
+	start_event_delivery (a_logger: SYM_LOGGER)
+			-- Start the observer before creating a child. A failed launch
+			-- must never fall back to blocking inline protocol callbacks.
+		local
+			observer: SYM_AGENT_EVENT_DISPATCHER
 		do
-			if attached pending_stall as event and then not has_live_process then
-				pending_stall := Void
+			create observer.make (a_logger)
+			observer.launch
+			if not observer.is_last_launch_successful then
+				(create {DEVELOPER_EXCEPTION}).raise
+			end
+			dispatcher := observer
+		end
+
+	finish_event_delivery
+			-- The runner has confirmed exit and released its stop lock.
+			-- Drain in order before workspace hooks can use the same observer.
+		do
+			if attached dispatcher as observer then
+				observer.finish
+				dispatcher := Void
+				if attached overflow_event as rejected then
+					overflow_event := Void
+					observer.notify (rejected.handler, rejected.event)
+				end
+			end
+			if attached pending_read_error as event and then not has_live_process then
+				pending_read_error := Void
 				deliver (event)
 			end
 		end
@@ -109,7 +132,7 @@ feature -- Lifecycle
 		do
 			last_error := Void
 			final_answer := Void
-			pending_stall := Void
+			pending_read_error := Void
 			transport.start (a_config.codex_command, a_workspace.path, a_config.workspace_root, a_secret_names)
 			if attached transport.last_error as e then
 				fail ("startup_failed", e)
@@ -198,7 +221,7 @@ feature -- Turns
 				if last_error = Void then
 					turn_count := turn_count + 1
 					emit ("session_started", session_id)
-					stream_turn (a_config)
+					if last_error = Void then stream_turn (a_config) end
 				end
 			end
 		ensure
@@ -532,14 +555,18 @@ feature {NONE} -- Responses and telemetry
 			end
 		end
 
-	pending_stall: detachable SYM_AGENT_EVENT
+	dispatcher: detachable SYM_AGENT_EVENT_DISPATCHER
+
+	overflow_event: detachable TUPLE [handler: PROCEDURE [SYM_AGENT_EVENT]; event: SYM_AGENT_EVENT]
+
+	pending_read_error: detachable SYM_AGENT_EVENT
 
 	report_read_error (a_event: READABLE_STRING_GENERAL; a_error: SYM_ERROR)
 			-- Preserve the time and PID, but do not enter a blocking callback
 			-- while a stalled child could resume writing to the workspace.
 		do
-			if a_error.code.same_string ("codex_stall_timeout") then
-				create pending_stall.make (a_event, transport.process_id, a_error.message)
+			if dispatcher /= Void or else a_error.code.same_string ("codex_stall_timeout") then
+				create pending_read_error.make (a_event, transport.process_id, a_error.message)
 			else
 				emit (a_event, a_error.message)
 			end
@@ -557,7 +584,18 @@ feature {NONE} -- Responses and telemetry
 			-- Reporting an event is independent of app-server activity.
 		do
 			last_event := a_event
-			if attached event_handler as h then h.call ([a_event]) end
+			if attached event_handler as h then
+				if attached dispatcher as observer then
+					if not observer.try_enqueue (h, a_event) then
+						overflow_event := [h, a_event]
+						if last_error = Void then
+							create last_error.make ("codex_event_backlog", "App-server event delivery fell behind")
+						end
+					end
+				else
+					h.call ([a_event])
+				end
+			end
 		end
 
 feature {NONE} -- Message helpers
