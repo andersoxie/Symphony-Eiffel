@@ -103,12 +103,17 @@ bash scripts/build.sh
 bash scripts/test.sh
 python3 scripts/integration-test.py
 python3 scripts/test-comment-stalls.py
+python3 scripts/test-comment-publisher.py
 
 symphony=./.build/ubuntu/eiffel/EIFGENs/symphony/W_code/symphony
 python3 scripts/test-workspace-cleanup.py "$symphony"
 "$symphony" --validate examples/WORKFLOW.md
 "$symphony" --validate examples/github/WORKFLOW.md
 ```
+
+The comment tests use a mock GitHub CLI. They check stall detection while a post is slow,
+then hold a post open while two more workers finish. They verify delivery order, workflow
+opt-out, issue closure, recovery after failures and timeouts, and cleanup before `--once` exits.
 
 Use `bash scripts/build.sh --clean` for a fresh build. An optimized build with
 `bash scripts/build.sh --finalize` produces `.build/ubuntu/eiffel/EIFGENs/symphony/F_code/symphony`.
