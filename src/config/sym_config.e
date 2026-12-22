@@ -146,14 +146,14 @@ feature -- Queries
 		do
 			k := strings.normalized (a_state)
 			if state_concurrency.has (k) then
-				Result := state_concurrency.found_item
+				Result := state_concurrency [k]
 			else
 				Result := max_concurrent_agents
 			end
 		ensure
 			positive_when_valid: is_valid implies Result > 0
 			configured_limit: state_concurrency.has (strings.normalized (a_state)) implies
-				Result = state_concurrency.found_item
+				Result = state_concurrency [strings.normalized (a_state)]
 			default_limit: not state_concurrency.has (strings.normalized (a_state)) implies
 				Result = max_concurrent_agents
 		end

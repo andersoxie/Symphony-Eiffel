@@ -387,6 +387,29 @@ feature -- Configuration tests
 			assert ("terminal normalization", config.is_terminal_state ("DONE"))
 		end
 
+	test_concurrency_limits_by_state
+		local
+			root, settings, limits: JSON_OBJECT
+			config: SYM_CONFIG
+			path: PATH
+		do
+			root := base_memory_config
+			create settings.make_empty
+			create limits.make_empty
+			limits.put_integer (2, "Open")
+			limits.put_integer (1, "review")
+			settings.put_integer (5, "max_concurrent_agents")
+			settings.put (limits, "max_concurrent_agents_by_state")
+			root.put (settings, "agent")
+			create path.make_from_string ("WORKFLOW.md")
+			create config.make (create {SYM_WORKFLOW}.make (root, "prompt", path.absolute_path, "limits"))
+			assert ("valid state limits", config.is_valid)
+			assert ("configured state", config.state_limit (" open ") = 2)
+			assert ("global fallback", config.state_limit ("other") = 5)
+			assert ("independent state", config.state_limit ("REVIEW") = 1)
+			assert ("repeat lookup", config.state_limit ("Open") = 2)
+		end
+
 	test_blank_workspace_root_is_rejected
 		local
 			root, workspace: JSON_OBJECT

@@ -29,6 +29,7 @@ feature {NONE} -- Initialization
 			core.test_runner_logs_hook_callback_exception
 			core.test_runner_logs_workspace_marker_failure
 			core.test_config_defaults
+			core.test_concurrency_limits_by_state
 			core.test_blank_workspace_root_is_rejected
 			core.test_issue_codec_and_memory_tracker
 			core.test_secret_native_ref_normalizes_to_null
@@ -83,7 +84,7 @@ feature {NONE} -- Initialization
 			create gateway
 			gateway.test_secret_names_survive_adapter_replacements
 
-			io.put_string ("53 Eiffel tests passed.%N")
+			io.put_string ("54 Eiffel tests passed.%N")
 		end
 
 end
