@@ -168,6 +168,26 @@ function Assert-PublicationEligible {
     Assert-CurrentWorkflow
 }
 
+function Get-OpenPullRequest {
+    $pulls = Invoke-IssueGitHub pr list --repo $repo --base main --head $branch --state all --json 'state,url,headRepositoryOwner' |
+        ConvertFrom-Json
+    $matchesForBranch = @($pulls | Where-Object { $_ -and $_.headRepositoryOwner.login -eq 'andersoxie' })
+    $open = $matchesForBranch | Where-Object state -eq 'OPEN' | Select-Object -First 1
+    if (-not $open -and $matchesForBranch.Count) { throw 'The pull request was already closed or merged.' }
+    $open
+}
+
+function Assert-PublishedTip([string] $Commit) {
+    # GitHub opens a PR by branch name. A concurrent push during the issue
+    # lookup must not silently substitute a different commit.
+    $ref = "refs/heads/$branch"
+    $tip = Invoke-CheckoutGit ls-remote --refs origin $ref
+    if ($tip -isnot [string] -or -not $tip.Equals("$Commit`t$ref", [StringComparison]::Ordinal)) {
+        throw 'The remote branch changed. Inspect it before publishing.'
+    }
+    Assert-CurrentWorkflow
+}
+
 function Publish-PendingCommit {
     # The journal is written before commit. Retry only the exact reviewed tree.
     if ((Get-Item -LiteralPath $pendingFile -Force).Attributes -band [IO.FileAttributes]::ReparsePoint) {
@@ -207,20 +227,24 @@ function Publish-PendingCommit {
         $pending | Add-Member -NotePropertyName commit -NotePropertyValue $commit
         Write-PublicationFile $pendingFile ($pending | ConvertTo-Json)
     }
-    $pulls = Invoke-IssueGitHub pr list --repo $repo --base main --head $branch --state all --json 'state,url,headRepositoryOwner' |
-        ConvertFrom-Json
-    $matchesForBranch = @($pulls | Where-Object { $_ -and $_.headRepositoryOwner.login -eq 'andersoxie' })
-    $open = $matchesForBranch | Where-Object state -eq 'OPEN' | Select-Object -First 1
-    if (-not $open -and $matchesForBranch.Count) { throw 'The pull request was already closed or merged.' }
+    # Refuse to update a branch whose pull request was already closed.
+    $null = Get-OpenPullRequest
     # Both the PR lookup and push can block. Verify eligibility just before
     # each write, including when Prepare resumes a pending publication.
     Assert-PublicationEligible
     Invoke-CheckoutGit push origin "${commit}:refs/heads/$branch"
+    # The push may have outlasted the PR. Discover a concurrent creation too.
+    $open = Get-OpenPullRequest
     if ($open) {
+        Assert-PublishedTip $commit
         $url = $open.url
     } else {
         Write-PublicationFile $bodyFile $pending.body
         try {
+            Assert-PublicationEligible
+            Assert-PublishedTip $commit
+            # The remote ref read can block. Refresh routing and the workflow
+            # again immediately before requesting the PR.
             Assert-PublicationEligible
             $url = Invoke-IssueGitHub pr create --repo $repo --base main --head $branch --draft --title $pending.title --body-file $bodyFile
         } finally {

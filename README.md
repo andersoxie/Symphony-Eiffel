@@ -267,7 +267,9 @@ checkout before retrying. The next eligible run retries the pending commit befor
 The hook records the commit ID before contacting GitHub. If the branch tip changes, recovery
 stops for inspection even when the replacement commit has the same tree. A journal left by
 an interrupted commit or an older hook must match the branch, single parent, tree and listed
-paths before the hook records the ID.
+paths before the hook records the ID. After pushing, the hook refreshes the PR list and
+checks the remote branch tip before opening or recording a PR. These are separate requests.
+A later change on GitHub can still race a write already in progress.
 
 Remove the `symphony` label during review and preserve any local results before closing the
 issue. Running `& $symphony` without `--once` keeps polling and can dispatch the same issue again.

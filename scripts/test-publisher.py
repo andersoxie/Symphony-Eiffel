@@ -23,9 +23,17 @@ function gh {
     switch ($operation) {
         'pr list' {
             if ($env:CHANGE -eq 'close') { $env:CHANGE = 'closed' }
-            '[]'
+            if ($env:CHANGE -eq 'close-pr') {
+                $state = if (git -C "$PSScriptRoot/origin" branch --list codex/issue-37) { 'CLOSED' } else { 'OPEN' }
+                '[{"state":"' + $state + '","url":"https://github.com/andersoxie/Symphony-Eiffel/pull/42","headRepositoryOwner":{"login":"andersoxie"}}]'
+            } else {
+                '[]'
+            }
         }
         'issue view' {
+            if ($env:CHANGE -eq 'move-head' -and (git -C "$PSScriptRoot/origin" branch --list codex/issue-37)) {
+                git -C "$PSScriptRoot/origin" update-ref refs/heads/codex/issue-37 HEAD
+            }
             if ($env:CHANGE -eq 'edit') { [IO.File]::AppendAllText($env:SYMPHONY_WORKFLOW_PATH, 'edited') }
             if ($env:CHANGE -eq 'closed') {
                 '{"number":37,"state":"CLOSED","labels":[{"name":"symphony"}]}'
@@ -247,6 +255,31 @@ class PublisherTest(unittest.TestCase):
         self.assertEqual(self.git("rev-parse", BRANCH, cwd=self.origin), commit)
         self.assertEqual(self.calls.read_text().splitlines().count("pr create"), 1)
         self.assertFalse(self.journal.exists())
+
+    def test_remote_tip_changed_during_final_eligibility_check(self):
+        (self.checkout / "note").write_bytes(b"selected\n")
+        self.request("note")
+        self.env["CHANGE"] = "move-head"
+        self.handoff("Publish", "remote branch changed")
+        self.assertTrue(self.journal.exists())
+        self.assertNotIn("pr create", self.calls.read_text())
+        self.assertFalse((self.metadata / "symphony-pr-url").exists())
+        self.assertFalse((self.metadata / "symphony-pr-body.md").exists())
+        del self.env["CHANGE"]
+        self.handoff("Prepare")
+        self.assertEqual(self.git("rev-parse", BRANCH, cwd=self.origin), self.git("rev-parse", "HEAD"))
+        self.assertEqual(self.calls.read_text().splitlines().count("pr create"), 1)
+        self.assertFalse(self.journal.exists())
+
+    def test_existing_pr_closed_during_push(self):
+        (self.checkout / "note").write_bytes(b"selected\n")
+        self.request("note")
+        self.env["CHANGE"] = "close-pr"
+        for stage in ("Publish", "Prepare"):
+            self.handoff(stage, "already closed or merged")
+            self.assertTrue(self.journal.exists())
+            self.assertFalse((self.metadata / "symphony-pr-url").exists())
+            self.assertNotIn("pr create", self.calls.read_text())
 
     def test_unlabelled_during_push_then_eligible_again(self):
         (self.checkout / "note").write_bytes(b"requested\n")
