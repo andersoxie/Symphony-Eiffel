@@ -16,6 +16,7 @@ feature {NONE} -- Initialization
 			yaml: TEST_SYM_YAML_PARSER
 			github: TEST_SYM_GITHUB_TRACKER
 			process_output: TEST_SYM_PROCESS_OUTPUT
+			windows_launch: TEST_SYM_WINDOWS_LAUNCH
 			gateway: TEST_SYM_TRACKER_GATEWAY
 		do
 			create core
@@ -81,10 +82,13 @@ feature {NONE} -- Initialization
 			process_output.test_shell_runner_timeout_and_reuse
 			process_output.test_shell_runner_stops_child_before_logging_launch_failure
 
+			create windows_launch
+			windows_launch.test_launch_serialization_and_recovery
+
 			create gateway
 			gateway.test_secret_names_survive_adapter_replacements
 
-			io.put_string ("54 Eiffel tests passed.%N")
+			io.put_string ("55 Eiffel tests passed.%N")
 		end
 
 end
