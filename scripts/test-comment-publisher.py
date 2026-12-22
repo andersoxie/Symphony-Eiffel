@@ -18,10 +18,11 @@ tracker:
     repository: offline/project
     comment_on_completion: true
     request_timeout_ms: 10000
+  required_labels: ["🚀 feature"]
   active_states: [open]
   terminal_states: [closed]
 workspace:
-  root: ./workspaces
+  root: ./workspaces-🚀
 agent:
   max_turns: 1
   max_concurrent_agents: 3
@@ -29,7 +30,7 @@ codex:
   command: /bin/bash ../../mock.sh
   turn_timeout_ms: 25000
 ---
-Handle {{ issue.identifier }}
+Handle {{ issue.identifier }} | {{ issue.title | upcase }} | {{ issue.description | strip | downcase }} | {{ issue.labels | json }} | {{ '🚀' }}
 """
 
 GH = r'''#!/usr/bin/python3
@@ -40,7 +41,8 @@ import sys
 import time
 
 if sys.argv[1] == "api":
-    issues = [dict(id=n, number=n, title="Offline test", state="open", labels=[]) for n in (37, 38, 39)]
+    issues = [dict(id=n, number=n, title="Title 🚀", body="  Body 🚀 ", state="open", labels=["🚀 feature"])
+              for n in (37, 38, 39)]
     for issue in issues:
         if "/repos/offline/project/issues/" + str(issue["number"]) in sys.argv:
             with open("refreshes", "a") as out:
@@ -50,7 +52,7 @@ if sys.argv[1] == "api":
             print(json.dumps(issue))
             break
     else:
-        print(json.dumps([issues]))
+        print(json.dumps([issues], ensure_ascii=False))
 elif sys.argv[1:3] == ["issue", "comment"]:
     number = sys.argv[3]
     body = Path(sys.argv[-1])
@@ -78,8 +80,11 @@ CODEX = r'''set -eu
 while IFS= read -r line; do
   case "$line" in
     *'"method":"initialize"'*) echo '{"id":1,"result":{}}' ;;
-    *'"method":"thread/start"'*) echo '{"id":2,"result":{"thread":{"id":"offline"}}}' ;;
+    *'"method":"thread/start"'*)
+      printf '%s\n' "$line" > thread.json
+      echo '{"id":2,"result":{"thread":{"id":"offline\ud83d\ude80"}}}' ;;
     *'"method":"turn/start"'*)
+      printf '%s\n' "$line" > turn.json
       [[ $line =~ \#(3[789]) ]]
       number=${BASH_REMATCH[1]}
       echo '{"id":3,"result":{"turn":{"id":"one"}}}'
@@ -90,8 +95,8 @@ while IFS= read -r line; do
         done
         [[ -f ../../posting ]]
       fi
-      printf '{"method":"item/completed","params":{"threadId":"offline","turnId":"one","item":{"type":"agentMessage","phase":"final_answer","text":"PRIVATE_ANSWER_%s"}}}\n' "$number"
-      echo '{"method":"turn/completed","params":{"threadId":"offline","turn":{"id":"one","status":"completed"}}}' ;;
+      printf '{"method":"item/completed","params":{"threadId":"offline🚀","turnId":"one","item":{"type":"agentMessage","phase":"final_answer","text":"PRIVATE_ANSWER_%s"}}}\n' "$number"
+      echo '{"method":"turn/completed","params":{"threadId":"offline🚀","turn":{"id":"one","status":"completed"}}}' ;;
   esac
 done
 '''
@@ -152,6 +157,19 @@ def exercise(executable, mode, root):
             or issue_numbers(log, "github_comment_posted") != [n for n in expected if n not in failed]
             or "PRIVATE_ANSWER_" in log or "github_comment_cleanup_failed" in log or any(root.glob("symphony-comment-*"))):
         raise ValueError(f"{mode}: unexpected publication or shutdown\n{posts}\n{log}")
+    # Check what an independent JSON reader received, including every copy of the workspace path.
+    workspaces = list((root / "workspaces-🚀").iterdir())
+    if len(workspaces) != 3:
+        raise ValueError(f"{mode}: expected three issue workspaces")
+    for folder in workspaces:
+        thread = json.loads((folder / "thread.json").read_text())["params"]
+        turn = json.loads((folder / "turn.json").read_text())["params"]
+        if (thread["cwd"] != str(folder) or turn["cwd"] != str(folder)
+                or turn["sandboxPolicy"]["writableRoots"] != [str(folder)]
+                or turn["threadId"] != "offline🚀"
+                or not turn["title"].endswith(": Title 🚀")
+                or not turn["input"][0]["text"].strip().endswith(' | TITLE 🚀 | body 🚀 | ["🚀 feature"] | 🚀')):
+            raise ValueError(f"{mode}: Unicode lost in app-server request\n{thread}\n{turn}")
     for _, pid, body in posts:
         if Path(body).exists() or Path(f"/proc/{pid}").exists():
             raise ValueError(f"{mode}: comment body or GitHub process survived shutdown")

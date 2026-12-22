@@ -416,7 +416,7 @@ feature {NONE} -- Expression evaluation
 			expression.right_adjust
 			if is_quoted (expression) then
 				content := unquoted (expression)
-				create {JSON_STRING} Result.make_from_string_32 (content)
+				Result := {SYM_JSON}.encoded_string (content)
 			elseif expression.same_string ("true") then
 				create {JSON_BOOLEAN} Result.make_true
 			elseif expression.same_string ("false") then
@@ -534,16 +534,16 @@ feature {NONE} -- Expression evaluation
 				text := display_string (a_value)
 				text.left_adjust
 				text.right_adjust
-				create {JSON_STRING} Result.make_from_string_32 (text)
+				Result := {SYM_JSON}.encoded_string (text)
 			elseif a_filter_name.same_string ("downcase") then
 				text := display_string (a_value).as_lower
-				create {JSON_STRING} Result.make_from_string_32 (text)
+				Result := {SYM_JSON}.encoded_string (text)
 			elseif a_filter_name.same_string ("upcase") then
 				text := display_string (a_value).as_upper
-				create {JSON_STRING} Result.make_from_string_32 (text)
+				Result := {SYM_JSON}.encoded_string (text)
 			elseif a_filter_name.same_string ("json") then
 				text := decoded_utf_8 (a_value.representation)
-				create {JSON_STRING} Result.make_from_string_32 (text)
+				Result := {SYM_JSON}.encoded_string (text)
 			else
 				set_error ("template_render_error", "Unknown filter: " + a_filter_name)
 			end
@@ -554,7 +554,7 @@ feature {NONE} -- Value semantics
 	display_string (a_value: JSON_VALUE): STRING_32
 		do
 			if attached {JSON_STRING} a_value as s then
-				Result := s.unescaped_string_32
+				Result := {SYM_JSON}.decoded_string (s)
 			elseif attached {JSON_NULL} a_value then
 				create Result.make_empty
 			else

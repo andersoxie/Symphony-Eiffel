@@ -52,7 +52,7 @@ feature -- Rendering
 			first, second: SYM_BLOCKER
 		do
 			create issue.make ("opaque-9", "EIFFEL-9", "Blocked issue", "Todo")
-			create first.make ("dep-1", "DEP-1", "In Progress")
+			create first.make ("dep-1", {STRING_32} "DEP-%/128640/", "In Progress")
 			create second.make ("dep-2", Void, "Todo")
 			issue.blocked_by.extend (first)
 			issue.blocked_by.extend (second)
@@ -65,7 +65,7 @@ feature -- Rendering
 			)
 
 			assert ("render succeeded", renderer.is_success)
-			assert ("selected branch and loop", renderer.rendered_prompt.same_string ("no body[DEP-1][unknown]"))
+			assert ("selected branch and loop", renderer.rendered_prompt.same_string ({STRING_32} "no body[DEP-%/128640/][unknown]"))
 		end
 
 	test_null_attempt_and_empty_loop

@@ -208,15 +208,15 @@ feature -- Turns
 				request.put_string ("turn/start", "method")
 				request.put_integer (3, "id")
 				create params.make_empty
-				params.put_string (thread_id, "threadId")
+				params.put (json.encoded_string (thread_id), "threadId")
 				create input.make_empty
 				create input_item.make_empty
 				input_item.put_string ("text", "type")
-				input_item.put_string (a_prompt, "text")
+				input_item.put (json.encoded_string (a_prompt), "text")
 				input.extend (input_item)
 				params.put (input, "input")
-				params.put_string (a_workspace.path.canonical_path.name, "cwd")
-				params.put_string (a_issue.identifier + ": " + a_issue.title, "title")
+				params.put (json.encoded_string (a_workspace.path.canonical_path.name), "cwd")
+				params.put (json.encoded_string (a_issue.identifier + ": " + a_issue.title), "title")
 				params.put (json.cloned (a_config.approval_policy), "approvalPolicy")
 				if attached a_config.turn_sandbox_policy as policy then
 					params.put (sandbox_policy_for (policy, a_workspace.path), "sandboxPolicy")
@@ -266,7 +266,7 @@ feature {NONE} -- Handshake
 			request.put_string ("thread/start", "method")
 			request.put_integer (2, "id")
 			create params.make_empty
-			params.put_string (a_workspace.path.canonical_path.name, "cwd")
+			params.put (json.encoded_string (a_workspace.path.canonical_path.name), "cwd")
 			params.put (json.cloned (a_config.approval_policy), "approvalPolicy")
 			params.put (json.cloned (a_config.thread_sandbox), "sandbox")
 			params.put_string ("symphony_eiffel", "serviceName")
@@ -493,7 +493,7 @@ feature {NONE} -- Responses and telemetry
 			put_request_id (r, a_request)
 			create e.make_empty
 			e.put_integer (a_code, "code")
-			e.put_string (a_message, "message")
+			e.put (json.encoded_string (a_message), "message")
 			r.put (e, "error")
 			transport.send (r)
 		end
@@ -671,7 +671,7 @@ feature {NONE} -- Message helpers
 				o := policy_object
 				if not o.has_key ("writableRoots") then
 					create a.make_empty
-					a.extend (create {JSON_STRING}.make_from_string_general (a_workspace.canonical_path.name))
+					a.extend (json.encoded_string (a_workspace.canonical_path.name))
 					o.put (a, "writableRoots")
 				end
 			end
