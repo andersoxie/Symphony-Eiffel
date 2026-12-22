@@ -53,10 +53,21 @@ feature -- Lifecycle
 		require
 			identifier_present: not a_identifier.is_empty
 			config_valid: a_config.is_valid
+		do
+			create_for_attempt (a_identifier, a_config, Void)
+		ensure
+			complete_result: (workspace /= Void) = (error = Void)
+			warning_cleared: warning = Void
+		end
+
+	create_for_attempt (a_identifier: READABLE_STRING_GENERAL; a_config: SYM_CONFIG; a_permitted: detachable FUNCTION [BOOLEAN])
+		require
+			identifier_present: not a_identifier.is_empty
+			config_valid: a_config.is_valid
 		local
 			failed: BOOLEAN
 		do
-			if not failed then prepare_workspace (a_identifier, a_config) end
+			if not failed then prepare_workspace (a_identifier, a_config, a_permitted) end
 		ensure
 			complete_result: (workspace /= Void) = (error = Void)
 			warning_cleared: warning = Void
@@ -69,7 +80,7 @@ feature -- Lifecycle
 
 feature {NONE} -- Workspace creation
 
-	prepare_workspace (a_identifier: READABLE_STRING_GENERAL; a_config: SYM_CONFIG)
+	prepare_workspace (a_identifier: READABLE_STRING_GENERAL; a_config: SYM_CONFIG; a_permitted: detachable FUNCTION [BOOLEAN])
 		local
 			issue_dir: DIRECTORY
 			p: detachable PATH
@@ -120,8 +131,11 @@ feature {NONE} -- Workspace creation
 								if safety.is_existing_workspace_directory (a_config.workspace_root, path) then delete_workspace (path) end
 							else
 								emit_hook_event ("after_create", "started", Void)
-								shell.run_workflow_hook (hook, path, a_config, Void)
-								if shell.last_result.is_success and then safety.is_existing_workspace_directory (a_config.workspace_root, path) then
+								shell.run_preparation_hook (hook, path, a_config, a_permitted)
+								if shell.last_launch_skipped then
+									set_error ("agent_cancelled", "Agent run was cancelled before launching after_create")
+									emit_hook_event ("after_create", "skipped", error)
+								elseif shell.last_result.is_success and then safety.is_existing_workspace_directory (a_config.workspace_root, path) then
 									if clear_incomplete (path) then
 										create workspace.make (path, key, True)
 										emit_hook_event ("after_create", "completed", Void)
@@ -166,7 +180,7 @@ feature -- Hooks
 				set_error ("workspace_path_escape", "Workspace became a symbolic link or moved outside the configured root")
 			elseif attached a_config.before_run_hook as hook and then not strings.is_blank (hook) then
 				emit_hook_event ("before_run", "started", Void)
-				shell.run_before_run_hook (hook, a_workspace.path, a_config, a_permitted)
+				shell.run_preparation_hook (hook, a_workspace.path, a_config, a_permitted)
 				Result := shell.last_result.is_success and then safety.is_existing_workspace_directory (a_config.workspace_root, a_workspace.path)
 				if shell.last_launch_skipped then
 					set_error ("agent_cancelled", "Agent run was cancelled before launching before_run")

@@ -266,10 +266,10 @@ feature {NONE} -- Timed app-server fixture
 
 	prepare_stopped: BOOLEAN
 
-	revoke_prepare (a_event: SYM_AGENT_EVENT; a_runner: SYM_AGENT_RUNNER; a_stop: BOOLEAN)
+	revoke_prepare (a_event: SYM_AGENT_EVENT; a_runner: SYM_AGENT_RUNNER; a_stop: BOOLEAN; a_phase: STRING_32)
 		do
 			if a_event.event.same_string ("workspace_hook_started") and then
-				attached a_event.message as detail and then detail.has_substring ("before_run")
+				attached a_event.message as detail and then detail.has_substring (a_phase)
 			then
 				if a_stop then prepare_stopped := True else a_runner.cancel end
 			end
@@ -279,10 +279,25 @@ feature {NONE} -- Timed app-server fixture
 		local
 			manager: SYM_WORKSPACE_MANAGER
 			runner: SYM_TEST_TIMED_RUNNER
-			pending, published: RAW_FILE
+			pending, published, marker: RAW_FILE
+			directory: DIRECTORY
 		do
+			create marker.make_with_path (a_config.workspace_root.extended ("created"))
+			create directory.make_with_path (a_config.workspace_root.extended (a_issue.identifier))
+			across <<False, True>> as stop loop
+				create runner.make
+				prepare_stopped := False
+				runner.set_stop_check (agent: BOOLEAN do Result := prepare_stopped end)
+				runner.set_event_handler (agent revoke_prepare (?, runner, stop.item, "after_create"))
+				runner.run (a_issue, Void, a_workflow, a_config, create {SYM_TRACKER_GATEWAY}.make (a_tracker))
+				assert ("creation stopped before launch and workspace removed", not marker.exists and not directory.exists)
+				assert ("cancelled creation without retry", runner.client = Void and then attached runner.outcome as info and then
+					not info.should_retry and then attached info.error as failure and then failure.code.same_string ("agent_cancelled"))
+			end
 			create manager.make
 			manager.create_for_issue (a_issue.identifier, a_config)
+			assert ("eligible creation still runs", marker.exists)
+			marker.delete
 			check attached manager.workspace as workspace then
 				create pending.make_with_path (workspace.path.extended ("pending"))
 				create published.make_with_path (workspace.path.extended ("published"))
@@ -292,7 +307,7 @@ feature {NONE} -- Timed app-server fixture
 					create runner.make
 					prepare_stopped := False
 					runner.set_stop_check (agent: BOOLEAN do Result := prepare_stopped end)
-					runner.set_event_handler (agent revoke_prepare (?, runner, stop.item))
+					runner.set_event_handler (agent revoke_prepare (?, runner, stop.item, "before_run"))
 					runner.run (a_issue, Void, a_workflow, a_config, create {SYM_TRACKER_GATEWAY}.make (a_tracker))
 					assert ("no recovery on revocation", pending.exists and not published.exists)
 					assert ("cancelled without launch or retry", runner.client = Void and then attached runner.outcome as info and then
@@ -374,8 +389,10 @@ feature {NONE} -- Timed app-server fixture
 				end
 				if a_mode.same_string ("hook-prepare") then
 					if {PLATFORM}.is_windows then
+						hooks.put_string ("Set-Content -LiteralPath ../created -Value ready", "after_create")
 						hooks.put_string ("if ($env:SYMPHONY_RUN_SUCCEEDED -ne '0') {exit 1}; Move-Item pending published -ErrorAction Stop", "before_run")
 					else
+						hooks.put_string (": > ../created", "after_create")
 						hooks.put_string ("[ %"$SYMPHONY_RUN_SUCCEEDED%" = 0 ] && mv pending published", "before_run")
 					end
 				end

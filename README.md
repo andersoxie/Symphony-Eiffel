@@ -634,8 +634,9 @@ and the required labels as a JSON array in `SYMPHONY_REQUIRED_LABELS`.
 `SYMPHONY_RUN_SUCCEEDED` is `1` only when `after_run` starts after a successful, uncancelled
 attempt, the workflow is unchanged, and the refreshed issue is still active and dispatchable
 with the required labels. All other hooks receive `0`.
-A cancellation or graceful stop before `before_run` launches leaves a pending publication
-for a future attempt. The `after_run` cleanup hook still runs with status `0`.
+A cancellation or graceful stop prevents a waiting `after_create` or `before_run` hook from launching.
+An unfinished new workspace is discarded. An existing pending publication stays available
+for a future attempt, and cleanup of an initialized workspace still runs with status `0`.
 The value describes the attempt at hook launch. It does not certify the agent's tests.
 
 Each attempt delivers app-server events in order on a separate thread. A slow log

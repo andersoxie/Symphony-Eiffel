@@ -98,7 +98,7 @@ feature -- Execution
 			result_recorded: last_result /= old last_result
 		end
 
-	run_before_run_hook (a_script: READABLE_STRING_GENERAL; a_cwd: PATH; a_config: SYM_CONFIG; a_permitted: FUNCTION [BOOLEAN])
+	run_preparation_hook (a_script: READABLE_STRING_GENERAL; a_cwd: PATH; a_config: SYM_CONFIG; a_permitted: detachable FUNCTION [BOOLEAN])
 			-- Preparation can resume an earlier commit even with RUN_SUCCEEDED=0.
 			-- Deny the launch outright on cancellation, without a cleanup retry.
 		local

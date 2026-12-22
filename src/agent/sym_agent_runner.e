@@ -156,12 +156,12 @@ feature -- Execution
 						set_failure (failure, False, False, a_issue)
 					end
 				else
-					workspace_manager.create_for_issue (a_issue.identifier, a_config)
+					workspace_manager.create_for_attempt (a_issue.identifier, a_config, agent hook_permitted)
 					workspace := workspace_manager.workspace
 					if attached workspace as prepared_workspace then
 						if is_cancellation_requested then
 							set_cancelled (a_issue)
-						elseif not workspace_manager.run_before_run (prepared_workspace, a_config, agent publication_permitted) then
+						elseif not workspace_manager.run_before_run (prepared_workspace, a_config, agent hook_permitted) then
 							if attached workspace_manager.error as hook_error then
 								set_failure (hook_error, not hook_error.code.same_string ("agent_cancelled"), False, a_issue)
 							else
@@ -204,7 +204,7 @@ feature -- Execution
 						cleaned := True
 					else
 						if attached workspace_manager.error as workspace_error then
-							set_failure (workspace_error, True, False, a_issue)
+							set_failure (workspace_error, not workspace_error.code.same_string ("agent_cancelled"), False, a_issue)
 						else
 							create failure.make ("workspace_error", "Workspace preparation returned no workspace")
 							set_failure (failure, True, False, a_issue)
@@ -576,7 +576,7 @@ feature {NONE} -- Cleanup
 				then
 						-- Check cancellation again after hook callbacks and any
 						-- wait for a native process creation slot.
-					permission := agent publication_permitted
+					permission := agent hook_permitted
 				end
 				workspace_manager.run_after_run (a_workspace, a_config, permission)
 			end
@@ -588,7 +588,7 @@ feature {NONE} -- Cleanup
 
 	stop_check: detachable FUNCTION [BOOLEAN]
 
-	publication_permitted: BOOLEAN
+	hook_permitted: BOOLEAN
 		do
 			Result := not is_cancellation_requested
 		end
@@ -641,7 +641,9 @@ feature {NONE} -- Synchronized control state
 		local
 			locked, retried: BOOLEAN
 		do
-			if retried then
+				-- The scheduler can still be polling when a graceful stop
+				-- arrives. Check the local flag after any wait on the scheduler.
+			if retried or else (attached stop_check as stopped and then stopped.item ([])) then
 				Result := True
 			else
 				control_lock.lock
@@ -649,9 +651,6 @@ feature {NONE} -- Synchronized control state
 				Result := cancel_requested
 				control_lock.unlock
 				locked := False
-					-- The scheduler may still be polling when a graceful stop
-					-- arrives. Do not start recovery while waiting for cancel.
-				Result := Result or else (attached stop_check as stopped and then stopped.item ([]))
 			end
 		rescue
 			if locked then control_lock.unlock end
