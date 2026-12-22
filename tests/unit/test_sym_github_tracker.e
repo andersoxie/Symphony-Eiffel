@@ -155,6 +155,22 @@ feature -- Completion comments
 			assert ("only the original read ran", runner.call_count = 1)
 		end
 
+	test_strict_utf_8_responses
+			-- Invalid leaders, overlong encodings, encoded surrogates, out-of-range
+			-- values and truncated sequences must never be treated as valid JSON.
+		do
+			across <<"%/128/", "%/255/", "%/192/%/128/", "%/193/%/161/", "%/224/%/159/%/191/",
+				"%/237/%/160/%/128/", "%/240/%/143/%/191/%/191/", "%/244/%/144/%/128/%/128/",
+				"%/245/%/128/%/128/%/128/", "%/194/", "%/226/A%/172/", "%/240/%/159/%/154/">> as invalid loop
+				assert ("malformed key rejected", json.parsed_object ("{%"" + invalid.item + "%":1}") = Void)
+				assert ("malformed value rejected", json.parsed_value ("[%"" + invalid.item + "%"]") = Void)
+			end
+			across <<"%/194/%/128/", "%/223/%/191/", "%/224/%/160/%/128/", "%/237/%/159/%/191/",
+				"%/238/%/128/%/128/", "%/240/%/144/%/128/%/128/", "%/244/%/143/%/191/%/191/">> as valid loop
+				assert ("valid scalar boundary accepted", json.parsed_value ("[%"" + valid.item + "%"]") /= Void)
+			end
+		end
+
 	test_comment_refresh_and_recovery
 		local
 			runner: SYM_FAKE_SHELL_RUNNER
@@ -164,6 +180,7 @@ feature -- Completion comments
 			dispatched, current_config: SYM_CONFIG
 			issue: SYM_ISSUE
 			before, remaining: INTEGER
+			malformed: STRING_8
 			policy: SYM_DISPATCH_POLICY
 			labels: JSON_ARRAY
 		do
@@ -193,6 +210,11 @@ feature -- Completion comments
 				changed.put (json.string_array (<<label.item>>), "labels")
 				runner.enqueue_success (changed.representation)
 			end
+				-- The JSON library silently skips 0xFF when decoding a string.
+				-- A malformed detail response must not regain the required label.
+			malformed := source.representation
+			malformed.replace_substring_all ("ready", "ready%/255/")
+			runner.enqueue_success (malformed)
 			runner.enqueue_success ("{}")
 			runner.enqueue_success ("{%"pull_request%":{}}")
 			runner.enqueue_truncated_success (source.representation)

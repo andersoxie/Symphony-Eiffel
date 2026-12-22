@@ -10,10 +10,12 @@ feature -- Parsing
 		local
 			p: SYM_JSON_PARSER
 		do
-			create p.make_with_string (a_text.to_string_8)
-			p.parse_content
-			if p.is_valid then
-				Result := p.parsed_json_value
+			if is_valid_utf_8 (a_text) then
+				create p.make_with_string (a_text.to_string_8)
+				p.parse_content
+				if p.is_valid then
+					Result := p.parsed_json_value
+				end
 			end
 		ensure
 			attached_result_has_representation:
@@ -206,6 +208,46 @@ feature -- Construction
 			end
 		ensure
 			string_elements: contains_only_strings (Result)
+		end
+
+feature {NONE} -- Wire encoding
+
+	is_valid_utf_8 (a_text: READABLE_STRING_8): BOOLEAN
+			-- Reject the entire input before JSON_STRING can skip or reinterpret
+			-- invalid bytes in a key, label or protocol value. EiffelStudio 25.02's
+			-- UTF_CONVERTER accepts overlong sequences and non-scalar code points.
+		local
+			i, n, remaining: INTEGER
+			lead, second: NATURAL_32
+		do
+			n := a_text.count
+			Result := True
+			from i := 1 until i > n or else not Result loop
+				lead := a_text.code (i)
+				i := i + 1
+				if lead > 0x7F then
+					inspect lead
+					when 0xC2 .. 0xDF then remaining := 1
+					when 0xE0 .. 0xEF then remaining := 2
+					when 0xF0 .. 0xF4 then remaining := 3
+					else Result := False
+					end
+					if Result and then n - i + 1 >= remaining then
+						second := a_text.code (i)
+						Result := (lead /= 0xE0 or second >= 0xA0) and
+							(lead /= 0xED or second < 0xA0) and
+							(lead /= 0xF0 or second >= 0x90) and
+							(lead /= 0xF4 or second < 0x90)
+						from until remaining = 0 or else not Result loop
+							Result := (a_text.code (i) & 0xC0) = 0x80
+							i := i + 1
+							remaining := remaining - 1
+						end
+					else
+						Result := False
+					end
+				end
+			end
 		end
 
 feature {NONE} -- Contract support

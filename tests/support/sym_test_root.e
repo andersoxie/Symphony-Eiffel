@@ -73,6 +73,7 @@ feature {NONE} -- Initialization
 			github.test_configuration_boundaries
 			github.test_publisher_reservations
 			github.test_comment_requires_opt_in_across_reloads
+			github.test_strict_utf_8_responses
 			github.test_comment_refresh_and_recovery
 			github.test_comment_failure_cleanup_and_recovery
 			github.test_paginated_snapshot_and_process_arguments
@@ -116,7 +117,7 @@ feature {NONE} -- Initialization
 			service.test_terminal_cleanup_during_stop
 			service.test_worker_finishes_while_stopped_poll_is_blocked
 
-			io.put_string ("80 Eiffel tests passed.%N")
+			io.put_string ("81 Eiffel tests passed.%N")
 		end
 
 end
