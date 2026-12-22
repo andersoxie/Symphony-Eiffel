@@ -9,6 +9,33 @@ inherit
 
 feature -- Publication lifecycle
 
+	test_stop_drains_finished_worker_only
+		local
+			file: RAW_FILE
+			service: SYM_TEST_ORCHESTRATOR
+			publisher: SYM_TEST_COMPLETION_PUBLISHER
+			logger: SYM_LOGGER
+		do
+			create file.make_open_temporary
+			file.put_string (source)
+			file.close
+			create logger.make_stdout
+			create service.make (create {SYM_WORKFLOW_STORE}.make (file.path), logger)
+			assert ("service configured", service.is_ready)
+			create publisher.make (logger)
+			service.install_publisher (publisher)
+			publisher.launch
+			assert ("publisher launched", publisher.is_last_launch_successful)
+			service.run
+			assert ("cancel active workers before processing exits", service.cancelled_before_handoff)
+			assert ("publisher drained and joined", publisher.terminated)
+			assert ("only pre-stop result delivered", publisher.delivery_count = 1 and then
+				attached publisher.last_answer as answer and then answer.same_string ("finished"))
+			assert ("workers and claims released", service.running_count = 0 and service.claims_released)
+			assert ("no retries or shutdown errors", service.retrying_count = 0 and service.last_error = Void)
+			file.delete
+		end
+
 	test_failed_reload_revokes_before_logging
 		local
 			file: RAW_FILE

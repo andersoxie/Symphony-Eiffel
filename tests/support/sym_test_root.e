@@ -93,8 +93,9 @@ feature {NONE} -- Initialization
 
 			create service
 			service.test_failed_reload_revokes_before_logging
+			service.test_stop_drains_finished_worker_only
 
-			io.put_string ("58 Eiffel tests passed.%N")
+			io.put_string ("59 Eiffel tests passed.%N")
 		end
 
 end

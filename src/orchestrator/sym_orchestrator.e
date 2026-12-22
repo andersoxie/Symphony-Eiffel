@@ -108,7 +108,7 @@ feature -- Service lifecycle
 					end
 					environment.sleep (100_000_000)
 				end
-				shutdown_workers
+				shutdown_workers (True)
 				finish_publications
 			end
 		ensure
@@ -619,17 +619,33 @@ feature {NONE} -- Workspace cleanup and shutdown
 			end
 		end
 
-	shutdown_workers
+	shutdown_workers (a_accept_completions: BOOLEAN)
+			-- A graceful stop may arrive between a successful exit and the
+			-- next scheduler tick. Reap such exits normally, without retries.
+			-- Workers still running at cancellation cannot publish late results.
 		local
-			ids: ARRAYED_LIST [STRING_32]
+			ids, finished: ARRAYED_LIST [STRING_32]
 			entry: SYM_RUNNING_ENTRY
 			context: SYM_LOG_CONTEXT
 			shutdown_error: SYM_ERROR
 			joined, warned: BOOLEAN
 		do
-			ids := running_ids
+				-- Classify all exits before cancellation, logging or cleanup can
+				-- block and let another worker finish during shutdown.
+			create ids.make (running.count)
+			create finished.make (running.count)
+			across running as cursor loop
+				if a_accept_completions and then cursor.item.worker.join_with_timeout (0) then
+					finished.extend (cursor.key)
+				else
+					ids.extend (cursor.key)
+				end
+			end
 			across ids as id_cursor loop
-				if running.has (id_cursor.item) then running.definite_item (id_cursor.item).worker.cancel end
+				running.definite_item (id_cursor.item).worker.cancel
+			end
+			across finished as id_cursor loop
+				handle_worker_exit (id_cursor.item, running.definite_item (id_cursor.item), False)
 			end
 			across ids as id_cursor loop
 				if running.has (id_cursor.item) then
@@ -670,7 +686,7 @@ feature {NONE} -- Workspace cleanup and shutdown
 			retried: BOOLEAN
 		do
 			if not retried then
-				shutdown_workers
+				shutdown_workers (False)
 			end
 		rescue
 			logger.error_last_exception ("orchestrator_shutdown_workers_failed")
