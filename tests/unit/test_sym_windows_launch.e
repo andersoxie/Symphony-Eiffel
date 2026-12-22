@@ -58,6 +58,7 @@ feature -- Tests
 			holder: SYM_TEST_LAUNCH_PROBE
 			worker: WORKER_THREAD
 			manager: SYM_WORKSPACE_MANAGER
+			service: SYM_TEST_ORCHESTRATOR
 		do
 			create file.make_open_temporary
 			create folder.make_with_path (file.path.absolute_path.appended_with_extension ("cancel"))
@@ -78,7 +79,27 @@ feature -- Tests
 					assert ("runner joined", worker.join_with_timeout (8_000))
 					assert ("cancelled launch skipped", attached runner.launcher.child as queued and then not queued.launched)
 					assert ("cancelled before launch", cancelled_and_stopped (runner))
+
+						-- The scheduler may still be polling. Only request_stop
+						-- has run, and the worker has not received cancel.
+					create service.make (store, {SYM_LOGGER}.default_logger)
+					create runner.make_for_launch
+					runner.set_stop_check (agent service.is_stop_requested)
+					create worker.make (agent runner.run (issue, Void, workflow, config, gateway))
+					create holder.make_probe (agent stop_while_waiting (worker, runner.launcher.starting, service))
+					holder.attempt
+					assert ("stopping worker reached occupied slot", waited_for_setup)
+					assert ("stopping worker joined", worker.join_with_timeout (8_000))
+					assert ("stop suppressed native creation", attached runner.launcher.child as blocked and then
+						not blocked.launched)
+					assert ("stop reported cancellation", cancelled_and_stopped (runner))
 				end
+				create runner.make_for_launch
+				runner.set_stop_check (agent cancel_during_stop_check (runner))
+				runner.run (issue, Void, workflow, config, gateway)
+				assert ("cancel during stop check vetoed launch", attached runner.launcher.child as revoked and then
+					not revoked.launched and then cancelled_and_stopped (runner))
+
 				create runner.make_for_launch
 				runner.run (issue, Void, workflow, config, gateway)
 				assert ("partial launch reaped", attached runner.launcher.child as spawned and then
@@ -192,6 +213,20 @@ feature {NONE} -- Synchronization
 		end
 
 	waited_for_setup: BOOLEAN
+
+	cancel_during_stop_check (a_runner: SYM_TEST_LAUNCH_RUNNER): BOOLEAN
+			-- The scheduler is still running, but a reconciliation cancelled
+			-- this attempt while its native guard was checking for stop.
+		do
+			if a_runner.launcher.child /= Void then a_runner.cancel end
+			Result := False
+		end
+
+	stop_while_waiting (a_worker: WORKER_THREAD; a_starting: SEMAPHORE; a_service: SYM_ORCHESTRATOR)
+		do
+			overlap_launch (a_worker, a_starting)
+			a_service.request_stop
+		end
 
 	cancel_while_waiting (a_worker: WORKER_THREAD; a_runner: SYM_TEST_LAUNCH_RUNNER)
 		do

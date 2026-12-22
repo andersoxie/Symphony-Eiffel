@@ -181,6 +181,7 @@ feature -- Execution
 								set_failure (failure, True, False, a_issue)
 							else
 								new_client := new_app_server_client
+								new_client.set_stop_check (stop_check)
 								if attached stall_timer as timer then new_client.set_stall_timer (timer) end
 								publish_client (new_client)
 								new_client.set_event_handler (current_event_handler)

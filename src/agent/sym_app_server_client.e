@@ -88,6 +88,11 @@ feature {SYM_AGENT_RUNNER} -- Worker control
 			transport.request_cancel
 		end
 
+	set_stop_check (a_check: detachable FUNCTION [BOOLEAN])
+		do
+			transport.set_stop_check (a_check)
+		end
+
 	set_stall_timer (a_timer: SYM_CODEX_STALL_TIMER)
 		do
 			transport.set_stall_timer (a_timer)

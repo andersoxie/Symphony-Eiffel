@@ -186,6 +186,12 @@ feature -- Lifecycle
 
 feature {SYM_APP_SERVER_CLIENT} -- Cancellation
 
+	set_stop_check (a_check: detachable FUNCTION [BOOLEAN])
+			-- Bound before publishing this attempt's client to other threads.
+		do
+			stop_check := a_check
+		end
+
 	request_cancel
 			-- The scheduler can interrupt a running group, but must never take
 			-- ownership of a launcher or clear a worker's error or PID.
@@ -226,6 +232,8 @@ feature {NONE} -- Launch ownership
 
 	cancellation_lock: MUTEX
 
+	stop_check: detachable FUNCTION [BOOLEAN]
+
 	cancelled: BOOLEAN
 			-- Sticky for this attempt. Each runner creates a new client per run.
 
@@ -237,11 +245,16 @@ feature {NONE} -- Launch ownership
 		local
 			locked: BOOLEAN
 		do
-			cancellation_lock.lock
-			locked := True
-			Result := not cancelled
-			cancellation_lock.unlock
-			locked := False
+				-- A blocked poll can delay the worker-specific cancel. Check
+				-- the scheduler first, then sample any cancellation that arrived
+				-- while waiting for it. Never hold both locks.
+			if not (attached stop_check as stopped and then stopped.item ([])) then
+				cancellation_lock.lock
+				locked := True
+				Result := not cancelled
+				cancellation_lock.unlock
+				locked := False
+			end
 		rescue
 			if locked then cancellation_lock.unlock end
 		end

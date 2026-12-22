@@ -8,6 +8,7 @@ inherit
 	SYM_ORCHESTRATOR
 		export
 			{TEST_SYM_ORCHESTRATOR} reload_workflow, capture_worker_rate_limits
+			{TEST_SYM_WINDOWS_LAUNCH} is_stop_requested
 		redefine
 			startup_terminal_cleanup, poll_and_dispatch, handle_worker_exit, cleanup_workspace
 		end

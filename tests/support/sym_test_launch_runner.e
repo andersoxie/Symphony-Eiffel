@@ -6,6 +6,8 @@ class
 
 inherit
 	SYM_AGENT_RUNNER
+		export
+			{TEST_SYM_WINDOWS_LAUNCH} set_stop_check
 		redefine
 			new_app_server_client
 		end
