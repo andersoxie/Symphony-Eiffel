@@ -24,6 +24,7 @@ feature {NONE} -- Initialization
 
 	make_with_logger (a_logger: SYM_LOGGER)
 		do
+			create cancellation_lock.make
 			create shell.make_with_logger (a_logger)
 			create inbox.make
 			create json
@@ -82,7 +83,6 @@ feature -- Lifecycle
 			no_live_processes: not has_live_processes
 		local
 			p: PROCESS
-			guard: SYM_PROCESS_GROUP_GUARD
 			args: ARRAYED_LIST [READABLE_STRING_GENERAL]
 			command: STRING_32
 		do
@@ -102,31 +102,31 @@ feature -- Lifecycle
 				p.redirect_output_to_agent (agent inbox.append_stdout)
 				p.redirect_error_to_agent (agent inbox.append_stderr)
 				p.set_environment_variable_table (filtered_environment (a_secret_names))
-				-- Publish the launcher before `launch': if the process library raises after
-				-- creating the child, runner cleanup still has the strongest handle available.
-				process := p
-				p.launch
-				if p.launched then
-					create guard.make (p.id)
-					if guard.is_attached then
-						process_guard := guard
+				if attached {SYM_GUARDED_PROCESS} p as launcher then
+						-- Register the launcher before calling into the process library.
+						-- Cancellation can revoke launch, but only the worker releases it.
+					process := p
+					launcher.set_launch_guard (agent launch_allowed)
+					launcher.launch
+					if launcher.launched then
+						attach_group (launcher)
+					elseif launcher.launch_skipped then
+						create last_error.make ("agent_cancelled", "Agent run was cancelled")
 					else
-						containment_failed := True
-						create last_error.make ("codex_launch_error",
-							"Failed to establish OS process-group containment")
+						create last_error.make ("codex_launch_error", "Failed to launch bash/Codex app-server")
 					end
 				else
-					create last_error.make ("codex_launch_error", "Failed to launch bash/Codex app-server")
+					create last_error.make ("codex_launch_error", "App-server launcher cannot check cancellation")
 				end
 			end
 		ensure
 			contained_or_error: last_error /= Void or else
 				(attached process_guard as attached_guard and then attached_guard.is_attached)
 		rescue
-			-- Preserve any launched process and guard so `stop' can still own and
-			-- terminate them during runner cleanup.
-			if process /= Void and then process_guard = Void then
-				containment_failed := True
+			-- Listener startup can fail after native creation. Retain the root
+			-- handle and try to contain the group before runner cleanup.
+			if attached process as child and then child.launched and then process_guard = Void and then not containment_failed then
+				attach_group (child)
 			end
 			create last_error.make ("codex_launch_error", "Unexpected app-server process launch failure")
 		end
@@ -136,23 +136,14 @@ feature -- Lifecycle
 			started_at_ms: INTEGER_64
 		do
 			last_error := Void
+			set_interruptible_group (Void)
 			if attached process_guard as initial_guard then
 				initial_guard.terminate
 			end
 			if attached process as p then
 				if p.launched then
 					if not p.has_exited then
-						if not p.force_terminated then
-							if process_guard /= Void then
-								p.terminate_tree
-							else
-								-- Without a verified group, Unix `terminate_tree' may target a
-								-- nonexistent negative PGID and then suppress later attempts.
-								-- Startup failed before the protocol handshake, so terminate the
-								-- directly owned root PID instead.
-								p.terminate
-							end
-						end
+						request_process_exit (p)
 						p.wait_for_exit_with_timeout (5_000)
 					end
 					if not p.has_exited then
@@ -194,12 +185,107 @@ feature -- Lifecycle
 				"Unexpected failure while terminating app-server")
 		end
 
+feature {SYM_APP_SERVER_CLIENT} -- Cancellation
+
+	request_cancel
+			-- The scheduler can interrupt a running group, but must never take
+			-- ownership of a launcher or clear a worker's error or PID.
+		local
+			locked: BOOLEAN
+		do
+			cancellation_lock.lock
+			locked := True
+			cancelled := True
+			if attached interruptible_group as group then group.terminate end
+			cancellation_lock.unlock
+			locked := False
+		rescue
+			if locked then cancellation_lock.unlock end
+		end
+
+feature {NONE} -- Launch ownership
+
+	request_process_exit (a_process: PROCESS)
+			-- A native kill may race the group's exit. Always let the caller
+			-- poll for exit, particularly when there is no monitor thread.
+		local
+			failed: BOOLEAN
+		do
+			if not failed and then not a_process.force_terminated then
+				if process_guard /= Void then
+					a_process.terminate_tree
+				else
+						-- Without verified containment, a Unix group kill can
+						-- target a nonexistent PGID. Terminate the owned root.
+					a_process.terminate
+				end
+			end
+		rescue
+			failed := True
+			retry
+		end
+
+	cancellation_lock: MUTEX
+
+	cancelled: BOOLEAN
+			-- Sticky for this attempt. Each runner creates a new client per run.
+
+	interruptible_group: detachable SYM_PROCESS_GROUP_GUARD
+			-- Borrowed only between group attachment and the worker's first stop.
+
+	launch_allowed: BOOLEAN
+			-- The platform launcher checks this after acquiring any creation mutex.
+		local
+			locked: BOOLEAN
+		do
+			cancellation_lock.lock
+			locked := True
+			Result := not cancelled
+			cancellation_lock.unlock
+			locked := False
+		rescue
+			if locked then cancellation_lock.unlock end
+		end
+
+	attach_group (a_process: PROCESS)
+		local
+			group: SYM_PROCESS_GROUP_GUARD
+		do
+			containment_failed := True
+			create group.make (a_process.id)
+			if group.is_attached then
+				process_guard := group
+				containment_failed := False
+				set_interruptible_group (group)
+			else
+				create last_error.make ("codex_launch_error", "Failed to establish OS process-group containment")
+			end
+		end
+
+	set_interruptible_group (a_group: detachable SYM_PROCESS_GROUP_GUARD)
+			-- Close the gap between native admission and group attachment.
+			-- Unpublish before any waits or handle closure on the owning thread.
+		local
+			locked: BOOLEAN
+		do
+			cancellation_lock.lock
+			locked := True
+			interruptible_group := a_group
+			if cancelled and then attached a_group then a_group.terminate end
+			cancellation_lock.unlock
+			locked := False
+		rescue
+			if locked then cancellation_lock.unlock end
+		end
+
 feature -- Messaging
 
 	send (a_message: JSON_OBJECT)
 		do
 			last_error := Void
-			if attached process as p and then p.is_running then
+			if not launch_allowed then
+				create last_error.make ("agent_cancelled", "Agent run was cancelled")
+			elseif attached process as p and then p.is_running then
 				p.put_string (a_message.representation + "%N")
 				if p.has_input_error then create last_error.make ("codex_write_error", "Failed writing JSONL message to app-server") end
 			else
@@ -267,7 +353,10 @@ feature {NONE} -- Message wait implementation
 				now := clock.monotonic_milliseconds
 				line := inbox.next_record
 					-- A blocked log sink can delay consumption of an on-time reply.
-				if attached stall_timer as timer and then
+				if not launch_allowed then
+					create last_error.make ("agent_cancelled", "Agent run was cancelled")
+					done := True
+				elseif attached stall_timer as timer and then
 					timer.check_expired (if attached line as received then received.received_ms else now end)
 				then
 					create last_error.make ("codex_stall_timeout", "codex stall timeout")

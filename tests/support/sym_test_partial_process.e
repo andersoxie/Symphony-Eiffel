@@ -7,13 +7,32 @@ class
 inherit
 	SYM_PLATFORM_PROCESS
 		redefine
-			start_listening_threads
+			start_listening_threads, terminate_tree
 		end
 
 create
 	make
 
 feature -- Observations
+
+	termination_attempts: INTEGER
+
+	terminate_tree
+			-- The app-server group was already signalled during cancellation.
+			-- Exercise failure of the redundant process-library kill.
+		do
+			termination_attempts := termination_attempts + 1
+			if before_listeners /= Void and then termination_attempts = 1 then
+				(create {DEVELOPER_EXCEPTION}).raise
+			else
+				Precursor
+			end
+		end
+
+	set_before_listeners (a_action: PROCEDURE)
+		do
+			before_listeners := a_action
+		end
 
 	cleanup_complete: BOOLEAN
 		do
@@ -25,10 +44,13 @@ feature -- Observations
 
 feature {NONE} -- Startup
 
+	before_listeners: detachable PROCEDURE
+
 	start_listening_threads
 		local
 			output: PROCESS_OUTPUT_LISTENER_THREAD
 		do
+			if attached before_listeners as action then action.call (Void) end
 			if attached {SYM_TEST_BROKEN_TIMER} timer then
 				Precursor
 			else

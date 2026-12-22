@@ -82,7 +82,13 @@ feature -- Session state
 			handler_set: event_handler = a_handler
 		end
 
-feature {SYM_AGENT_RUNNER} -- Stall detection
+feature {SYM_AGENT_RUNNER} -- Worker control
+
+	request_cancel
+			-- Do not reset the worker's session state on the cancelling thread.
+		do
+			transport.request_cancel
+		end
 
 	set_stall_timer (a_timer: SYM_CODEX_STALL_TIMER)
 		do

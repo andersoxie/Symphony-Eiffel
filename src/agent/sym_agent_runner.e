@@ -85,7 +85,8 @@ feature -- Events and cancellation
 		end
 
 	cancel
-			-- Request cancellation and stop the active app-server process.
+			-- Interrupt the active process, leaving the owning worker responsible
+			-- for finishing startup, joining listeners and clearing session state.
 		local
 			active_client: detachable SYM_APP_SERVER_CLIENT
 			locked, retried: BOOLEAN
@@ -98,8 +99,7 @@ feature -- Events and cancellation
 				control_lock.unlock
 				locked := False
 				if attached active_client as current_client then
-					remember_session (current_client)
-					stop_client_safely (current_client)
+					current_client.request_cancel
 				end
 			end
 		ensure
@@ -172,7 +172,7 @@ feature -- Execution
 								create failure.make ("template_render_error", "Prompt rendering failed")
 								set_failure (failure, True, False, a_issue)
 							else
-								create new_client.make_with_logger (logger)
+								new_client := new_app_server_client
 								if attached stall_timer as timer then new_client.set_stall_timer (timer) end
 								publish_client (new_client)
 								new_client.set_event_handler (current_event_handler)
@@ -182,10 +182,10 @@ feature -- Execution
 								else
 									new_client.start_event_delivery (logger)
 									new_client.start_session (prepared_workspace, a_config, secret_names)
-									if attached new_client.last_error as startup_error then
-										set_client_failure (startup_error, a_issue)
-									elseif is_cancellation_requested then
+									if is_cancellation_requested then
 										set_cancelled (a_issue)
+									elseif attached new_client.last_error as startup_error then
+										set_client_failure (startup_error, a_issue)
 									else
 										outcome := execute_turns (prompt_renderer.rendered_prompt, a_issue, prepared_workspace, a_config, a_tracker, new_client)
 									end
@@ -214,8 +214,12 @@ feature -- Execution
 			caught := {EXCEPTION_MANAGER}.last_exception
 			retried := True
 			if outcome = Void then
-				create failure.make ("agent_runner_error", "Unexpected per-issue runner failure")
-				set_failure (failure, True, False, a_issue)
+				if is_cancellation_requested then
+					set_cancelled (a_issue)
+				else
+					create failure.make ("agent_runner_error", "Unexpected per-issue runner failure")
+					set_failure (failure, True, False, a_issue)
+				end
 			end
 			if not cleaned and then attached workspace as prepared_workspace then
 				finish_attempt (prepared_workspace, a_issue.identifier, a_config)
@@ -485,12 +489,12 @@ feature {NONE} -- Cleanup
 							create outcome.make_failure (cleanup_error, False, False,
 								saved_session_id, active_client.turn_count, Void)
 						end
-						-- Do not let the worker publish completion while its child can still
-						-- mutate the workspace. The orchestrator therefore retains the claim.
-						from until not active_client.has_live_process loop
-							environment.sleep (250_000_000)
-							stop_client_safely (active_client)
-						end
+					end
+					-- The claim must survive any failed or incomplete termination,
+					-- including exceptions before an error could be recorded.
+					from until not active_client.has_live_process loop
+						environment.sleep (250_000_000)
+						stop_client_safely (active_client)
 					end
 					finish_event_delivery_safely (active_client)
 				end
@@ -700,6 +704,11 @@ feature {NONE} -- Synchronized control state
 		end
 
 feature {NONE} -- Collaborators
+
+	new_app_server_client: SYM_APP_SERVER_CLIENT
+		do
+			create Result.make_with_logger (logger)
+		end
 
 	logger: SYM_LOGGER
 

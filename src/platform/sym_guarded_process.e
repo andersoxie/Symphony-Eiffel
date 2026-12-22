@@ -10,7 +10,7 @@ inherit
 			platform_launch
 		end
 
-feature {SYM_SHELL_RUNNER} -- Configuration
+feature {SYM_SHELL_RUNNER, SYM_CODEX_TRANSPORT} -- Configuration
 
 	set_launch_preflight (a_check: FUNCTION [BOOLEAN])
 			-- A potentially blocking check, e.g. reading the current workflow.

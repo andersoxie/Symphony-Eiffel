@@ -45,6 +45,54 @@ feature -- Tests
 			end
 		end
 
+	test_cancel_during_app_server_launch
+			-- Cancel while queued on Windows, then cancel after native creation
+			-- just before a listener fault on either platform.
+		local
+			file: RAW_FILE
+			folder: DIRECTORY
+			store: SYM_WORKFLOW_STORE
+			runner: SYM_TEST_LAUNCH_RUNNER
+			issue: SYM_ISSUE
+			gateway: SYM_TRACKER_GATEWAY
+			holder: SYM_TEST_LAUNCH_PROBE
+			worker: WORKER_THREAD
+			manager: SYM_WORKSPACE_MANAGER
+		do
+			create file.make_open_temporary
+			create folder.make_with_path (file.path.absolute_path.appended_with_extension ("cancel"))
+			folder.create_dir
+			file.put_string ("---%Ntracker: {kind: memory, active_states: [Todo], terminal_states: [Done]}%N")
+			file.put_string ("workspace: {root: '" + {UTF_CONVERTER}.utf_32_string_to_utf_8_string_8 (folder.path.name) + "'}%N---%NOffline test")
+			file.close
+			create store.make (file.path)
+			if attached store.config as config and then attached store.workflow as workflow then
+				create issue.make ("test", "CANCEL-1", "Launch cancellation", "Todo")
+				create gateway.make (create {SYM_MEMORY_TRACKER}.make)
+				if {PLATFORM}.is_windows then
+					create runner.make_for_launch
+					create worker.make (agent runner.run (issue, Void, workflow, config, gateway))
+					create holder.make_probe (agent cancel_while_waiting (worker, runner))
+					holder.attempt
+					assert ("app-server reached occupied launch slot", waited_for_setup)
+					assert ("runner joined", worker.join_with_timeout (8_000))
+					assert ("cancelled launch skipped", attached runner.launcher.child as queued and then not queued.launched)
+					assert ("cancelled before launch", cancelled_and_stopped (runner))
+				end
+				create runner.make_for_launch
+				runner.run (issue, Void, workflow, config, gateway)
+				assert ("partial launch reaped", attached runner.launcher.child as spawned and then
+					spawned.launched and then spawned.termination_attempts = 1 and then spawned.cleanup_complete)
+				assert ("cancelled during launch", cancelled_and_stopped (runner))
+				create manager.make
+				manager.remove_for_issue (issue.identifier, config)
+			else
+				assert ("valid workflow", False)
+			end
+			folder.delete
+			file.delete
+		end
+
 	test_revoked_comment_waiting_for_launch
 			-- A publisher can pass its final issue check, then wait inside
 			-- platform_launch while another child owns the creation mutex.
@@ -130,6 +178,19 @@ feature {NONE} -- Synchronization
 		end
 
 	waited_for_setup: BOOLEAN
+
+	cancel_while_waiting (a_worker: WORKER_THREAD; a_runner: SYM_TEST_LAUNCH_RUNNER)
+		do
+			overlap_launch (a_worker, a_runner.launcher.starting)
+			a_runner.cancel
+		end
+
+	cancelled_and_stopped (a_runner: SYM_TEST_LAUNCH_RUNNER): BOOLEAN
+		do
+			Result := attached a_runner.client as client and then not client.has_live_process and then
+				attached a_runner.outcome as info and then not info.should_retry and then
+				attached info.error as failure and then failure.code.same_string ("agent_cancelled")
+		end
 
 	revoke_while_waiting (a_worker: WORKER_THREAD; a_starting: SEMAPHORE; a_publisher: SYM_COMPLETION_PUBLISHER)
 		do
