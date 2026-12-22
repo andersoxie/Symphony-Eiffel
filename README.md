@@ -264,6 +264,10 @@ Get-Content -Path "$workspace\repository\.git\symphony-pr-url"
 
 If a push or PR creation fails, inspect `repository\.git\symphony-pending.json` and the
 checkout before retrying. The next eligible run retries the pending commit before starting Codex.
+The hook records the commit ID before contacting GitHub. If the branch tip changes, recovery
+stops for inspection even when the replacement commit has the same tree. A journal left by
+an interrupted commit or an older hook must match the branch, single parent, tree and listed
+paths before the hook records the ID.
 
 Remove the `symphony` label during review and preserve any local results before closing the
 issue. Running `& $symphony` without `--once` keeps polling and can dispatch the same issue again.

@@ -176,6 +176,11 @@ function Publish-PendingCommit {
     $pending = Get-Content -LiteralPath $pendingFile -Raw -Encoding UTF8 | ConvertFrom-Json
     $commit = Invoke-CheckoutGit rev-parse HEAD
     if ($pending.branch -cne $branch) { throw 'The pending branch changed. Inspect it before publishing.' }
+    $recorded = $pending.PSObject.Properties['commit']
+    if ($null -ne $recorded -and ($recorded.Value -isnot [string] -or
+        -not $commit.Equals($recorded.Value, [StringComparison]::Ordinal))) {
+        throw 'The pending commit changed. Inspect it before publishing.'
+    }
     if ($commit -eq $pending.parent) {
         # A previous hook stopped between staging and committing. Keep working files intact.
         $index = Invoke-CheckoutGit write-tree
@@ -188,12 +193,20 @@ function Publish-PendingCommit {
         [IO.File]::Delete($pendingFile)
         return
     }
-    if ((Invoke-CheckoutGit rev-parse "$commit^") -ne $pending.parent -or
+    # A merge can have the expected first parent and tree while introducing
+    # unrelated history. The host only creates single-parent commits.
+    if ((Invoke-CheckoutGit rev-list --parents -n 1 $commit) -cne "$commit $($pending.parent)" -or
         (Invoke-CheckoutGit rev-parse "$commit^{tree}") -ne $pending.tree -or
         (Invoke-CheckoutGit branch --show-current) -cne $pending.branch) {
         throw 'The pending commit changed. Inspect it before publishing.'
     }
     Assert-PublicationPaths $pending
+    if ($null -eq $recorded) {
+        # The pre-commit journal also covers a crash before this write. Bind
+        # the validated commit before the first network call, including on upgrade.
+        $pending | Add-Member -NotePropertyName commit -NotePropertyValue $commit
+        Write-PublicationFile $pendingFile ($pending | ConvertTo-Json)
+    }
     $pulls = Invoke-IssueGitHub pr list --repo $repo --base main --head $branch --state all --json 'state,url,headRepositoryOwner' |
         ConvertFrom-Json
     $matchesForBranch = @($pulls | Where-Object { $_ -and $_.headRepositoryOwner.login -eq 'andersoxie' })

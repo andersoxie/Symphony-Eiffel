@@ -161,6 +161,43 @@ class PublisherTest(unittest.TestCase):
         self.assertTrue(self.journal.exists())
         self.assertEqual(self.git("branch", "--list", BRANCH, cwd=self.origin), "")
 
+    def test_recovery_rejects_replaced_commit_with_identical_tree(self):
+        (self.checkout / "note").write_bytes(b"selected\n")
+        self.request("note")
+        self.env["CHANGE"] = "closed"
+        self.handoff("Publish", "no longer eligible")
+        del self.env["CHANGE"]
+        original = self.git("rev-parse", "HEAD")
+        journal = self.journal.read_bytes()
+        calls = self.calls.read_text()
+        self.git("commit", "--amend", "-m", "Unreviewed replacement")
+        self.assertNotEqual(self.git("rev-parse", "HEAD"), original)
+        self.assertEqual(self.git("rev-parse", "HEAD^{tree}"), self.git("rev-parse", original + "^{tree}"))
+        self.handoff("Prepare", "pending commit changed")
+        self.assertEqual(self.journal.read_bytes(), journal)
+        self.assertEqual(self.calls.read_text(), calls)
+        self.assertEqual(self.git("branch", "--list", BRANCH, cwd=self.origin), "")
+        # Restore the original tip without changing the index or working files.
+        self.git("update-ref", "HEAD", original, self.git("rev-parse", "HEAD"))
+        self.handoff("Prepare")
+        self.assertEqual(self.git("rev-parse", BRANCH, cwd=self.origin), original)
+        self.assertFalse(self.journal.exists())
+
+    def test_interrupted_journal_rejects_an_extra_parent(self):
+        parent = self.git("rev-parse", "HEAD")
+        (self.checkout / "note").write_bytes(b"selected\n")
+        self.git("add", "note")
+        tree = self.git("write-tree")
+        other = self.git("commit-tree", tree, "-m", "Other history")
+        merge = self.git("commit-tree", tree, "-p", parent, "-p", other, "-m", "Merge")
+        self.git("update-ref", "HEAD", merge, parent)
+        pending = dict(branch=BRANCH, parent=parent, tree=tree, files=["note"], title="Fix", body="Test")
+        self.journal.write_text(json.dumps(pending))
+        self.handoff("Prepare", "pending commit changed")
+        self.assertTrue(self.journal.exists())
+        self.assertFalse(self.calls.exists())
+        self.assertEqual(self.git("branch", "--list", BRANCH, cwd=self.origin), "")
+
     def test_closed_during_pr_lookup_then_redirected_on_retry(self):
         (self.checkout / "note").write_bytes(b"requested\n")
         self.request("note")
