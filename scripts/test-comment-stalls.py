@@ -123,6 +123,17 @@ while IFS= read -r line; do
             done
           fi
         fi
+        if [[ -f ../../noise ]]; then
+          # A diagnostic, a stray reply and a malformed method are not heartbeats.
+          : > ../../ready
+          for _ in {1..16}; do
+            echo '{}'
+            echo '{"id":99,"result":{"text":"PRIVATE_NOISE"}}'
+            echo '{"method":"   ","params":{}}'
+            /bin/sleep .25
+          done
+          : > ../../resumed
+        fi
         if [[ -f ../../silence ]]; then
           # Stay inside this active turn. Bash's timed read avoids a sleeping child.
           echo $$ > ../../active-pid
@@ -151,8 +162,8 @@ def exercise(executable, mode, delay, silence):
         (root / "delay").write_text(str(0 if slow_get else delay))
         if silence:
             (root / "silence").write_text(str(silence))
-        if mode == "silent":
-            (root / "silent").touch()
+        if mode in ("silent", "noise"):
+            (root / mode).touch()
         if mode == "active-read":
             # The two handshake replies each arrive on time. Together they take over 1.5 s.
             (root / "slow-handshake").touch()
@@ -169,9 +180,11 @@ def exercise(executable, mode, delay, silence):
         stops = [e for e in events if e["event"] == "worker_stopped_by_reconciliation"]
         posted = [e for e in events if e["event"] == "github_comment_posted"]
         attempts = (root / "attempts").read_text().splitlines() if (root / "attempts").exists() else []
-        stalled = mode == "silent" or (silence > 0 and mode != "disabled")
+        stalled = mode in ("silent", "noise") or (silence > 0 and mode != "disabled")
         expected = ["37"] if stalled else ["37", "38"]
         if (result.returncode or attempts != expected or len(completed) != len(expected)
+                or "PRIVATE_NOISE" in result.stdout
+                or (mode == "noise" and not any(e["event"] == "other_message" for e in events))
                 or len(posted) != len(expected) or len(stops) != int(stalled)
                 or any(root.glob("symphony-comment-*")) or (root / "resumed").exists() != (mode == "disabled")
                 or (root / "read-complete").exists() != slow_get
@@ -188,6 +201,7 @@ if __name__ == "__main__":
         parser.error("This test uses Ubuntu shell fixtures.")
     for case, delay, silence in (("fast", 0, 0), ("slow", 3, 0), ("silent", 0, 0),
                                  ("stall-fast", 0, 5), ("stall-slow", 7, 5), ("stall-long", 7, 17),
-                                 ("stall-read", 7, 5), ("active-read", 7, 0), ("disabled", 0, 3)):
+                                 ("stall-read", 7, 5), ("active-read", 7, 0), ("disabled", 0, 3),
+                                 ("noise", 0, 0)):
         exercise(args.executable.resolve(strict=True), case, delay, silence)
         print(f"Concurrent completion check passed ({case}).")

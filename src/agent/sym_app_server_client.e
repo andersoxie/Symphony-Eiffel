@@ -365,19 +365,23 @@ feature {NONE} -- Streaming
 			method: detachable STRING_32
 		do
 			method := json.string (a_message, "method")
-			if attached method as name then
+			if attached method as name and then not name.is_empty and then not name.is_whitespace and then
+				(not a_message.has_key ("id") or else has_request_id (a_message))
+			then
 				if has_request_id (a_message) then
+					transport.record_activity
 					handle_request (a_message, name, a_config)
 				elseif name.same_string ("thread/tokenUsage/updated") then
 					emit_usage (a_message)
 				elseif name.has_substring ("rateLimit") or name.has_substring ("rate_limits") then
 					emit_rate_limits (a_message)
 				else
+					transport.record_activity
 					emit ("notification", name)
 				end
 			else
-				-- Do not log an unclassified protocol payload. It may contain
-				-- prompt text, tool arguments, credentials, or provider data.
+				-- Neither an unmatched reply nor an unclassified object is
+				-- protocol progress. Keep the payload out of diagnostics.
 				emit ("other_message", "Unclassified app-server message")
 			end
 		end
@@ -504,6 +508,7 @@ feature {NONE} -- Responses and telemetry
 				total := usage_count (absolute, "totalTokens", "total_tokens")
 				create e.make ("notification", transport.process_id, "thread/tokenUsage/updated")
 				e.set_usage (input, output, total)
+				transport.record_activity
 				deliver (e)
 			end
 		end
@@ -514,6 +519,7 @@ feature {NONE} -- Responses and telemetry
 		do
 			create e.make ("notification", transport.process_id, json.string (a_message, "method"))
 			if attached json.object (a_message, "params") as params then e.set_rate_limits (params) end
+			transport.record_activity
 			deliver (e)
 		end
 
@@ -548,8 +554,8 @@ feature {NONE} -- Responses and telemetry
 		end
 
 	deliver (a_event: SYM_AGENT_EVENT)
+			-- Reporting an event is independent of app-server activity.
 		do
-			transport.record_activity
 			last_event := a_event
 			if attached event_handler as h then h.call ([a_event]) end
 		end
