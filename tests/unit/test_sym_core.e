@@ -86,6 +86,95 @@ feature -- App-server messages
 			assert ("late buffered reply rejected", transport.last_message = Void and then timer.detected)
 		end
 
+	test_handshake_deadline_after_slow_event
+		local
+			runner: SYM_TEST_TIMED_RUNNER
+		do
+			create runner.make
+			runner.set_event_handler (agent delay_handshake_event)
+			delayed_handshake := False
+			run_test_peer (runner, "handshake")
+			assert ("event handler delayed consumption of initialize reply", delayed_handshake)
+			assert ("fresh window for thread/start", attached runner.outcome as result_info and then
+				result_info.is_success and then result_info.turn_count = 1)
+		end
+
+feature {NONE} -- Timed app-server fixture
+
+	delayed_handshake: BOOLEAN
+
+	delay_handshake_event (a_event: SYM_AGENT_EVENT)
+		do
+			if attached a_event.message as method and then method.same_string ("ready-for-init") then
+				delayed_handshake := True
+				execution_environment.sleep (2_000_000_000)
+			end
+		end
+
+	run_test_peer (a_runner: SYM_TEST_TIMED_RUNNER; a_mode: STRING_8)
+			-- Use a real child and an isolated workspace with no remote tracker.
+		local
+			file, script: RAW_FILE
+			folder: DIRECTORY
+			root, workspace, codex, settings: JSON_OBJECT
+			workflow: SYM_WORKFLOW
+			config: SYM_CONFIG
+			tracker: SYM_MEMORY_TRACKER
+			issue: SYM_ISSUE
+			manager: SYM_WORKSPACE_MANAGER
+		do
+			create file.make_open_temporary
+			file.close
+			create folder.make_with_path (file.path.absolute_path.appended_with_extension ("peer"))
+			folder.create_dir
+			file.delete
+			create script.make_with_path (folder.path.extended ("peer.sh"))
+			script.open_write
+			script.put_string (peer_script)
+			script.close
+			root := base_memory_config
+			create workspace.make_empty
+			workspace.put_string (folder.path.name, "root")
+			root.put (workspace, "workspace")
+			create codex.make_empty
+			codex.put_string ("bash ../peer.sh " + a_mode, "command")
+			codex.put_integer (1_500, "stall_timeout_ms")
+			codex.put_integer (8_000, "turn_timeout_ms")
+			root.put (codex, "codex")
+			create settings.make_empty
+			settings.put_integer (1, "max_turns")
+			root.put (settings, "agent")
+			create workflow.make (root, "prompt", folder.path.extended ("WORKFLOW.md"), "offline")
+			create config.make (workflow)
+			create issue.make ("test", "TIME-1", "Timed peer", "Todo")
+			create tracker.make
+			tracker.put (issue)
+			a_runner.set_stall_timer (create {SYM_CODEX_STALL_TIMER}.make (config.stall_timeout_ms))
+			a_runner.run (issue, Void, workflow, config, create {SYM_TRACKER_GATEWAY}.make (tracker))
+			create manager.make
+			manager.remove_for_issue (issue.identifier, config)
+			script.delete
+			folder.delete
+		end
+
+	peer_script: STRING_8 = "[
+		set -eu
+		while IFS= read -r line; do
+		  case "$line" in
+		    *'"method":"initialize"'*)
+		      echo '{"method":"ready-for-init","params":{}}'
+		      echo '{"id":1,"result":{}}' ;;
+		    *'"method":"thread/start"'*)
+		      echo '{"id":2,"result":{"thread":{"id":"offline"}}}' ;;
+		    *'"method":"turn/start"'*)
+		      echo '{"id":3,"result":{"turn":{"id":"one"}}}'
+		      echo '{"method":"turn/completed","params":{"threadId":"offline","turn":{"id":"one","status":"completed"}}}' ;;
+		  esac
+		done
+	]"
+
+feature -- Turn answers
+
 	test_turn_answer_selection
 		local
 			answer: SYM_TURN_ANSWER

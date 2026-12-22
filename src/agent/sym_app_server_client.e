@@ -104,7 +104,6 @@ feature -- Lifecycle
 			if attached transport.last_error as e then
 				fail ("startup_failed", e)
 			else
-				transport.begin_activity_window
 				create request.make_empty
 				request.put_string ("initialize", "method")
 				request.put_integer (1, "id")
@@ -118,7 +117,7 @@ feature -- Lifecycle
 				client_info.put_string ("0.1.0", "version")
 				params.put (client_info, "clientInfo")
 				request.put (params, "params")
-				transport.send (request)
+				send_request (request)
 				wait_response (1, a_config.read_timeout_ms)
 				if last_error = Void then
 					send_initialized
@@ -166,8 +165,6 @@ feature -- Turns
 			if not is_started then
 				create last_error.make ("codex_session_error", "Cannot start a turn before the session handshake")
 			else
-					-- Each turn starts a new inactivity window after any tracker wait.
-				transport.begin_activity_window
 				create request.make_empty
 				request.put_string ("turn/start", "method")
 				request.put_integer (3, "id")
@@ -186,7 +183,7 @@ feature -- Turns
 					params.put (sandbox_policy_for (policy, a_workspace.path), "sandboxPolicy")
 				end
 				request.put (params, "params")
-				transport.send (request)
+				send_request (request)
 				wait_turn_start (a_config.read_timeout_ms)
 				if last_error = Void then
 					turn_count := turn_count + 1
@@ -202,6 +199,14 @@ feature -- Turns
 		end
 
 feature {NONE} -- Handshake
+
+	send_request (a_request: JSON_OBJECT)
+			-- Start the response window at each outgoing request. Handling a
+			-- buffered response to an earlier request may have taken arbitrarily long.
+		do
+			transport.begin_activity_window
+			transport.send (a_request)
+		end
 
 	send_initialized
 		local
@@ -227,7 +232,7 @@ feature {NONE} -- Handshake
 			params.put (json.cloned (a_config.thread_sandbox), "sandbox")
 			params.put_string ("symphony_eiffel", "serviceName")
 			request.put (params, "params")
-			transport.send (request)
+			send_request (request)
 			wait_response (2, a_config.read_timeout_ms)
 			if attached last_error as failure then
 				emit ("startup_failed", failure.message)
@@ -282,7 +287,7 @@ feature {NONE} -- Handshake
 								-- propagated error because worker errors are written to logs.
 								create last_error.make ("codex_protocol_error", "App-server returned an error response")
 							else
-									-- A successful initialize reply restarts the clock for thread/start.
+									-- A turn continues streaming after its acknowledgement.
 								transport.record_activity
 								response := m
 							end
