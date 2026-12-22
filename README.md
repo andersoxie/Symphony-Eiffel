@@ -159,7 +159,7 @@ failures, including native C compiler failures that some Eiffel driver versions 
 their exit code. The `tests` target can also be opened in EiffelStudio and run from the AutoTest
 tool.
 
-The harness currently runs 82 tests. GitHub coverage includes completion comments, configuration
+The harness currently runs 83 tests. GitHub coverage includes completion comments, configuration
 invalidation, fresh ID refreshes, multiple pages, pull-request exclusion, failure and recovery,
 malformed and duplicate records, truncated output, and secret-name retention across adapter
 replacement. Queued CLI outcomes keep those tracker tests independent of GitHub credentials and
@@ -470,7 +470,8 @@ copied into errors or logs. Malformed responses fail the whole operation without
 The root Windows workflow and the GitHub example enable `tracker.provider.comment_on_completion`.
 Once the `after_run` hook finishes and the worker exits successfully, the host checks the
 workflow file against the active configuration. Unreadable files and edits awaiting reload
-suppress the comment. The host queues eligible answers in completion order. One background
+suppress the comment. The host queues eligible answers in the order workers finalize their results,
+even when several finish during one tracker read or their threads exit out of order. One background
 thread publishes them with its own GitHub client so a slow comment does not interrupt stall
 checks or block other workers' tracker reads. `worker_completed` records the worker outcome.
 Use `github_comment_posted` to confirm delivery.

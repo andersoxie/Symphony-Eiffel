@@ -105,6 +105,30 @@ feature -- Publication lifecycle
 			exercise_stop (False, False, False, False)
 		end
 
+	test_finalization_order
+		local
+			file: RAW_FILE
+			service: SYM_TEST_ORCHESTRATOR
+			publisher: SYM_TEST_COMPLETION_PUBLISHER
+			logger: SYM_LOGGER
+		do
+			create file.make_open_temporary
+			file.put_string (source)
+			file.close
+			create logger.make_stdout
+			across <<False, True>> as stopping loop
+				create service.make (create {SYM_WORKFLOW_STORE}.make (file.path), logger)
+				create publisher.make (logger)
+				service.install_publisher (publisher)
+				publisher.launch
+				service.reap_reversed (stopping.item)
+				assert ("B then A regardless of dispatch or join order", publisher.delivery_count = 2 and then
+					attached publisher.last_answer as answer and then answer.same_string ("A"))
+				assert ("unreported exit also released", service.claims_released and service.running_count = 0 and service.total_tokens = 15)
+			end
+			file.delete
+		end
+
 	test_stop_after_snapshot_before_join
 		do
 			exercise_stop (False, False, False, True)

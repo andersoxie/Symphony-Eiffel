@@ -8,6 +8,7 @@ inherit
 	SYM_AGENT_WORKER
 		export
 			{TEST_SYM_ORCHESTRATOR} receive_event
+			{SYM_TEST_ORCHESTRATOR} issue
 		redefine
 			execute, run_attempt, cancel
 		end

@@ -250,14 +250,18 @@ feature {SYM_ORCHESTRATOR} -- Telemetry
 
 feature -- Control
 
-	set_stop_check (a_check: FUNCTION [BOOLEAN])
-			-- Bound before launch. The scheduler may still be inside a tracker
-			-- call when the worker finishes, so sample its synchronized flag here.
+	set_scheduler_checks (a_stop_check, a_finish: FUNCTION [BOOLEAN])
+			-- The stop query can run many times. The final callback records this
+			-- attempt exactly once and returns whether shutdown preceded it.
 		require
 			before_launch: is_launchable
 		do
-			stop_check := a_check
+			stop_check := a_stop_check
+			finish_check := a_finish
 		end
+
+	finalization_recorded: BOOLEAN
+			-- False if the thread died before the scheduler acknowledged its result.
 
 	finished_after_stop: BOOLEAN
 			-- Read only after join. A later poll must not admit a late answer.
@@ -292,14 +296,17 @@ feature -- Control
 
 feature {NONE} -- Thread execution
 
-	stop_check: detachable FUNCTION [BOOLEAN]
+	stop_check, finish_check: detachable FUNCTION [BOOLEAN]
 
 	execute
 		do
 			run_attempt
 				-- Order the final outcome with request_stop using the same
 				-- mutex as admission. No clock comparison or polling delay.
-			finished_after_stop := attached stop_check as stopped and then stopped.item ([])
+			if attached finish_check as finish then
+				finished_after_stop := finish.item ([])
+				finalization_recorded := True
+			end
 		end
 
 	run_attempt

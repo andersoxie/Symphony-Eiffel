@@ -30,6 +30,43 @@ feature -- Fixture
 			end
 		end
 
+	reap_reversed (a_shutdown: BOOLEAN)
+			-- Both workers finalize while the scheduler is away. On shutdown
+			-- the first answer is ready but its thread has not exited.
+		local
+			first, second, unreported: SYM_TEST_EXIT_WORKER
+			issue: SYM_ISSUE
+		do
+				-- Simulate an exited thread with a result but no finalization.
+			unreported := telemetry_worker ("missing")
+			first := telemetry_worker ("A")
+			second := telemetry_worker ("B")
+			first.hold_until_cancelled
+			if a_shutdown then second.hold_after_snapshot end
+			check configured: attached effective_config as config then
+				across <<unreported, first, second>> as w loop
+					issue := w.item.issue
+					running.force (create {SYM_RUNNING_ENTRY}.make (issue, w.item, 0, config), issue.id)
+					claimed.force (True, issue.id)
+					if w.item /= unreported then
+						w.item.set_scheduler_checks (agent is_stop_requested, agent record_exit (issue.id))
+					end
+					w.item.launch
+				end
+				unreported.join
+				if a_shutdown then second.wait_for_snapshot else second.join end
+				first.release_worker
+				first.join
+				if a_shutdown then
+					request_stop
+					shutdown_workers (True)
+				else
+					process_worker_exits (False)
+				end
+				finish_publications
+			end
+		end
+
 	install_publisher (a_publisher: SYM_TEST_COMPLETION_PUBLISHER)
 		do
 			publisher := a_publisher
@@ -107,7 +144,7 @@ feature {NONE} -- One controlled service tick
 					elseif wait_for_snapshot then
 						worker.hold_after_snapshot
 					end
-					worker.set_stop_check (agent is_stop_requested)
+					worker.set_scheduler_checks (agent is_stop_requested, agent record_exit (issue.id))
 					worker.launch
 					check launched: worker.is_last_launch_successful then
 						create entry.make (issue, worker, 0, config)

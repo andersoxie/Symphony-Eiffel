@@ -20,6 +20,7 @@ feature {NONE} -- Initialization
 			create retries.make (10)
 			create completed.make (10)
 			create stop_lock.make
+			create finalized.make
 			apply_workflow_candidate
 		ensure
 			store_set: store = a_store
@@ -330,9 +331,9 @@ feature {NONE} -- Polling and dispatch
 		do
 			if not failed then
 				create candidate.make (a_issue, a_attempt, a_workflow, a_config, a_tracker, logger)
-				candidate.set_stop_check (agent is_stop_requested)
+				candidate.set_scheduler_checks (agent is_stop_requested, agent record_exit (a_issue.id))
 					-- Order the final admission decision and launch with request_stop.
-					-- No tracker, queue or logging operation holds this mutex.
+					-- No tracker, publisher or logging operation holds this mutex.
 				stop_lock.lock
 				locked := True
 				if not stop_requested then
@@ -352,18 +353,62 @@ feature {NONE} -- Polling and dispatch
 
 feature {NONE} -- Worker completion
 
+	record_exit (a_id: STRING_32): BOOLEAN
+			-- Linearize finalization with request_stop, even during a blocked poll.
+		local
+			locked: BOOLEAN
+		do
+			stop_lock.lock
+			locked := True
+			Result := stop_requested
+			if not Result then finalized.extend (a_id) end
+			stop_lock.unlock
+			locked := False
+		rescue
+			if locked then stop_lock.unlock end
+		end
+
+	take_finalized (a_joined: detachable HASH_TABLE [BOOLEAN, STRING_32]): ARRAYED_LIST [STRING_32]
+			-- A finalized worker may still be leaving its thread. Take only the
+			-- joined prefix, or all IDs during shutdown when we will wait for them.
+		local
+			locked: BOOLEAN
+		do
+			create Result.make (running.count)
+			stop_lock.lock
+			locked := True
+			from until finalized.is_empty or else
+				(attached a_joined as joined and then running.has (finalized.item) and then not joined.has (finalized.item))
+			loop
+				if running.has (finalized.item) then Result.extend (finalized.item) end
+				finalized.remove
+			end
+			stop_lock.unlock
+			locked := False
+		rescue
+			if locked then stop_lock.unlock end
+		end
+
 	process_worker_exits (a_schedule_retries: BOOLEAN)
 		local
-			ids: ARRAYED_LIST [STRING_32]
-			entry: SYM_RUNNING_ENTRY
+			joined: HASH_TABLE [BOOLEAN, STRING_32]
 		do
-			ids := running_ids
-			across ids as id_cursor loop
-				if running.has (id_cursor.item) then
-					entry := running.definite_item (id_cursor.item)
-					capture_worker_rate_limits (entry.worker)
-					if entry.worker.join_with_timeout (0) and then not entry.worker.finished_after_stop then
-						handle_worker_exit (id_cursor.item, entry, a_schedule_retries)
+			create joined.make (running.count)
+			across running as cursor loop
+				capture_worker_rate_limits (cursor.item.worker)
+				if cursor.item.worker.join_with_timeout (0) and then not cursor.item.worker.finished_after_stop then
+					joined.force (True, cursor.key)
+				end
+			end
+			if not joined.is_empty then
+				across take_finalized (joined) as id loop
+					handle_worker_exit (id.item, running.definite_item (id.item), a_schedule_retries)
+				end
+					-- An unexpected thread exit before the callback cannot leave
+					-- an issue reserved forever, even if an outcome was already set.
+				across joined as cursor loop
+					if attached running.item (cursor.key) as entry and then not entry.worker.finalization_recorded then
+						handle_worker_exit (cursor.key, entry, a_schedule_retries)
 					end
 				end
 			end
@@ -381,7 +426,9 @@ feature {NONE} -- Worker completion
 			create context.make_with_values (a_issue_id, a_entry.issue.identifier, a_entry.worker.current_session_id)
 				-- The worker owns the deadline. Preserve a terminal or routing stop
 				-- established by the scheduler while the worker was exiting.
-			if a_entry.worker.stall_detected and then a_entry.forced_reason.is_empty then
+			if not a_entry.worker.finalization_recorded and then a_entry.forced_reason.is_empty then
+				a_entry.mark_forced_stop ("Worker exited before finalizing its result", True, False)
+			elseif a_entry.worker.stall_detected and then a_entry.forced_reason.is_empty then
 				a_entry.mark_forced_stop ("codex stall timeout", True, False)
 			end
 			if a_entry.forced_terminal then
@@ -677,31 +724,25 @@ feature {NONE} -- Workspace cleanup and shutdown
 			-- next scheduler tick. Reap such exits normally, without retries.
 			-- Results finalized after request_stop go through cancellation cleanup.
 		local
-			ids, finished: ARRAYED_LIST [STRING_32]
+			ids: ARRAYED_LIST [STRING_32]
 			entry: SYM_RUNNING_ENTRY
 			context: SYM_LOG_CONTEXT
 			shutdown_error: SYM_ERROR
 			joined, warned: BOOLEAN
 		do
-				-- A worker that joined during a blocked poll may already have
-				-- crossed the stop boundary. Its own completion check decides.
-			create ids.make (running.count)
-			create finished.make (running.count)
+				-- Interrupt active workers before waiting for any exit or
+				-- handing off an answer. Joined workers need no cancellation.
 			across running as cursor loop
-				if a_accept_completions and then cursor.item.worker.join_with_timeout (0) and then
-					not cursor.item.worker.finished_after_stop
+				if not a_accept_completions or else not cursor.item.worker.join_with_timeout (0) or else
+					cursor.item.worker.finished_after_stop
 				then
-					finished.extend (cursor.key)
-				else
-					ids.extend (cursor.key)
+					cursor.item.worker.cancel
 				end
 			end
-			across ids as id_cursor loop
-				running.definite_item (id_cursor.item).worker.cancel
-			end
-			across finished as id_cursor loop
-				handle_worker_exit (id_cursor.item, running.definite_item (id_cursor.item), False)
-			end
+				-- Drain pre-stop results first. The remaining IDs cover late
+				-- completions and exception cleanup, including interrupted handoffs.
+			ids := take_finalized (Void)
+			ids.append (running_ids)
 			across ids as id_cursor loop
 				if running.has (id_cursor.item) then
 					entry := running.definite_item (id_cursor.item)
@@ -878,6 +919,9 @@ feature {NONE} -- State
 	dispatch_blocked_by_reload: BOOLEAN
 
 	stop_requested: BOOLEAN
+
+	finalized: LINKED_QUEUE [STRING_32]
+			-- Worker IDs in pre-stop finalization order, protected by stop_lock.
 
 	stop_lock: MUTEX
 

@@ -26,6 +26,7 @@ feature -- Fixture
 				attached effective_config as config and then attached tracker as gateway
 			then
 				create worker.make (a_issue, Void, workflow, config, gateway, logger)
+				worker.set_scheduler_checks (agent is_stop_requested, agent record_exit (a_issue.id))
 				worker.launch
 				worker.join
 				running.force (create {SYM_RUNNING_ENTRY}.make (a_issue, worker, 0, config), a_issue.id)
