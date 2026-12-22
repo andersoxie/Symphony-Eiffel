@@ -75,6 +75,32 @@ feature -- Rendering
 				renderer.rendered_prompt.same_string ("coffee"))
 		end
 
+	test_json_control_characters
+		local
+			issue: SYM_ISSUE
+			renderer: SYM_PROMPT_RENDERER
+			json: SYM_JSON
+			yaml: SYM_YAML_PARSER
+		do
+			create issue.make ("opaque-42", "EIFFEL-42", "Control characters", "Todo")
+			create json
+			create renderer.make
+			issue.set_native_ref (json.parsed_object ("{%"key\u001b%":%"value\u001b%"}"))
+			renderer.render ("{{ issue.native_ref | json }}", issue, Void)
+			assert ("control characters stay escaped in filtered JSON", renderer.is_success and then
+				renderer.rendered_prompt.same_string ("{%"key\u001B%":%"value\u001b%"}"))
+
+			create yaml.make
+			yaml.parse ("%"key\u001b%": %"value\u0001%"")
+			assert ("workflow keys and values produce valid JSON", attached yaml.root as root and then
+				root.representation.same_string ("{%"key\u001B%":%"value\u0001%"}"))
+
+			across <<"%/0/", "%/1/", "%/11/", "%/27/", "%/31/", "\%T", "\%R">> as invalid loop
+				assert ("raw controls rejected", json.parsed_object ("{%"key%":%"a" + invalid.item + "b%"}") = Void)
+			end
+			assert ("valid whitespace remains legal", json.parsed_object ("{%N%T%"key%": %"a\tb%"%R%N}") /= Void)
+		end
+
 	test_if_else_and_blocker_loop
 		local
 			issue: SYM_ISSUE

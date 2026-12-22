@@ -48,7 +48,7 @@ feature {NONE} -- Object keys
 						-- JSON_STRING equality uses the encoded bytes. Canonicalize
 						-- ASCII field names without re-encoding supplementary keys.
 					if across name as c all c.item.natural_32_code <= 0x7F end then
-						create Result.make_from_string_32 (name)
+						Result := {SYM_JSON}.encoded_string (name)
 					end
 				end
 				seen.put (True, name)

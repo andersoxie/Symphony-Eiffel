@@ -53,6 +53,7 @@ feature {NONE} -- Initialization
 			create prompt
 			prompt.test_fields_nested_values_indices_and_filters
 			prompt.test_unicode_member_names
+			prompt.test_json_control_characters
 			prompt.test_if_else_and_blocker_loop
 			prompt.test_null_attempt_and_empty_loop
 			prompt.test_unknown_variable_fails
@@ -117,7 +118,7 @@ feature {NONE} -- Initialization
 			service.test_terminal_cleanup_during_stop
 			service.test_worker_finishes_while_stopped_poll_is_blocked
 
-			io.put_string ("81 Eiffel tests passed.%N")
+			io.put_string ("82 Eiffel tests passed.%N")
 		end
 
 end

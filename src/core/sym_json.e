@@ -10,7 +10,7 @@ feature -- Parsing
 		local
 			p: SYM_JSON_PARSER
 		do
-			if is_valid_utf_8 (a_text) then
+			if is_valid_wire_text (a_text) then
 				create p.make_with_string (a_text.to_string_8)
 				p.parse_content
 				if p.is_valid then
@@ -212,7 +212,7 @@ feature -- Construction
 
 feature {NONE} -- Wire encoding
 
-	is_valid_utf_8 (a_text: READABLE_STRING_8): BOOLEAN
+	is_valid_wire_text (a_text: READABLE_STRING_8): BOOLEAN
 			-- Reject the entire input before JSON_STRING can skip or reinterpret
 			-- invalid bytes in a key, label or protocol value. EiffelStudio 25.02's
 			-- UTF_CONVERTER accepts overlong sequences and non-scalar code points.
@@ -246,6 +246,12 @@ feature {NONE} -- Wire encoding
 					else
 						Result := False
 					end
+				elseif lead < 0x20 then
+						-- Only TAB, LF and CR can occur as raw JSON whitespace.
+						-- The parser rejects them inside strings, except after a
+						-- backslash where it accepts a nonstandard escape.
+					Result := (lead = 9 or lead = 10 or lead = 13) and then
+						(i = 2 or else a_text [i - 2] /= '\')
 				end
 			end
 		end

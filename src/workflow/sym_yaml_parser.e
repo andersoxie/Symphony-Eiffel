@@ -80,7 +80,7 @@ feature {NONE} -- Conversion
 		do
 			create Result.make_empty
 			across a_mapping as entry loop
-				Result.put (json_value (entry.item), json_string (entry.key.value))
+				Result.put (json_value (entry.item), {SYM_JSON}.encoded_string (entry.key.value))
 			end
 		end
 
@@ -101,28 +101,10 @@ feature {NONE} -- Conversion
 			elseif attached {YAML_INTEGER} a_value as number then
 				create {JSON_NUMBER} Result.make_integer (number.value)
 			elseif attached {YAML_SCALAR} a_value as scalar and then not scalar.is_null then
-				Result := json_string (scalar.to_string_value)
+				Result := {SYM_JSON}.encoded_string (scalar.to_string_value)
 			else
 				create {JSON_NULL} Result
 			end
-		end
-
-	json_string (a_text: STRING_32): JSON_STRING
-			-- EiffelStudio 25.02's JSON encoder emits a single four-digit escape
-			-- for non-Latin characters. Keep supplementary characters as UTF-8.
-		local
-			start, i: INTEGER
-		do
-			create Result.make_from_string ("")
-			from start := 1; i := 1 until i > a_text.count loop
-				if a_text.code (i) > 0xFFFF then
-					Result.append_string_32 (a_text.substring (start, i - 1))
-					{UTF_CONVERTER}.utf_32_code_into_utf_8_string_8 (a_text.code (i), Result.item)
-					start := i + 1
-				end
-				i := i + 1
-			end
-			Result.append_string_32 (a_text.substring (start, a_text.count))
 		end
 
 end
