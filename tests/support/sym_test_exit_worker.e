@@ -20,24 +20,40 @@ feature -- Control
 			create gate.make (0)
 		end
 
+	hold_through_reconciliation (a_self_cleaned: BOOLEAN)
+			-- Remain active after the first cancel until shutdown cancels again.
+		do
+			hold_until_cancelled
+			await_shutdown := True
+			report_terminal := a_self_cleaned
+		end
+
 	cancellation_sent: BOOLEAN
 			-- Read and written only by the scheduler.
 
 	cancel
 		do
 			Precursor
+			if attached gate as waiting and then (not await_shutdown or cancellation_sent) then
+				waiting.post
+			end
 			cancellation_sent := True
-			if attached gate as waiting then waiting.post end
 		end
 
 feature {NONE} -- Worker
 
 	gate: detachable SEMAPHORE
 
+	await_shutdown, report_terminal: BOOLEAN
+
 	execute
 		do
 			if attached gate as waiting then waiting.wait end
-			create outcome.make_success ("Finished", "session", 1, issue, issue.identifier)
+			if report_terminal then
+				create outcome.make_terminal ("Workspace removed", "session", 1, issue)
+			else
+				create outcome.make_success ("Finished", "session", 1, issue, issue.identifier)
+			end
 		end
 
 end

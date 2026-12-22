@@ -379,7 +379,7 @@ feature {NONE} -- Worker completion
 				a_entry.mark_forced_stop ("codex stall timeout", True, False)
 			end
 			if a_entry.forced_terminal then
-				cleanup_workspace (a_entry.workspace_identifier, a_entry.config)
+				cleanup_forced_terminal (a_entry, worker_outcome)
 				claimed.remove (a_issue_id)
 				logger.info ("worker_stopped_terminal", a_entry.forced_reason, context)
 			elseif not a_entry.forced_reason.is_empty then
@@ -618,6 +618,19 @@ feature {NONE} -- Workspace cleanup and shutdown
 			end
 		end
 
+	cleanup_forced_terminal (a_entry: SYM_RUNNING_ENTRY; a_outcome: detachable SYM_WORKER_OUTCOME)
+			-- Reconciliation may have cancelled the worker before it observed
+			-- the terminal state itself. Only a successful terminal outcome
+			-- confirms that the worker already removed its workspace.
+		require
+			terminal_requested: a_entry.forced_terminal
+			worker_finished: a_entry.worker.terminated
+		do
+			if not (attached a_outcome as finished and then finished.is_terminal and then finished.is_success) then
+				cleanup_workspace (a_entry.workspace_identifier, a_entry.config)
+			end
+		end
+
 	cleanup_workspace (a_identifier: READABLE_STRING_GENERAL; a_config: SYM_CONFIG)
 		local
 			manager: SYM_WORKSPACE_MANAGER
@@ -680,6 +693,9 @@ feature {NONE} -- Workspace cleanup and shutdown
 						end
 						entry.worker.cancel
 						joined := entry.worker.join_with_timeout (shutdown_join_timeout_ms)
+					end
+					if entry.forced_terminal then
+						cleanup_forced_terminal (entry, entry.worker.outcome_snapshot)
 					end
 					capture_worker_rate_limits (entry.worker)
 					input_tokens := input_tokens + entry.worker.input_tokens

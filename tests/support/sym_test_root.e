@@ -98,8 +98,9 @@ feature {NONE} -- Initialization
 			service.test_failed_reload_revokes_before_logging
 			service.test_stop_drains_finished_worker_only
 			service.test_stop_during_tracker_read
+			service.test_terminal_cleanup_during_stop
 
-			io.put_string ("63 Eiffel tests passed.%N")
+			io.put_string ("64 Eiffel tests passed.%N")
 		end
 
 end

@@ -33,6 +33,19 @@ feature -- Publication lifecycle
 		end
 
 	test_stop_drains_finished_worker_only
+		do
+			exercise_stop (False, False)
+		end
+
+	test_terminal_cleanup_during_stop
+		do
+			exercise_stop (True, False)
+			exercise_stop (True, True)
+		end
+
+feature {NONE} -- Stop fixture
+
+	exercise_stop (a_terminal, a_self_cleaned: BOOLEAN)
 		local
 			file: RAW_FILE
 			service: SYM_TEST_ORCHESTRATOR
@@ -45,6 +58,7 @@ feature -- Publication lifecycle
 			create logger.make_stdout
 			create service.make (create {SYM_WORKFLOW_STORE}.make (file.path), logger)
 			assert ("service configured", service.is_ready)
+			if a_terminal then service.request_terminal_cleanup (a_self_cleaned) end
 			create publisher.make (logger)
 			service.install_publisher (publisher)
 			publisher.launch
@@ -54,10 +68,18 @@ feature -- Publication lifecycle
 			assert ("publisher drained and joined", publisher.terminated)
 			assert ("only pre-stop result delivered", publisher.delivery_count = 1 and then
 				attached publisher.last_answer as answer and then answer.same_string ("finished"))
+			if a_terminal and then not a_self_cleaned then
+				assert ("original workspace cleaned once after join while claimed",
+					service.cleanup_count = 1 and service.cleaned_after_join)
+			else
+				assert ("no unnecessary removal", service.cleanup_count = 0)
+			end
 			assert ("workers and claims released", service.running_count = 0 and service.claims_released)
 			assert ("no retries or shutdown errors", service.retrying_count = 0 and service.last_error = Void)
 			file.delete
 		end
+
+feature -- Publication lifecycle
 
 	test_failed_reload_revokes_before_logging
 		local

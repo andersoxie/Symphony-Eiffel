@@ -9,7 +9,7 @@ inherit
 		export
 			{TEST_SYM_ORCHESTRATOR} reload_workflow
 		redefine
-			startup_terminal_cleanup, poll_and_dispatch, handle_worker_exit
+			startup_terminal_cleanup, poll_and_dispatch, handle_worker_exit, cleanup_workspace
 		end
 
 create
@@ -29,7 +29,27 @@ feature -- Fixture
 
 	cancelled_before_handoff: BOOLEAN
 
+	request_terminal_cleanup (a_self_cleaned: BOOLEAN)
+		do
+			terminal := True
+			self_cleaned := a_self_cleaned
+		end
+
+	cleanup_count: INTEGER
+
+	cleaned_after_join: BOOLEAN
+
 feature {NONE} -- One controlled service tick
+
+	terminal, self_cleaned: BOOLEAN
+
+	cleanup_workspace (a_identifier: READABLE_STRING_GENERAL; a_config: SYM_CONFIG)
+		do
+			cleanup_count := cleanup_count + 1
+			cleaned_after_join := attached running.item ("late") as entry and then
+				entry.worker.terminated and then claimed.has ("late") and then
+				entry.config = a_config and then entry.workspace_identifier.same_string_general (a_identifier)
+		end
 
 	handle_worker_exit (a_id: STRING_32; a_entry: SYM_RUNNING_ENTRY; a_schedule_retries: BOOLEAN)
 		do
@@ -47,6 +67,7 @@ feature {NONE} -- One controlled service tick
 		local
 			worker: SYM_TEST_EXIT_WORKER
 			issue: SYM_ISSUE
+			entry: SYM_RUNNING_ENTRY
 		do
 			if attached effective_workflow as workflow and then attached effective_config as config and then
 				attached tracker as gateway
@@ -54,11 +75,20 @@ feature {NONE} -- One controlled service tick
 				across <<"finished", "late">> as id loop
 					create issue.make (id.item, id.item, "Test", "open")
 					create worker.make (issue, Void, workflow, config, gateway, logger)
-					if id.item.same_string ("late") then worker.hold_until_cancelled end
+					if id.item.same_string ("late") then
+						if terminal then worker.hold_through_reconciliation (self_cleaned)
+						else worker.hold_until_cancelled end
+					end
 					worker.launch
 					check launched: worker.is_last_launch_successful then
-						running.force (create {SYM_RUNNING_ENTRY}.make (issue, worker, 0, config), issue.id)
+						create entry.make (issue, worker, 0, config)
+						running.force (entry, issue.id)
 						claimed.force (True, issue.id)
+						if terminal and then id.item.same_string ("late") then
+							entry.set_issue (create {SYM_ISSUE}.make ("late", "renamed", "Test", "closed"))
+							entry.mark_forced_stop ("issue entered terminal state", False, True)
+							worker.cancel
+						end
 					end
 					if id.item.same_string ("finished") then worker.join end
 				end
