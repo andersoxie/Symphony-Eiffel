@@ -43,7 +43,6 @@ feature -- Publication lifecycle
 		do
 			create file.make_open_temporary
 			create data.make_open_temporary
-			data.put_string ("{}")
 			data.close
 			create old_root.make_with_path (file.path.absolute_path.appended_with_extension ("old"))
 			create new_root.make_with_path (file.path.absolute_path.appended_with_extension ("new"))
@@ -69,9 +68,16 @@ feature -- Publication lifecycle
 			service.reload_workflow
 			service.process_worker_exits (True)
 			assert ("continuation scheduled", service.is_ready and service.retrying_count = 1)
-			service.process_due_retries
-			assert ("bad tracker data requeues", service.retrying_count = 1 and not service.attempted_launch)
 			entry := "[{%"id%":%"37%",%"identifier%":%"ISSUE-37%",%"title%":%"Test%",%"dispatchable%":true,%"state%":%""
+			across <<"", entry + "closed%"}", "{}">> as invalid loop
+				data.open_write
+				data.put_string (invalid.item)
+				data.close
+				service.process_due_retries
+				assert ("empty, truncated or malformed input requeues without cleanup",
+					service.retrying_count = 1 and not service.claims_released and not service.attempted_launch and
+					original.exists and sentinel.exists)
+			end
 			data.open_write
 			data.put_string (entry + "open%"}]")
 			data.close

@@ -88,22 +88,42 @@ feature -- Contract
 
 feature {NONE} -- Reading
 
-	read_and_filter (a_states, a_ids: detachable LIST [STRING_32])
+	read_snapshot: detachable STRING_8
+			-- A short read during a rewrite cannot safely indicate a missing issue.
 		local
 			f: RAW_FILE
+			size: INTEGER
+		do
+			create f.make_with_path (source_path)
+			if f.exists and then f.is_plain and then f.is_readable then
+				f.open_read
+				size := f.count
+				if size = 0 then
+					create Result.make_empty
+				elseif size > 0 then
+					f.read_stream (size)
+					if f.last_string.count = size and then f.count = size then Result := f.last_string end
+				end
+				f.close
+			end
+		rescue
+				-- Let read_and_filter turn file exceptions into recoverable failures.
+			if attached f as open_file and then open_file.is_open_read then open_file.close end
+		end
+
+	read_and_filter (a_states, a_ids: detachable LIST [STRING_32])
+		local
+			failed: BOOLEAN
 			v: detachable JSON_VALUE
 			a: detachable JSON_ARRAY
 			seen_ids, seen_identifiers, seen_workspace_keys: HASH_TABLE [BOOLEAN, STRING_32]
 			identifier_key, workspace_key: STRING_32
 		do
-			create f.make_with_path (source_path)
-			if not f.exists or else not f.is_plain or else not f.is_readable then
-				create last_error.make ("tracker_request", "Cannot read JSON tracker file: " + source_path.name)
-			else
-				f.open_read
-				f.read_stream (f.count)
-				v := json.parsed_value (f.last_string)
-				f.close
+			if failed then
+				last_issues.wipe_out
+				create last_error.make ("tracker_request", "Unexpected error while reading JSON tracker file")
+			elseif attached read_snapshot as data then
+				if not data.is_empty then v := json.parsed_value (data) end
 				if attached {JSON_ARRAY} v as root_array then
 					a := root_array
 				elseif attached {JSON_OBJECT} v as root_object then
@@ -149,11 +169,12 @@ feature {NONE} -- Reading
 				else
 					create last_error.make ("tracker_response", "JSON tracker root must be an array or an object with an issues array")
 				end
+			else
+				create last_error.make ("tracker_request", "Cannot read JSON tracker file: " + source_path.name)
 			end
 		rescue
-			if attached f as open_file and then open_file.is_open_read then open_file.close end
-			last_issues.wipe_out
-			create last_error.make ("tracker_request", "Unexpected error while reading JSON tracker file")
+			failed := True
+			retry
 		end
 
 	normalized_has (a_values: LIST [STRING_32]; a_value: READABLE_STRING_GENERAL): BOOLEAN
