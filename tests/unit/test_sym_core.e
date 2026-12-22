@@ -629,6 +629,8 @@ feature -- Observability tests
 			logger: SYM_LOGGER
 			log_file: PLAIN_TEXT_FILE
 			wire_value: JSON_STRING
+			fields: JSON_OBJECT
+			label: STRING_32
 			message, expected: STRING_32
 			line: STRING_8
 		do
@@ -642,7 +644,10 @@ feature -- Observability tests
 			create log_file.make_open_temporary
 			log_file.close
 			create logger.make (log_file.path)
-			logger.error ("test_unicode", message, Void)
+			label := {STRING_32} "%/128640/ feature"
+			create fields.make_empty
+			fields.put (json.encoded_string (label), "label")
+			logger.error_with_fields ("test_unicode", message, create {SYM_LOG_CONTEXT}.make_with_values (Void, Void, label), fields)
 			log_file.open_read
 			log_file.read_line
 			line := log_file.last_string.twin
@@ -655,6 +660,10 @@ feature -- Observability tests
 				line.has_substring ("|\\u0085\\u2028\\u2029|\u0085\u2028\u2029"))
 			expected.append ({STRING_32} "|\u0085\u2028\u2029|%/133/%/8232/%/8233/")
 			assert ("JSON message decodes to scalar values", is_rescue_event (line, "test_unicode", expected))
+			assert ("diagnostic context and fields preserve Unicode", attached json.parsed_object (line) as record and then
+				attached json.string (record, "session_id") as session and then session.same_string (label) and then
+				attached json.object (record, "fields") as data and then
+				attached json.string (data, "label") as value and then value.same_string (label))
 		end
 
 	test_runner_logs_hook_callback_exception
@@ -939,6 +948,9 @@ feature -- Scheduling policy tests
 			issue: SYM_ISSUE
 			labels, required: ARRAYED_LIST [STRING_32]
 			strings: SYM_STRINGS
+			runner: SYM_TEST_TIMED_RUNNER
+			config: SYM_CONFIG
+			path: PATH
 		do
 			create issue.make ("opaque", "EIFFEL-1", "Route labels", "Todo")
 			create strings
@@ -953,6 +965,14 @@ feature -- Scheduling policy tests
 			assert ("equal label values route", strings.has_all_labels (issue.labels, required))
 			required.extend ("backend")
 			assert ("missing label blocks", not strings.has_all_labels (issue.labels, required))
+
+			create runner.make
+			create path.make_from_string ("WORKFLOW.md")
+			create config.make (create {SYM_WORKFLOW}.make (base_memory_config, "prompt", path.absolute_path, "test"))
+			config.required_labels.extend ({STRING_32} "%/128640/ feature")
+			issue.set_labels (<<{STRING_32} "%/9733/ changed">>)
+			assert ("routing diagnostic decodes both UTF-8 arrays", runner.routability_message (issue, config).has_substring (
+				{STRING_32} "labels=[%"%/9733/ changed%"], required_labels=[%"%/128640/ feature%"]"))
 		end
 
 	test_retry_backoff_and_dispatch_order

@@ -341,9 +341,9 @@ feature {NONE} -- Turn loop
 			create Result.make_from_string ("Issue is active but no longer routable (dispatchable=")
 			Result.append_string_general (a_issue.dispatchable.out)
 			Result.append_string_general (", labels=")
-			Result.append_string_general (json.string_array (a_issue.labels).representation)
+			{UTF_CONVERTER}.utf_8_string_8_into_string_32 (json.string_array (a_issue.labels).representation, Result)
 			Result.append_string_general (", required_labels=")
-			Result.append_string_general (json.string_array (a_config.required_labels).representation)
+			{UTF_CONVERTER}.utf_8_string_8_into_string_32 (json.string_array (a_config.required_labels).representation, Result)
 			Result.append_character (')')
 		end
 

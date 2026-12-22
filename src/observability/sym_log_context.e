@@ -133,12 +133,10 @@ feature {NONE} -- JSON construction
 		a_value: detachable READABLE_STRING_GENERAL)
 		local
 			l_key: JSON_STRING
-			l_value: JSON_STRING
 		do
 			create l_key.make_from_string (a_key)
 			if attached a_value as v then
-				create l_value.make_from_string_general (v)
-				a_object.put (l_value, l_key)
+				a_object.put ({SYM_JSON}.encoded_string (v), l_key)
 			else
 				a_object.put (Void, l_key)
 			end

@@ -327,11 +327,13 @@ feature {NONE} -- Redaction
 	sanitized_object (a_object: JSON_OBJECT): JSON_OBJECT
 		local
 			l_key: JSON_STRING
+			name: STRING_32
 		do
 			create Result.make_with_capacity (a_object.count)
 			across a_object as c loop
-				create l_key.make_from_string_32 (c.key.unescaped_string_32)
-				if is_secret_key (c.key.unescaped_string_32) then
+				name := {SYM_JSON}.decoded_string (c.key)
+				l_key := {SYM_JSON}.encoded_string (name)
+				if is_secret_key (name) then
 					Result.put (redaction_value, l_key)
 				else
 					Result.put (sanitized_value (c.item), l_key)
@@ -352,7 +354,7 @@ feature {NONE} -- Redaction
 				end
 				Result := a
 			elseif attached {JSON_STRING} a_value as source_string then
-				create {JSON_STRING} Result.make_from_string_32 (source_string.unescaped_string_32)
+				Result := {SYM_JSON}.encoded_string ({SYM_JSON}.decoded_string (source_string))
 			elseif attached {JSON_NUMBER} a_value as source_number then
 				if source_number.is_integer then
 					create {JSON_NUMBER} Result.make_integer (source_number.integer_64_item)
