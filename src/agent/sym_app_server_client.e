@@ -64,15 +64,13 @@ feature -- Session state
 		do
 			Result := not thread_id.is_empty and transport.is_running
 		ensure
-			started_definition: Result = (not thread_id.is_empty and transport.is_running)
+			started_has_thread: Result implies not thread_id.is_empty
 		end
 
 	has_live_process: BOOLEAN
 			-- Does this client still own an app-server process that has not exited?
 		do
 			Result := transport.has_live_processes
-		ensure
-			live_process_definition: Result = transport.has_live_processes
 		end
 
 	set_event_handler (a_handler: detachable PROCEDURE [SYM_AGENT_EVENT])

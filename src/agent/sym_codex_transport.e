@@ -43,7 +43,7 @@ feature -- Status
 		do
 			Result := attached process as p and then p.is_running
 		ensure
-			running_process_available: Result implies attached process as p and then p.is_running
+			running_process_available: Result implies process /= Void
 		end
 
 	has_live_processes: BOOLEAN
@@ -51,7 +51,6 @@ feature -- Status
 		do
 			Result := (attached process_guard as guard and then guard.has_live_members) or else is_running
 		ensure
-			running_process_is_live: is_running implies Result
 			no_owner_is_not_live: (process = Void and process_guard = Void) implies not Result
 		end
 
@@ -353,6 +352,9 @@ feature {NONE} -- Message wait implementation
 			started_at := clock.monotonic_milliseconds
 			deadline_base := inbox.activity_milliseconds
 			from until done loop
+					-- An empty read only proves inactivity up to this sample.
+					-- A listener can queue an on-time record while we check exit.
+				now := clock.monotonic_milliseconds
 				line := inbox.next_record
 				exited := line = Void and then not is_running
 				if exited then
@@ -360,7 +362,6 @@ feature {NONE} -- Message wait implementation
 						-- have queued a final record since our first empty read.
 					line := inbox.next_record
 				end
-				now := clock.monotonic_milliseconds
 					-- A blocked log sink can delay consumption of an on-time reply.
 				if not launch_allowed then
 					create last_error.make ("agent_cancelled", "Agent run was cancelled")
@@ -370,7 +371,7 @@ feature {NONE} -- Message wait implementation
 				then
 					create last_error.make ("codex_stall_timeout", "codex stall timeout")
 					done := True
-				elseif not a_activity_extends_timeout and then now - started_at >= a_timeout_ms then
+				elseif not a_activity_extends_timeout and then clock.monotonic_milliseconds - started_at >= a_timeout_ms then
 					create last_error.make ("codex_timeout", "App-server response was not received before the configured timeout")
 					done := True
 				else

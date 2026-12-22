@@ -8,9 +8,16 @@ inherit
 	SYM_APP_SERVER_CLIENT
 
 create
-	make_for_launch
+	make_for_launch, make_with_peer
 
 feature {NONE} -- Initialization
+
+	make_with_peer (a_peer: SYM_CODEX_TRANSPORT)
+		do
+			make
+			transport := a_peer
+			thread_id.append_string_general ("test")
+		end
 
 	make_for_launch (a_shell: SYM_SHELL_RUNNER)
 		do

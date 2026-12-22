@@ -23,11 +23,31 @@ feature -- Fixture
 			exit_output := a_output
 		end
 
+	start_live_poll (a_exit_after_poll: BOOLEAN)
+			-- A real PROCESS interface without a running subprocess.
+		local
+			peer: SYM_TEST_DELAYED_EXIT_PROCESS
+		do
+			create peer.make_delayed (False)
+			peer.launch
+			process := peer
+			if a_exit_after_poll then
+				peer.exit_after_poll
+			else
+				pause_for_reply := True
+			end
+		end
+
 	is_running: BOOLEAN
 		do
 			if attached exit_output as output then
 				exit_output := Void
 				inbox.append_stdout (output)
+			end
+			if pause_for_reply then
+				pause_for_reply := False
+				queue_reply
+				environment.sleep (400_000_000)
 			end
 			Result := Precursor
 		end
@@ -43,6 +63,8 @@ feature -- Fixture
 		end
 
 feature {NONE} -- Pending callback
+
+	pause_for_reply: BOOLEAN
 
 	exit_output: detachable STRING_8
 

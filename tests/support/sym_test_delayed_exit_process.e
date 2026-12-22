@@ -7,7 +7,7 @@ class
 inherit
 	PROCESS_IMP
 		redefine
-			launch, terminate_tree, wait_for_exit_with_timeout, exit_code
+			launch, is_running, terminate_tree, wait_for_exit_with_timeout, exit_code
 		end
 
 create
@@ -21,11 +21,25 @@ feature {NONE} -- Initialization
 			raise_on_failure := a_raise
 		end
 
-	raise_on_failure: BOOLEAN
+	raise_on_failure, exit_pending: BOOLEAN
 
 feature -- Process doubles
 
 	termination_attempts, waits_after_kill, waits_after_rejection: INTEGER
+
+	exit_after_poll
+		do
+			exit_pending := True
+		end
+
+	is_running: BOOLEAN
+		do
+			Result := Precursor
+			if exit_pending then
+				exit_pending := False
+				has_exited := True
+			end
+		end
 
 	launch
 		do

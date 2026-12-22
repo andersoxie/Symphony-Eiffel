@@ -78,6 +78,37 @@ feature -- App-server messages
 				cancelled.code.same_string ("agent_cancelled") and then transport.last_message = Void)
 		end
 
+	test_reply_during_live_poll
+			-- A listener can queue a reply while the reader is descheduled
+			-- after an empty read, before the child status is sampled.
+		local
+			transport: SYM_TEST_BUFFERED_TRANSPORT
+			timer: SYM_CODEX_STALL_TIMER
+			client: SYM_TEST_LAUNCH_CLIENT
+		do
+			create transport.make
+			transport.start_live_poll (False)
+			create timer.make (250)
+			transport.set_stall_timer (timer)
+			transport.begin_activity_window
+			transport.next_message (5_000)
+			assert ("on-time reply during poll", transport.last_message /= Void and then not timer.detected)
+			create transport.make
+			transport.start_live_poll (False)
+			transport.next_message_with_absolute_timeout (250)
+			assert ("absolute deadline unchanged", transport.last_message = Void and then
+				attached transport.last_error as timeout and then timeout.code.same_string ("codex_timeout"))
+
+				-- The monitor can publish exit after a True sample. Contracts
+				-- must not read the native state a second time.
+			create transport.make
+			create client.make_with_peer (transport)
+			transport.start_live_poll (True)
+			assert ("session snapshots are stable", client.is_started and then not client.is_started)
+			transport.start_live_poll (True)
+			assert ("liveness snapshots are stable", client.has_live_process and then not client.has_live_process)
+		end
+
 	test_stall_timeout_reload
 		local
 			timer: SYM_CODEX_STALL_TIMER
