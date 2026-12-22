@@ -196,7 +196,7 @@ feature {NONE} -- Requests and atomic snapshots
 	refreshed_issue (a_number: INTEGER_64): detachable SYM_ISSUE
 			-- Read the intended issue directly so pagination cannot delay the final check.
 		do
-			runner.run_for_completion ("gh", request_arguments (a_number), request_directory, request_timeout_ms)
+			runner.run_for_completion ("gh", request_arguments (a_number), request_directory, request_timeout_ms, Void)
 			if runner.last_result.is_success and then not runner.last_output_truncated and then
 				attached json.parsed_object (runner.last_result.output) as record
 			then
@@ -230,7 +230,10 @@ feature {NONE} -- Requests and atomic snapshots
 				args.extend (body.path.absolute_path.name)
 					-- The issue GET can block while the operator revokes permission.
 				if a_workflow_is_current.item ([]) then
-					runner.run_for_completion ("gh", args, request_directory, request_timeout_ms)
+						-- A Windows launch may queue behind another child. Revalidate
+						-- again after acquiring the slot, before starting the CLI.
+					runner.run_for_completion ("gh", args, request_directory, request_timeout_ms, a_workflow_is_current)
+					skipped := runner.last_launch_skipped
 					posted := runner.last_result.is_success
 				else
 					skipped := True

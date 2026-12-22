@@ -62,6 +62,9 @@ feature -- Access
 	last_output_truncated: BOOLEAN
 			-- Was stdout or stderr truncated in the last run?
 
+	last_launch_skipped: BOOLEAN
+			-- Did the final permission check suppress the last launch?
+
 feature -- Execution
 
 	run_hook (a_script: READABLE_STRING_GENERAL; a_cwd: PATH; a_timeout_ms: INTEGER_64)
@@ -120,11 +123,11 @@ feature {NONE} -- Hook launch
 				args.extend ("Bypass")
 				args.extend ("-Command")
 				args.extend (a_script)
-				run_with_environment (powershell_executable, args, a_cwd, a_timeout_ms, a_variables, False)
+				run_with_environment (powershell_executable, args, a_cwd, a_timeout_ms, a_variables, False, Void)
 			else
 				args.extend ("-lc")
 				args.extend (a_script)
-				run_with_environment ("sh", args, a_cwd, a_timeout_ms, a_variables, False)
+				run_with_environment ("sh", args, a_cwd, a_timeout_ms, a_variables, False, Void)
 			end
 		ensure
 			result_recorded: last_result /= old last_result
@@ -153,20 +156,20 @@ feature -- Execution
 			executable_present: not a_executable.is_empty
 			positive_timeout: a_timeout_ms > 0
 		do
-			run_with_environment (a_executable, a_arguments, a_cwd, a_timeout_ms, Void, False)
+			run_with_environment (a_executable, a_arguments, a_cwd, a_timeout_ms, Void, False, Void)
 		ensure
 			result_recorded: last_result /= old last_result
 		end
 
 	run_for_completion (a_executable: READABLE_STRING_GENERAL; a_arguments: ITERABLE [READABLE_STRING_GENERAL];
-		a_cwd: PATH; a_timeout_ms: INTEGER_64)
+		a_cwd: PATH; a_timeout_ms: INTEGER_64; a_guard: detachable FUNCTION [BOOLEAN])
 			-- Only the publisher waits through failed termination. Its caller owns
 			-- the issue reservation and any comment body until the CLI exits.
 		require
 			executable_present: not a_executable.is_empty
 			positive_timeout: a_timeout_ms > 0
 		do
-			run_with_environment (a_executable, a_arguments, a_cwd, a_timeout_ms, Void, True)
+			run_with_environment (a_executable, a_arguments, a_cwd, a_timeout_ms, Void, True, a_guard)
 		ensure
 			result_recorded: last_result /= old last_result
 		end
@@ -175,7 +178,7 @@ feature {NONE} -- Process execution
 
 	run_with_environment (a_executable: READABLE_STRING_GENERAL; a_arguments: ITERABLE [READABLE_STRING_GENERAL];
 		a_cwd: PATH; a_timeout_ms: INTEGER_64; a_variables: detachable HASH_TABLE [READABLE_STRING_GENERAL, READABLE_STRING_GENERAL];
-		a_confirm_exit: BOOLEAN)
+		a_confirm_exit: BOOLEAN; a_guard: detachable FUNCTION [BOOLEAN])
 		local
 			process: PROCESS
 			capture: SYM_PROCESS_OUTPUT
@@ -185,12 +188,24 @@ feature {NONE} -- Process execution
 		do
 			if not retried then
 				last_output_truncated := False
+				last_launch_skipped := False
 				process := process_launcher (a_executable, a_arguments, a_cwd)
 				if attached a_variables as variables then process.set_environment_variable_table (variables) end
 				create capture.make_with_limit (output_limit)
 				process.redirect_output_to_agent (agent capture.append_output)
 				process.redirect_error_to_agent (agent capture.append_error)
-				process.launch
+				if attached a_guard as guard then
+					if attached {SYM_GUARDED_PROCESS} process as guarded then
+						guarded.set_launch_guard (guard)
+						guarded.launch
+						last_launch_skipped := guarded.launch_skipped
+					else
+							-- A replacement launcher must not bypass the guard.
+						last_launch_skipped := True
+					end
+				else
+					process.launch
+				end
 				if process.launched then
 					timeout := a_timeout_ms.max (1).min ({INTEGER}.max_value).to_integer_32
 					process.wait_for_exit_with_timeout (timeout)
@@ -204,6 +219,8 @@ feature {NONE} -- Process execution
 						create last_result.make (True, True, -1, capture.output_snapshot, capture.error_snapshot)
 					end
 					last_output_truncated := capture.has_overflowed
+				elseif last_launch_skipped then
+					create last_result.make (False, False, -1, "", "")
 				else
 					create last_result.make (False, False, -1, "", "process launch failed")
 				end

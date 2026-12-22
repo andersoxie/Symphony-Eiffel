@@ -79,16 +79,23 @@ feature -- Queued outcomes
 
 feature -- Execution
 
-	run_for_completion (a_executable: READABLE_STRING_GENERAL; a_arguments: ITERABLE [READABLE_STRING_GENERAL]; a_cwd: PATH; a_timeout_ms: INTEGER_64)
+	run_for_completion (a_executable: READABLE_STRING_GENERAL; a_arguments: ITERABLE [READABLE_STRING_GENERAL];
+		a_cwd: PATH; a_timeout_ms: INTEGER_64; a_guard: detachable FUNCTION [BOOLEAN])
 		do
-			completion_call_count := completion_call_count + 1
-			run (a_executable, a_arguments, a_cwd, a_timeout_ms)
+			last_launch_skipped := attached a_guard as guard and then not guard.item ([])
+			if last_launch_skipped then
+				create last_result.make (False, False, -1, "", "")
+			else
+				completion_call_count := completion_call_count + 1
+				run (a_executable, a_arguments, a_cwd, a_timeout_ms)
+			end
 		end
 
 	run (a_executable: READABLE_STRING_GENERAL; a_arguments: ITERABLE [READABLE_STRING_GENERAL]; a_cwd: PATH; a_timeout_ms: INTEGER_64)
 		local
 			file: RAW_FILE
 		do
+			last_launch_skipped := False
 			call_count := call_count + 1
 			executable := a_executable.to_string_32.twin
 			create arguments.make (10)

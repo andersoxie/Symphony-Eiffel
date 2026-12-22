@@ -80,7 +80,7 @@ feature -- Completion cleanup
 			create args.make (0)
 			across <<False, True>> as raises loop
 				create runner.make_delayed (raises.item)
-				runner.run_for_completion ("gh", args, cwd, 100)
+				runner.run_for_completion ("gh", args, cwd, 100, Void)
 				assert ("retry a rejected kill only", runner.child.termination_attempts = 2)
 				assert ("keep ownership after accepted kill", runner.child.waits_after_kill = 2 and then runner.child.has_exited)
 				assert ("late exit does not turn failure into success", not runner.last_result.is_success)

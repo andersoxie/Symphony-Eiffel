@@ -5,7 +5,7 @@ class
 	SYM_PLATFORM_PROCESS
 
 inherit
-	PROCESS_IMP
+	SYM_GUARDED_PROCESS
 		redefine
 			create_child_process_manager
 		end
