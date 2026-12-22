@@ -68,6 +68,26 @@ feature -- Capture tests
 			assert ("snapshot changes do not overflow", not capture.has_overflowed)
 		end
 
+feature -- Completion cleanup
+
+	test_completion_waits_for_confirmed_exit
+		local
+			runner: SYM_TEST_DELAYED_EXIT_SHELL
+			cwd: PATH
+			args: ARRAYED_LIST [READABLE_STRING_GENERAL]
+		do
+			create cwd.make_current
+			create args.make (0)
+			across <<False, True>> as raises loop
+				create runner.make_delayed (raises.item)
+				runner.run_for_completion ("gh", args, cwd, 100)
+				assert ("retry a rejected kill only", runner.child.termination_attempts = 2)
+				assert ("keep ownership after accepted kill", runner.child.waits_after_kill = 2 and then runner.child.has_exited)
+				assert ("late exit does not turn failure into success", not runner.last_result.is_success)
+				assert ("distinguish timeout from exception", runner.last_result.timed_out = not raises.item)
+			end
+		end
+
 feature -- Real process tests
 
 	test_shell_runner_stops_child_before_logging_launch_failure

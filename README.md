@@ -159,7 +159,7 @@ failures, including native C compiler failures that some Eiffel driver versions 
 their exit code. The `tests` target can also be opened in EiffelStudio and run from the AutoTest
 tool.
 
-The harness currently runs 55 tests. GitHub coverage includes completion comments, configuration
+The harness currently runs 56 tests. GitHub coverage includes completion comments, configuration
 invalidation, fresh ID refreshes, multiple pages, pull-request exclusion, failure and recovery,
 malformed and duplicate records, truncated output, and secret-name retention across adapter
 replacement. Queued CLI outcomes keep those tracker tests independent of GitHub credentials and
@@ -480,7 +480,10 @@ The scheduler defers another attempt for the same issue until its comment finish
 defers new dispatches when active workers plus outstanding comments reach twice
 `agent.max_concurrent_agents`. Existing workers continue through reconciliation.
 `--once` and graceful service shutdown wait for accepted comments and file cleanup. Each
-GitHub read and write uses the configured `request_timeout_ms`.
+GitHub read and write uses the configured `request_timeout_ms`. If a completion request
+times out, the publisher retains the issue reservation and any comment file until the
+CLI exits. An unresponsive process can delay later comments and graceful shutdown.
+The host logs `completion_cleanup_pending` if the initial termination attempt is insufficient.
 
 For older models that omit the message phase, Symphony uses the last synchronous agent message.
 Only enable this for issues whose readers may see the answer. The agent receives no extra tools

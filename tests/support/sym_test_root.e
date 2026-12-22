@@ -80,6 +80,7 @@ feature {NONE} -- Initialization
 			process_output.test_named_executable_with_arguments_and_working_directory
 			process_output.test_shell_runner_large_output_and_overflow
 			process_output.test_shell_runner_timeout_and_reuse
+			process_output.test_completion_waits_for_confirmed_exit
 			process_output.test_shell_runner_stops_child_before_logging_launch_failure
 
 			create windows_launch
@@ -88,7 +89,7 @@ feature {NONE} -- Initialization
 			create gateway
 			gateway.test_secret_names_survive_adapter_replacements
 
-			io.put_string ("55 Eiffel tests passed.%N")
+			io.put_string ("56 Eiffel tests passed.%N")
 		end
 
 end

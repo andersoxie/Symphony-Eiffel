@@ -120,11 +120,11 @@ feature {NONE} -- Hook launch
 				args.extend ("Bypass")
 				args.extend ("-Command")
 				args.extend (a_script)
-				run_with_environment (powershell_executable, args, a_cwd, a_timeout_ms, a_variables)
+				run_with_environment (powershell_executable, args, a_cwd, a_timeout_ms, a_variables, False)
 			else
 				args.extend ("-lc")
 				args.extend (a_script)
-				run_with_environment ("sh", args, a_cwd, a_timeout_ms, a_variables)
+				run_with_environment ("sh", args, a_cwd, a_timeout_ms, a_variables, False)
 			end
 		ensure
 			result_recorded: last_result /= old last_result
@@ -153,7 +153,20 @@ feature -- Execution
 			executable_present: not a_executable.is_empty
 			positive_timeout: a_timeout_ms > 0
 		do
-			run_with_environment (a_executable, a_arguments, a_cwd, a_timeout_ms, Void)
+			run_with_environment (a_executable, a_arguments, a_cwd, a_timeout_ms, Void, False)
+		ensure
+			result_recorded: last_result /= old last_result
+		end
+
+	run_for_completion (a_executable: READABLE_STRING_GENERAL; a_arguments: ITERABLE [READABLE_STRING_GENERAL];
+		a_cwd: PATH; a_timeout_ms: INTEGER_64)
+			-- Only the publisher waits through failed termination. Its caller owns
+			-- the issue reservation and any comment body until the CLI exits.
+		require
+			executable_present: not a_executable.is_empty
+			positive_timeout: a_timeout_ms > 0
+		do
+			run_with_environment (a_executable, a_arguments, a_cwd, a_timeout_ms, Void, True)
 		ensure
 			result_recorded: last_result /= old last_result
 		end
@@ -161,7 +174,8 @@ feature -- Execution
 feature {NONE} -- Process execution
 
 	run_with_environment (a_executable: READABLE_STRING_GENERAL; a_arguments: ITERABLE [READABLE_STRING_GENERAL];
-		a_cwd: PATH; a_timeout_ms: INTEGER_64; a_variables: detachable HASH_TABLE [READABLE_STRING_GENERAL, READABLE_STRING_GENERAL])
+		a_cwd: PATH; a_timeout_ms: INTEGER_64; a_variables: detachable HASH_TABLE [READABLE_STRING_GENERAL, READABLE_STRING_GENERAL];
+		a_confirm_exit: BOOLEAN)
 		local
 			process: PROCESS
 			capture: SYM_PROCESS_OUTPUT
@@ -182,8 +196,7 @@ feature {NONE} -- Process execution
 					process.wait_for_exit_with_timeout (timeout)
 					if not process.has_exited then
 						timed_out := True
-						process.terminate_tree
-						process.wait_for_exit_with_timeout (5_000)
+						stop_process (process, a_confirm_exit)
 					end
 					if process.has_exited then
 						create last_result.make (True, timed_out, process.exit_code, capture.output_snapshot, capture.error_snapshot)
@@ -199,7 +212,7 @@ feature {NONE} -- Process execution
 			result_recorded: last_result /= old last_result
 		rescue
 			caught := {EXCEPTION_MANAGER}.last_exception
-			if attached process as owned_process then terminate_after_exception (owned_process) end
+			if attached process as owned_process then stop_process (owned_process, a_confirm_exit) end
 			last_output_truncated := False
 			create last_result.make (False, False, -1, "", "unexpected process launch failure")
 			logger.error_captured_exception_type ("shell_run_failed", caught)
@@ -239,20 +252,35 @@ feature {SYM_CODEX_TRANSPORT} -- Process creation
 			Result.enable_launch_in_new_process_group
 		end
 
-feature {NONE} -- Exceptional process cleanup
+feature {NONE} -- Process cleanup
 
-	terminate_after_exception (a_process: PROCESS)
-			-- Attempt bounded cleanup even if launch/wait/capture raised.
+	stop_process (a_process: PROCESS; a_confirm_exit: BOOLEAN)
+			-- A successful termination request is asynchronous. Once accepted,
+			-- only wait for the process and its output listeners to finish.
+		do
+			attempt_termination (a_process, True)
+			if a_confirm_exit and then a_process.is_running then
+				logger.warning ("completion_cleanup_pending", "Waiting for the GitHub CLI to exit after termination", Void)
+				from until not a_process.is_running loop
+						-- Native failures may return immediately or raise repeatedly.
+					environment.sleep (250_000_000)
+					attempt_termination (a_process, False)
+				end
+			end
+		ensure
+			ownership_released: a_confirm_exit implies not a_process.is_running
+		end
+
+	attempt_termination (a_process: PROCESS; a_log_error: BOOLEAN)
 		local
 			retried: BOOLEAN
 		do
-			if not retried and then a_process.launched and then not a_process.has_exited then
+			if not retried and then a_process.is_running then
 				if not a_process.force_terminated then a_process.terminate_tree end
 				a_process.wait_for_exit_with_timeout (5_000)
 			end
 		rescue
-			-- Preserve the caller's generic error even if native cleanup raises.
-			logger.error_last_exception_type ("shell_termination_failed")
+			if a_log_error then logger.error_last_exception_type ("shell_termination_failed") end
 			retried := True
 			retry
 		end

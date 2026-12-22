@@ -8,7 +8,8 @@ inherit
 	SYM_SHELL_RUNNER
 		redefine
 			make_with_logger,
-			run
+			run,
+			run_for_completion
 		end
 
 create
@@ -31,6 +32,8 @@ feature {NONE} -- Initialization
 feature -- Observation
 
 	call_count: INTEGER
+
+	completion_call_count: INTEGER
 
 	executable: STRING_32
 
@@ -75,6 +78,12 @@ feature -- Queued outcomes
 		end
 
 feature -- Execution
+
+	run_for_completion (a_executable: READABLE_STRING_GENERAL; a_arguments: ITERABLE [READABLE_STRING_GENERAL]; a_cwd: PATH; a_timeout_ms: INTEGER_64)
+		do
+			completion_call_count := completion_call_count + 1
+			run (a_executable, a_arguments, a_cwd, a_timeout_ms)
+		end
 
 	run (a_executable: READABLE_STRING_GENERAL; a_arguments: ITERABLE [READABLE_STRING_GENERAL]; a_cwd: PATH; a_timeout_ms: INTEGER_64)
 		local

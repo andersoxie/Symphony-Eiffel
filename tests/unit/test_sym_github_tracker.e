@@ -261,6 +261,7 @@ feature -- Completion comments
 			runner.enqueue_success ("")
 			tracker.report_completion (c, issue, answer, agent workflow_unchanged)
 			assert ("one read and one write per report", runner.call_count = 7 and runner.pending_count = 0)
+			assert ("only completion reads and writes require confirmed exit", runner.completion_call_count = 6)
 			assert ("configured host command", runner.executable.same_string ("gh") and then
 				runner.cwd.is_equal (c.workflow_path.parent) and then runner.timeouts.last = 12_345)
 			assert ("target uses decoded issue and configured repository", runner.arguments.count = 7 and then
