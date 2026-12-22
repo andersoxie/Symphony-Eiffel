@@ -95,6 +95,7 @@ feature {NONE} -- Initialization
 			create windows_launch
 			windows_launch.test_launch_serialization_and_recovery
 			windows_launch.test_revoked_comment_waiting_for_launch
+			windows_launch.test_revoked_comment_after_preflight
 			windows_launch.test_slow_comment_check_allows_other_launches
 			windows_launch.test_cancel_during_app_server_launch
 
@@ -108,7 +109,7 @@ feature {NONE} -- Initialization
 			service.test_terminal_cleanup_during_stop
 			service.test_worker_finishes_while_stopped_poll_is_blocked
 
-			io.put_string ("72 Eiffel tests passed.%N")
+			io.put_string ("73 Eiffel tests passed.%N")
 		end
 
 end

@@ -21,6 +21,11 @@ feature -- Fixture
 			Result := agent is_current (a_config, revision)
 		end
 
+	launch_guard: FUNCTION [BOOLEAN]
+		do
+			Result := agent revision_is_current (revision)
+		end
+
 	delivery_count: INTEGER
 
 	last_answer: detachable STRING_32

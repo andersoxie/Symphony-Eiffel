@@ -28,7 +28,7 @@ feature -- Tests
 				create args.make (0)
 				create cwd.make_current
 				create publication.make (agent shell.run_for_completion ("gh", args, cwd, 500,
-					agent blocked_check (entered, resume_check)))
+					agent blocked_check (entered, resume_check), Void))
 				create probe.make_probe (Void)
 				create other.make (agent probe.attempt)
 				publication.launch
@@ -94,57 +94,13 @@ feature -- Tests
 		end
 
 	test_revoked_comment_waiting_for_launch
-			-- A publisher can pass its final issue check, then wait inside
-			-- platform_launch while another child owns the creation mutex.
-		local
-			workflow: RAW_FILE
-			log_file: PLAIN_TEXT_FILE
-			store: SYM_WORKFLOW_STORE
-			logger: SYM_LOGGER
-			shell: SYM_TEST_COMMENT_SHELL
-			tracker: SYM_TEST_POST_TRACKER
-			publisher: SYM_TEST_COMPLETION_PUBLISHER
-			holder: SYM_TEST_LAUNCH_PROBE
-			worker: WORKER_THREAD
-			guard: FUNCTION [BOOLEAN]
-			context: SYM_LOG_CONTEXT
 		do
-			if {PLATFORM}.is_windows then
-				create workflow.make_open_temporary
-				workflow.put_string ("---%Ntracker:%N  kind: github%N  provider: {repository: offline/project, comment_on_completion: true}%N")
-				workflow.put_string ("  active_states: [open]%N  terminal_states: [closed]%N---%NOffline test")
-				workflow.close
-				create store.make (workflow.path)
-				create log_file.make_open_temporary
-				log_file.close
-				create logger.make (log_file.path)
-				create shell.make_with_logger (logger)
-				create tracker.make_with_runner (shell)
-				create publisher.make (logger)
-				if attached store.config as config then
-					tracker.validate_config (config)
-					guard := publisher.post_guard (config)
-					assert ("permission at handoff", guard.item ([]))
-					create context.make_with_values ("37", "offline/project#37", Void)
-					create worker.make (agent tracker.post_comment (37, "offline answer", context, guard))
-					create holder.make_probe (agent revoke_while_waiting (worker, shell.starting, publisher))
-					holder.attempt
-					assert ("POST reached the occupied launch slot", waited_for_setup)
-					assert ("publisher released", worker.join_with_timeout (5_000))
-					assert ("revoked while workflow bytes match", config.workflow_is_current and then not guard.item ([]))
-					assert ("no native launch", shell.last_launch_skipped and not shell.setup_attempted and not shell.last_result.launched)
-					assert ("body removed", shell.body_present and then attached shell.body_file as body and then not body.exists)
-					log_file.open_read
-					log_file.read_stream (log_file.count)
-					log_file.close
-					assert ("logged only a skip", log_file.last_string.has_substring ("completion_skipped") and then
-						not log_file.last_string.has_substring ("github_comment_"))
-				else
-					assert ("valid workflow", False)
-				end
-				log_file.delete
-				workflow.delete
-			end
+			if {PLATFORM}.is_windows then check_comment_revocation (True) end
+		end
+
+	test_revoked_comment_after_preflight
+		do
+			check_comment_revocation (False)
 		end
 
 	test_launch_serialization_and_recovery
@@ -169,6 +125,64 @@ feature -- Tests
 		end
 
 feature {NONE} -- Synchronization
+
+	check_comment_revocation (a_contended: BOOLEAN)
+			-- Exercise both a blocked launch and revocation immediately before
+			-- a successful first attempt to acquire the slot.
+		local
+			workflow: RAW_FILE
+			log_file: PLAIN_TEXT_FILE
+			store: SYM_WORKFLOW_STORE
+			logger: SYM_LOGGER
+			shell: SYM_TEST_COMMENT_SHELL
+			tracker: SYM_TEST_POST_TRACKER
+			publisher: SYM_TEST_COMPLETION_PUBLISHER
+			holder: SYM_TEST_LAUNCH_PROBE
+			worker: WORKER_THREAD
+			guard, allowed: FUNCTION [BOOLEAN]
+			context: SYM_LOG_CONTEXT
+		do
+			create workflow.make_open_temporary
+			workflow.put_string ("---%Ntracker:%N  kind: github%N  provider: {repository: offline/project, comment_on_completion: true}%N")
+			workflow.put_string ("  active_states: [open]%N  terminal_states: [closed]%N---%NOffline test")
+			workflow.close
+			create store.make (workflow.path)
+			create log_file.make_open_temporary
+			log_file.close
+			create logger.make (log_file.path)
+			create shell.make_with_logger (logger)
+			create tracker.make_with_runner (shell)
+			create publisher.make (logger)
+			if attached store.config as config then
+				tracker.validate_config (config)
+				guard := publisher.post_guard (config)
+				allowed := publisher.launch_guard
+				assert ("permission at handoff", guard.item ([]))
+				create context.make_with_values ("37", "offline/project#37", Void)
+				if a_contended then
+					create worker.make (agent tracker.post_comment (37, "offline answer", context, guard, allowed))
+					create holder.make_probe (agent revoke_while_waiting (worker, shell.starting, publisher))
+					holder.attempt
+					assert ("POST reached the occupied launch slot", waited_for_setup)
+					assert ("publisher released", worker.join_with_timeout (5_000))
+				else
+					shell.set_before_acquire (agent publisher.invalidate)
+					tracker.post_comment (37, "offline answer", context, guard, allowed)
+				end
+				assert ("revoked while workflow bytes match", config.workflow_is_current and then not guard.item ([]))
+				assert ("no native launch", shell.last_launch_skipped and not shell.setup_attempted and not shell.last_result.launched)
+				assert ("body removed", shell.body_present and then attached shell.body_file as body and then not body.exists)
+				log_file.open_read
+				log_file.read_stream (log_file.count)
+				log_file.close
+				assert ("logged only a skip", log_file.last_string.has_substring ("completion_skipped") and then
+					not log_file.last_string.has_substring ("github_comment_"))
+			else
+				assert ("valid workflow", False)
+			end
+			log_file.delete
+			workflow.delete
+		end
 
 	blocked_check (a_entered, a_release: SEMAPHORE): BOOLEAN
 		do

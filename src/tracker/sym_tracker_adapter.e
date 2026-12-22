@@ -57,9 +57,9 @@ feature -- Contract
 		end
 
 	report_completion (a_config: SYM_CONFIG; a_issue: SYM_ISSUE; a_text: STRING_32;
-		a_workflow_is_current: FUNCTION [BOOLEAN])
+		a_workflow_is_current, a_revision_is_current: FUNCTION [BOOLEAN])
 			-- Best-effort reporting for a completed attempt. Trackers are read-only by default.
-			-- A writer must recheck the active workflow immediately before publishing.
+			-- Check the file outside the launch slot, then recheck the in-memory revision inside it.
 		do
 		end
 

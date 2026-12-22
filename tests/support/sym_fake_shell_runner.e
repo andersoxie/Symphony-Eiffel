@@ -80,9 +80,10 @@ feature -- Queued outcomes
 feature -- Execution
 
 	run_for_completion (a_executable: READABLE_STRING_GENERAL; a_arguments: ITERABLE [READABLE_STRING_GENERAL];
-		a_cwd: PATH; a_timeout_ms: INTEGER_64; a_guard: detachable FUNCTION [BOOLEAN])
+		a_cwd: PATH; a_timeout_ms: INTEGER_64; a_preflight, a_permission: detachable FUNCTION [BOOLEAN])
 		do
-			last_launch_skipped := attached a_guard as guard and then not guard.item ([])
+			last_launch_skipped := (attached a_preflight as check_file and then not check_file.item ([])) or else
+				(attached a_permission as allowed and then not allowed.item ([]))
 			if last_launch_skipped then
 				create last_result.make (False, False, -1, "", "")
 			else

@@ -29,6 +29,13 @@ feature {NONE} -- Setup
 
 feature -- Observation
 
+	set_before_acquire (a_action: PROCEDURE)
+		do
+			before_acquire := a_action
+		end
+
+	before_acquire: detachable PROCEDURE
+
 	starting: SEMAPHORE
 
 	setup_attempted, body_present: BOOLEAN
@@ -41,6 +48,7 @@ feature {SYM_CODEX_TRANSPORT} -- Process creation
 		local
 			name: detachable READABLE_STRING_GENERAL
 			file: RAW_FILE
+			probe: SYM_TEST_LAUNCH_PROBE
 		do
 			across a_arguments as arg loop name := arg.item end
 			if attached name as path then
@@ -48,8 +56,10 @@ feature {SYM_CODEX_TRANSPORT} -- Process creation
 				body_file := file
 				body_present := file.exists
 			end
-			create {SYM_TEST_LAUNCH_PROBE} Result.make_probe (agent record_setup)
-			Result.set_on_start_handler (agent starting.post)
+			create probe.make_probe (agent record_setup)
+			probe.set_before_acquire (before_acquire)
+			probe.set_on_start_handler (agent starting.post)
+			Result := probe
 		end
 
 end

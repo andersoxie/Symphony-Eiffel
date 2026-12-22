@@ -7,6 +7,7 @@ class
 inherit
 	SYM_PLATFORM_PROCESS
 		redefine
+			acquire_launch_slot,
 			initialize_child_process
 		end
 
@@ -22,6 +23,11 @@ feature {NONE} -- Initialization
 		end
 
 feature -- Test
+
+	set_before_acquire (a_action: detachable PROCEDURE)
+		do
+			before_acquire := a_action
+		end
 
 	setup_failed: BOOLEAN
 
@@ -39,6 +45,18 @@ feature -- Test
 		end
 
 feature {NONE} -- Fault injection
+
+	before_acquire: detachable PROCEDURE
+
+	acquire_launch_slot (a_recheck_after_wait: BOOLEAN): BOOLEAN
+			-- A scheduler reload can finish after preflight, before a successful first try_lock.
+		do
+			if attached before_acquire as action then
+				before_acquire := Void
+				action.call (Void)
+			end
+			Result := Precursor (a_recheck_after_wait)
+		end
 
 	on_setup: detachable PROCEDURE
 

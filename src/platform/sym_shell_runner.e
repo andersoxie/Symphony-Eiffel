@@ -172,14 +172,14 @@ feature -- Execution
 		end
 
 	run_for_completion (a_executable: READABLE_STRING_GENERAL; a_arguments: ITERABLE [READABLE_STRING_GENERAL];
-		a_cwd: PATH; a_timeout_ms: INTEGER_64; a_guard: detachable FUNCTION [BOOLEAN])
+		a_cwd: PATH; a_timeout_ms: INTEGER_64; a_preflight, a_permission: detachable FUNCTION [BOOLEAN])
 			-- Like workflow hooks, wait through failed termination. The caller owns
 			-- the issue reservation and any comment body until the CLI exits.
 		require
 			executable_present: not a_executable.is_empty
 			positive_timeout: a_timeout_ms > 0
 		do
-			run_with_environment (a_executable, a_arguments, a_cwd, a_timeout_ms, Void, True, a_guard, Void)
+			run_with_environment (a_executable, a_arguments, a_cwd, a_timeout_ms, Void, True, a_preflight, a_permission)
 		ensure
 			result_recorded: last_result /= old last_result
 		end

@@ -80,7 +80,7 @@ feature -- Completion cleanup
 			create args.make (0)
 			across <<False, True>> as raises loop
 				create runner.make_delayed (raises.item)
-				runner.run_for_completion ("gh", args, cwd, 100, Void)
+				runner.run_for_completion ("gh", args, cwd, 100, Void, Void)
 				assert ("retry a rejected kill only", runner.child.termination_attempts = 2)
 				assert ("poll for natural exit even when kill raises", runner.child.waits_after_rejection = 1)
 				assert ("keep ownership after accepted kill", runner.child.waits_after_kill = 2 and then runner.child.has_exited)
@@ -144,7 +144,7 @@ feature -- Completion cleanup
 				runner.run (executable, args, cwd, 5_000)
 				assert ("bounded cleanup reaped child and listeners", attached runner.child as first and then
 					first.launched and then first.cleanup_complete)
-				runner.run_for_completion (executable, args, cwd, 5_000, Void)
+				runner.run_for_completion (executable, args, cwd, 5_000, Void, Void)
 				assert ("publisher reaped child and listeners", attached runner.child as second and then
 					second.launched and then second.cleanup_complete)
 				assert ("startup failure reported", not runner.last_result.launched and then

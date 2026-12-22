@@ -155,7 +155,7 @@ feature {NONE} -- Consumer
 					logger.warning ("completion_skipped", "Workflow changed or could not be verified before refresh", context)
 				elseif attached factory.new_adapter_with_logger (a_job.active, logger) as adapter then
 					adapter.report_completion (a_job.dispatch, a_job.issue, a_job.answer,
-						agent is_current (a_job.active, a_job.revision))
+						agent is_current (a_job.active, a_job.revision), agent revision_is_current (a_job.revision))
 				else
 					logger.warning ("completion_failed", "Could not initialize the completion tracker", context)
 				end
@@ -168,16 +168,20 @@ feature {NONE} -- Consumer
 
 	is_current (a_active: SYM_CONFIG; a_revision: NATURAL_64): BOOLEAN
 			-- Check the file even when the scheduler has not yet polled.
+		do
+			Result := a_active.workflow_is_current and then revision_is_current (a_revision)
+		end
+
+	revision_is_current (a_revision: NATURAL_64): BOOLEAN
+			-- Called with the native launch slot held. Never read files or log here.
 		local
 			locked: BOOLEAN
 		do
-			if a_active.workflow_is_current then
-				mutex.lock
-				locked := True
-				Result := revision = a_revision
-				mutex.unlock
-				locked := False
-			end
+			mutex.lock
+			locked := True
+			Result := revision = a_revision
+			mutex.unlock
+			locked := False
 		rescue
 			if locked then mutex.unlock end
 		end

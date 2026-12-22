@@ -155,7 +155,7 @@ feature -- Completion
 		end
 
 	report_completion (a_config: SYM_CONFIG; a_issue: SYM_ISSUE; a_text: STRING_32;
-		a_workflow_is_current: FUNCTION [BOOLEAN])
+		a_workflow_is_current, a_revision_is_current: FUNCTION [BOOLEAN])
 			-- Both the dispatch workflow and the current adapter must allow comments.
 			-- Use only the decoded issue number and validated host/repo, never html_url.
 		local
@@ -182,7 +182,7 @@ feature -- Completion
 				then
 					runner.logger.info ("github_comment_skipped", "Issue identity or eligibility changed", context)
 				else
-					post_comment (number.item, a_text, context, a_workflow_is_current)
+					post_comment (number.item, a_text, context, a_workflow_is_current, a_revision_is_current)
 				end
 			end
 		rescue
@@ -196,7 +196,7 @@ feature {NONE} -- Requests and atomic snapshots
 	refreshed_issue (a_number: INTEGER_64): detachable SYM_ISSUE
 			-- Read the intended issue directly so pagination cannot delay the final check.
 		do
-			runner.run_for_completion ("gh", request_arguments (a_number), request_directory, request_timeout_ms, Void)
+			runner.run_for_completion ("gh", request_arguments (a_number), request_directory, request_timeout_ms, Void, Void)
 			if runner.last_result.is_success and then not runner.last_output_truncated and then
 				attached json.parsed_object (runner.last_result.output) as record
 			then
@@ -206,7 +206,7 @@ feature {NONE} -- Requests and atomic snapshots
 		end
 
 	post_comment (a_number: INTEGER_64; a_text: STRING_32; a_context: SYM_LOG_CONTEXT;
-		a_workflow_is_current: FUNCTION [BOOLEAN])
+		a_workflow_is_current, a_revision_is_current: FUNCTION [BOOLEAN])
 			-- Keep the answer out of command lines and the agent's reusable checkout.
 		local
 			body: RAW_FILE
@@ -232,7 +232,8 @@ feature {NONE} -- Requests and atomic snapshots
 				if a_workflow_is_current.item ([]) then
 						-- A Windows launch may queue behind another child. Revalidate
 						-- again after any wait, before starting the CLI.
-					runner.run_for_completion ("gh", args, request_directory, request_timeout_ms, a_workflow_is_current)
+					runner.run_for_completion ("gh", args, request_directory, request_timeout_ms,
+						a_workflow_is_current, a_revision_is_current)
 					skipped := runner.last_launch_skipped
 					posted := runner.last_result.is_success
 				else
