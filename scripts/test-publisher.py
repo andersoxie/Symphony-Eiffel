@@ -33,6 +33,8 @@ function gh {
                 '{"number":38,"state":"OPEN","labels":[{"name":"symphony"}]}'
             } elseif ($env:CHANGE -eq 'unlabel' -and (git -C "$PSScriptRoot/origin" branch --list codex/issue-37)) {
                 '{"number":37,"state":"OPEN","labels":[]}'
+            } elseif ($env:ISSUE_LABELS) {
+                '{"number":37,"state":"OPEN","labels":' + $env:ISSUE_LABELS + '}'
             } else {
                 '{"number":37,"state":"OPEN","labels":[{"name":"symphony"}]}'
             }
@@ -185,6 +187,29 @@ class PublisherTest(unittest.TestCase):
         self.assertTrue(self.journal.exists())
         self.assertFalse((self.metadata / "symphony-attempt").exists())
         self.assertEqual(self.git("branch", "--list", BRANCH, cwd=self.origin), "")
+
+    def test_distinct_labels_block_publication_and_recovery(self):
+        (self.checkout / "note").write_bytes(b"requested\n")
+        self.request("note")
+        plane = "\u2708\ufe0f feature"
+        self.env["SYMPHONY_REQUIRED_LABELS"] = json.dumps(["symphony", plane])
+
+        # Windows PowerShell's linguistic comparisons ignore both differences.
+        for stage, names in (("Publish", ["symphony", "\u2708 feature"]),
+                             ("Prepare", ["symphony\u200d", plane])):
+            self.env["ISSUE_LABELS"] = json.dumps([dict(name=name) for name in names])
+            self.handoff(stage, "no longer eligible")
+            self.assertTrue(self.journal.exists())
+            self.assertNotIn("pr create", self.calls.read_text())
+            self.assertEqual(self.git("branch", "--list", BRANCH, cwd=self.origin), "")
+            self.env["SYMPHONY_RUN_SUCCEEDED"] = "0"
+
+        commit = self.git("rev-parse", "HEAD")
+        self.env["ISSUE_LABELS"] = json.dumps([dict(name=" Symphony "), dict(name=plane.upper())])
+        self.handoff("Prepare")
+        self.assertEqual(self.git("rev-parse", BRANCH, cwd=self.origin), commit)
+        self.assertEqual(self.calls.read_text().splitlines().count("pr create"), 1)
+        self.assertFalse(self.journal.exists())
 
     def test_unlabelled_during_push_then_eligible_again(self):
         (self.checkout / "note").write_bytes(b"requested\n")

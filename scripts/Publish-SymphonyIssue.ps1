@@ -150,9 +150,17 @@ function Assert-PublicationEligible {
         $issue.labels -isnot [array] -or $routing.required -isnot [array]) {
         throw 'The issue is no longer eligible for publication.'
     }
-    $labels = @($issue.labels | ForEach-Object { $_.name.Trim() })
+    # Match the host's trimmed, lowercase label identity. A linguistic
+    # comparison can silently discard joiners and variation selectors.
+    $labels = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
+    foreach ($entry in $issue.labels) {
+        if ($entry.name -is [string]) {
+            [void]$labels.Add($entry.name.Trim().ToLowerInvariant())
+        }
+    }
     foreach ($label in (@('symphony') + $routing.required)) {
-        if ($label -isnot [string] -or $label -notin $labels) {
+        if ($label -isnot [string] -or [string]::IsNullOrWhiteSpace($label) -or
+            -not $labels.Contains($label.Trim().ToLowerInvariant())) {
             throw 'The issue is no longer eligible for publication.'
         }
     }
