@@ -187,14 +187,19 @@ feature {NONE} -- Workflow and preflight
 			store.reload_if_changed
 			if attached store.last_error as workflow_error then
 				last_error := workflow_error
-				dispatch_blocked_by_reload := True
-				logger.warning ("workflow_reload_failed", workflow_error.out, Void)
 			else
 				apply_workflow_candidate
-				dispatch_blocked_by_reload := last_error /= Void
 			end
-			if dispatch_blocked_by_reload and then attached publisher as active_publisher then
-				active_publisher.invalidate
+			dispatch_blocked_by_reload := last_error /= Void
+			if dispatch_blocked_by_reload then
+					-- Revoke the old revision before any diagnostic can block. An
+					-- operator may restore the file while a final GET is outstanding.
+				if attached publisher as active_publisher then active_publisher.invalidate end
+				if attached store.last_error as failure then
+					logger.warning ("workflow_reload_failed", failure.out, Void)
+				else
+					log_current_error ("workflow_rejected", "Retaining the last known good workflow")
+				end
 			end
 		end
 
@@ -220,7 +225,6 @@ feature {NONE} -- Workflow and preflight
 						logger.info ("workflow_applied", "Loaded effective workflow configuration", Void)
 					else
 						if attached factory.last_error as adapter_error then last_error := adapter_error else create last_error.make ("invalid_tracker_config", "Tracker adapter validation failed") end
-						log_current_error ("workflow_rejected", "Retaining the last known good workflow")
 					end
 				else
 					-- Rebuilds the typed config each defensive reload, even when content is unchanged.
@@ -422,7 +426,7 @@ feature {NONE} -- Worker completion
 			candidate: SYM_COMPLETION_PUBLISHER
 		do
 			if not failed then
-				if attached effective_config as active and then active.workflow_is_current then
+				if not dispatch_blocked_by_reload and then attached effective_config as active and then active.workflow_is_current then
 					if publisher = Void then
 						create candidate.make (logger)
 						candidate.launch

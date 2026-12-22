@@ -1,0 +1,74 @@
+note
+	testing: "execution/serial/symphony"
+
+class
+	TEST_SYM_ORCHESTRATOR
+
+inherit
+	EQA_TEST_SET
+
+feature -- Publication lifecycle
+
+	test_failed_reload_revokes_before_logging
+		local
+			file: RAW_FILE
+			store: SYM_WORKFLOW_STORE
+			service: SYM_TEST_ORCHESTRATOR
+			publisher: SYM_TEST_COMPLETION_PUBLISHER
+			logger: SYM_TEST_RELOAD_LOGGER
+			guard: FUNCTION [BOOLEAN]
+			issue: SYM_ISSUE
+			rejected: STRING_8
+		do
+			create file.make_open_temporary
+			file.put_string (source)
+			file.close
+			create store.make (file.path)
+			create logger.make_stdout
+			create service.make (store, logger)
+			create publisher.make (logger)
+			service.install_publisher (publisher)
+			create issue.make ("37", "offline/project#37", "Test", "open")
+			rejected := source.twin
+			rejected.replace_substring_all ("offline/project", "invalid-repository")
+			across <<"workflow_reload_failed", "workflow_rejected">> as event loop
+				if attached store.config as config then
+					guard := publisher.post_guard (config)
+					assert ("refresh began with permission", guard.item ([]))
+					publisher.enqueue (config, config, issue, "waiting")
+					logger.observe (file, source, guard)
+					file.open_write
+					if event.item.same_string ("workflow_reload_failed") then
+						file.put_string ("---%Ninvalid: [")
+					else
+						file.put_string (rejected)
+					end
+					file.close
+					service.reload_workflow
+					assert ("expected diagnostic", attached logger.diagnostic as name and then name.same_string_general (event.item))
+					assert ("restored while logging", config.workflow_is_current)
+					assert ("in-flight write already vetoed", logger.revoked)
+					assert ("waiting answer released", publisher.can_dispatch ("37", 0, 1))
+					service.reload_workflow
+					assert ("new work allowed without reviving old guard", service.is_ready and then not guard.item ([]))
+				else
+					assert ("valid starting workflow", False)
+				end
+			end
+			file.delete
+		end
+
+feature {NONE} -- Fixture
+
+	source: STRING_8 = "[
+		---
+		tracker:
+		  kind: github
+		  provider: {repository: offline/project, comment_on_completion: true}
+		  active_states: [open]
+		  terminal_states: [closed]
+		---
+		Offline test
+	]"
+
+end

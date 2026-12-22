@@ -18,6 +18,7 @@ feature {NONE} -- Initialization
 			process_output: TEST_SYM_PROCESS_OUTPUT
 			windows_launch: TEST_SYM_WINDOWS_LAUNCH
 			gateway: TEST_SYM_TRACKER_GATEWAY
+			service: TEST_SYM_ORCHESTRATOR
 		do
 			create core
 			core.test_sha_256
@@ -90,7 +91,10 @@ feature {NONE} -- Initialization
 			create gateway
 			gateway.test_secret_names_survive_adapter_replacements
 
-			io.put_string ("57 Eiffel tests passed.%N")
+			create service
+			service.test_failed_reload_revokes_before_logging
+
+			io.put_string ("58 Eiffel tests passed.%N")
 		end
 
 end
