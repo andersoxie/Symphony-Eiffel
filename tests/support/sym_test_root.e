@@ -28,6 +28,7 @@ feature {NONE} -- Initialization
 			core.test_stall_timeout_reload
 			core.test_handshake_deadline_after_slow_event
 			core.test_stop_before_stall_diagnostic
+			core.test_cancel_before_hook_launch
 			core.test_turn_answer_selection
 			core.test_rescued_exception_logging
 			core.test_log_json_escaped_unicode
@@ -103,7 +104,7 @@ feature {NONE} -- Initialization
 			service.test_stop_during_tracker_read
 			service.test_terminal_cleanup_during_stop
 
-			io.put_string ("67 Eiffel tests passed.%N")
+			io.put_string ("68 Eiffel tests passed.%N")
 		end
 
 end

@@ -72,12 +72,12 @@ feature -- Execution
 		require
 			positive_timeout: a_timeout_ms > 0
 		do
-			run_hook_with_environment (a_script, a_cwd, a_timeout_ms, Void)
+			run_hook_with_environment (a_script, a_cwd, a_timeout_ms, Void, Void, Void)
 		ensure
 			result_recorded: last_result /= old last_result
 		end
 
-	run_workflow_hook (a_script: READABLE_STRING_GENERAL; a_cwd: PATH; a_config: SYM_CONFIG; a_succeeded: BOOLEAN)
+	run_workflow_hook (a_script: READABLE_STRING_GENERAL; a_cwd: PATH; a_config: SYM_CONFIG; a_can_publish: detachable FUNCTION [BOOLEAN])
 			-- Keep the trusted workflow directory and this attempt's status local to the hook process.
 		local
 			variables: HASH_TABLE [READABLE_STRING_GENERAL, READABLE_STRING_GENERAL]
@@ -102,8 +102,17 @@ feature -- Execution
 			create utf
 			variables.force (utf.utf_8_string_8_to_string_32 (json.string_array (a_config.required_labels).representation),
 				"SYMPHONY_REQUIRED_LABELS")
-			variables.force (if a_succeeded then "1" else "0" end, "SYMPHONY_RUN_SUCCEEDED")
-			run_hook_with_environment (a_script, a_cwd, a_config.hook_timeout_ms, variables)
+			if attached a_can_publish as allowed then
+				variables.force ("1", "SYMPHONY_RUN_SUCCEEDED")
+				run_hook_with_environment (a_script, a_cwd, a_config.hook_timeout_ms, variables,
+					agent a_config.workflow_is_current, allowed)
+			end
+				-- A revoked handoff still needs cleanup. Retry only when the
+				-- permission check suppressed creation, never after a launch.
+			if a_can_publish = Void or else last_launch_skipped then
+				variables.force ("0", "SYMPHONY_RUN_SUCCEEDED")
+				run_hook_with_environment (a_script, a_cwd, a_config.hook_timeout_ms, variables, Void, Void)
+			end
 		ensure
 			result_recorded: last_result /= old last_result
 		end
@@ -111,7 +120,8 @@ feature -- Execution
 feature {NONE} -- Hook launch
 
 	run_hook_with_environment (a_script: READABLE_STRING_GENERAL; a_cwd: PATH; a_timeout_ms: INTEGER_64;
-		a_variables: detachable HASH_TABLE [READABLE_STRING_GENERAL, READABLE_STRING_GENERAL])
+		a_variables: detachable HASH_TABLE [READABLE_STRING_GENERAL, READABLE_STRING_GENERAL];
+		a_preflight, a_permission: detachable FUNCTION [BOOLEAN])
 		local
 			args: ARRAYED_LIST [READABLE_STRING_GENERAL]
 		do
@@ -123,11 +133,11 @@ feature {NONE} -- Hook launch
 				args.extend ("Bypass")
 				args.extend ("-Command")
 				args.extend (a_script)
-				run_with_environment (powershell_executable, args, a_cwd, a_timeout_ms, a_variables, a_variables /= Void, Void)
+				run_with_environment (powershell_executable, args, a_cwd, a_timeout_ms, a_variables, a_variables /= Void, a_preflight, a_permission)
 			else
 				args.extend ("-lc")
 				args.extend (a_script)
-				run_with_environment ("sh", args, a_cwd, a_timeout_ms, a_variables, a_variables /= Void, Void)
+				run_with_environment ("sh", args, a_cwd, a_timeout_ms, a_variables, a_variables /= Void, a_preflight, a_permission)
 			end
 		ensure
 			result_recorded: last_result /= old last_result
@@ -156,7 +166,7 @@ feature -- Execution
 			executable_present: not a_executable.is_empty
 			positive_timeout: a_timeout_ms > 0
 		do
-			run_with_environment (a_executable, a_arguments, a_cwd, a_timeout_ms, Void, False, Void)
+			run_with_environment (a_executable, a_arguments, a_cwd, a_timeout_ms, Void, False, Void, Void)
 		ensure
 			result_recorded: last_result /= old last_result
 		end
@@ -169,7 +179,7 @@ feature -- Execution
 			executable_present: not a_executable.is_empty
 			positive_timeout: a_timeout_ms > 0
 		do
-			run_with_environment (a_executable, a_arguments, a_cwd, a_timeout_ms, Void, True, a_guard)
+			run_with_environment (a_executable, a_arguments, a_cwd, a_timeout_ms, Void, True, a_guard, Void)
 		ensure
 			result_recorded: last_result /= old last_result
 		end
@@ -178,7 +188,7 @@ feature {NONE} -- Process execution
 
 	run_with_environment (a_executable: READABLE_STRING_GENERAL; a_arguments: ITERABLE [READABLE_STRING_GENERAL];
 		a_cwd: PATH; a_timeout_ms: INTEGER_64; a_variables: detachable HASH_TABLE [READABLE_STRING_GENERAL, READABLE_STRING_GENERAL];
-		a_confirm_exit: BOOLEAN; a_guard: detachable FUNCTION [BOOLEAN])
+		a_confirm_exit: BOOLEAN; a_preflight, a_permission: detachable FUNCTION [BOOLEAN])
 		local
 			process: PROCESS
 			capture: SYM_PROCESS_OUTPUT
@@ -194,9 +204,10 @@ feature {NONE} -- Process execution
 				create capture.make_with_limit (output_limit)
 				process.redirect_output_to_agent (agent capture.append_output)
 				process.redirect_error_to_agent (agent capture.append_error)
-				if attached a_guard as guard then
+				if a_preflight /= Void or else a_permission /= Void then
 					if attached {SYM_GUARDED_PROCESS} process as guarded then
-						guarded.set_launch_preflight (guard)
+						if attached a_preflight as check_file then guarded.set_launch_preflight (check_file) end
+						if attached a_permission as allowed then guarded.set_launch_guard (allowed) end
 						guarded.launch
 						last_launch_skipped := guarded.launch_skipped
 					else

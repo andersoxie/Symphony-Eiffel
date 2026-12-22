@@ -105,7 +105,7 @@ feature -- Completion cleanup
 			check attached store.config as config then
 				across <<False, True>> as raises loop
 					create runner.make_delayed (raises.item)
-					runner.run_workflow_hook ("offline", cwd, config, True)
+					runner.run_workflow_hook ("offline", cwd, config, Void)
 					assert ("retry rejected termination", runner.child.termination_attempts = 2 and
 						runner.child.waits_after_rejection = 1)
 					assert ("hook and listeners exited before return", runner.child.waits_after_kill = 2 and

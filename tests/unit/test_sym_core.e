@@ -116,7 +116,35 @@ feature -- App-server messages
 			end
 		end
 
+	test_cancel_before_hook_launch
+		local
+			runner: SYM_TEST_TIMED_RUNNER
+		do
+			create runner.make
+			run_test_peer (runner, "hook-publish")
+			assert ("eligible hook ran exactly once", attached hook_status as granted and then granted.same_string ("1"))
+			create runner.make
+			runner.set_event_handler (agent cancel_at_hook (?, runner))
+			run_test_peer (runner, "hook-cancel")
+			assert ("cancelled at start callback", hook_cancelled)
+			assert ("only cleanup ran", attached hook_status as denied and then denied.same_string ("0"))
+		end
+
 feature {NONE} -- Timed app-server fixture
+
+	hook_status: detachable STRING_8
+
+	hook_cancelled: BOOLEAN
+
+	cancel_at_hook (a_event: SYM_AGENT_EVENT; a_runner: SYM_AGENT_RUNNER)
+		do
+			if a_event.event.same_string ("workspace_hook_started") and then
+				attached a_event.message as detail and then detail.has_substring ("after_run")
+			then
+				a_runner.cancel
+				hook_cancelled := True
+			end
+		end
 
 	diagnostic_count: INTEGER
 
@@ -147,7 +175,9 @@ feature {NONE} -- Timed app-server fixture
 	run_test_peer (a_runner: SYM_TEST_TIMED_RUNNER; a_mode: STRING_8)
 			-- Use a real child and an isolated workspace with no remote tracker.
 		local
-			file, script: RAW_FILE
+			file, script, workflow_file: RAW_FILE
+			hooks: JSON_OBJECT
+			hash: SYM_HASH
 			folder: DIRECTORY
 			root, workspace, codex, settings: JSON_OBJECT
 			workflow: SYM_WORKFLOW
@@ -177,7 +207,23 @@ feature {NONE} -- Timed app-server fixture
 			create settings.make_empty
 			settings.put_integer (1, "max_turns")
 			root.put (settings, "agent")
-			create workflow.make (root, "prompt", folder.path.extended ("WORKFLOW.md"), "offline")
+			create workflow_file.make_with_path (folder.path.extended ("WORKFLOW.md"))
+			if a_mode.starts_with ("hook-") then
+				hook_status := Void
+				hook_cancelled := False
+				create hooks.make_empty
+				if {PLATFORM}.is_windows then
+					hooks.put_string ("[IO.File]::AppendAllText((Join-Path $PWD 'status'), $env:SYMPHONY_RUN_SUCCEEDED)", "after_run")
+				else
+					hooks.put_string ("printf %"%%s%" %"$SYMPHONY_RUN_SUCCEEDED%" >> status", "after_run")
+				end
+				root.put (hooks, "hooks")
+				workflow_file.open_write
+				workflow_file.put_string ("prompt")
+				workflow_file.close
+			end
+			create hash
+			create workflow.make (root, "prompt", workflow_file.path, hash.sha_256_hex ("prompt"))
 			create config.make (workflow)
 			create issue.make ("test", "TIME-1", "Timed peer", "Todo")
 			create tracker.make
@@ -186,6 +232,16 @@ feature {NONE} -- Timed app-server fixture
 			a_runner.run (issue, Void, workflow, config, create {SYM_TRACKER_GATEWAY}.make (tracker))
 			create file.make_with_path (folder.path.extended (issue.identifier).extended ("late-write"))
 			resumed := file.exists
+			if a_mode.starts_with ("hook-") then
+				create file.make_with_path (folder.path.extended (issue.identifier).extended ("status"))
+				if file.exists then
+					file.open_read
+					file.read_stream (file.count)
+					hook_status := file.last_string.twin
+					file.close
+				end
+				workflow_file.delete
+			end
 			create manager.make
 			manager.remove_for_issue (issue.identifier, config)
 			script.delete
