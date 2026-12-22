@@ -17,7 +17,7 @@ public static class FakeGitHub
             // Keep the list snapshot stale for the late removal, so a concurrent
             // reconciliation cannot accidentally satisfy the pre-post check.
             bool removed = File.Exists("unlabelled") || (detail && File.Exists("after_run"));
-            string labels = removed ? "[]" : "[\"symphony\"]";
+            string labels = removed ? "[]" : File.Exists("labels.json") ? File.ReadAllText("labels.json") : "[\"symphony\"]";
             string issue = "{\"id\":101,\"number\":37,\"title\":\"Offline test\",\"state\":\"open\",\"labels\":" + labels + "}";
             if (detail)
             {
@@ -26,7 +26,8 @@ public static class FakeGitHub
                 if (paused && !System.Threading.SpinWait.SpinUntil(() => !File.Exists("pause-get"), 15000))
                     return 1;
             }
-            Console.WriteLine(detail ? issue : "[[" + issue + "]]");
+            byte[] data = System.Text.Encoding.UTF8.GetBytes((detail ? issue : "[[" + issue + "]]") + "\n");
+            Console.OpenStandardOutput().Write(data, 0, data.Length);
             return 0;
         }
         if (args.Length >= 2 && args[0] == "issue" && args[1] == "comment")

@@ -18,12 +18,15 @@ PUBLISHER = Path("scripts/Publish-SymphonyIssue.ps1")
 FIXTURES = ROOT / "tests/fixtures/default-workflow"
 MOCK_GH = r"""
 param([string] $Stage)
+if ($env:MOCK_RUN -in 'push', 'retry') {
+    [IO.File]::WriteAllText("$env:SYMPHONY_WORKFLOW_DIR/$Stage-$env:MOCK_RUN.json", $env:SYMPHONY_REQUIRED_LABELS)
+}
 function gh {
     $global:LASTEXITCODE = 0
     $operation = "$($args[0]) $($args[1])"
     Add-Content -LiteralPath "$env:SYMPHONY_WORKFLOW_DIR/calls" -Value $operation -Encoding Ascii
     switch ($operation) {
-        'issue view' { '{"number":37,"state":"OPEN","labels":[{"name":"symphony"}]}' }
+        'issue view' { [IO.File]::ReadAllText("$env:SYMPHONY_WORKFLOW_DIR/issue.json") }
         'pr list' { '[]' }
         'pr create' {
             if ($args -notcontains '--draft' -or $args -notcontains 'codex/issue-37') { throw 'Unexpected PR.' }
@@ -116,6 +119,12 @@ def exercise(exe, root):
         raise ValueError("Could not prepare the workflow changes.")
     during_get = {"get_opt_out": disabled, "get_missing": None, "get_label": stricter, "get_unchanged": workflow}
     during_turn = {"turn_label": stricter, "turn_missing": None}
+    # Exercise the hook environment at both Publish and Prepare. A malformed
+    # supplementary escape can strand the local commit before either push.
+    labels = ["symphony", "🚀 feature", "★ feature", 'quote " and slash \\']
+    routed = workflow.replace("[symphony]", json.dumps(labels, ensure_ascii=False))
+    issue = dict(number=37, state="OPEN", labels=[dict(name=name) for name in labels])
+    (root / "issue.json").write_text(json.dumps(issue, ensure_ascii=False), encoding="utf-8")
 
     def run_with_pause(phase, ready, updated):
         # Edit the workflow from outside the worker at a deterministic point.
@@ -143,7 +152,11 @@ def exercise(exe, root):
                  "after_run", "opt_out", "missing", "read_only", *during_turn, *during_get, "push", "retry"):
         for name in ("unlabelled", "after_run", "turn-ready", "refreshed.json", "body-path", "comment"):
             (root / name).unlink(missing_ok=True)
-        workflow_path.write_text(disabled if mode == "read_only" else workflow, encoding="utf-8")
+        selected = disabled if mode == "read_only" else workflow
+        if mode in ("push", "retry"):
+            (root / "labels.json").write_text(json.dumps(labels, ensure_ascii=False), encoding="utf-8")
+            selected = routed
+        workflow_path.write_text(selected, encoding="utf-8")
         env["MOCK_RUN"] = mode
         if mode in during_turn:
             log = run_with_pause("turn", root / "turn-ready", during_turn[mode])
@@ -202,6 +215,17 @@ def exercise(exe, root):
             raise ValueError("The completed attempt left a reusable handoff.")
         if (metadata / "symphony-pending.json").exists() != (mode == "push"):
             raise ValueError("Expected a pending commit only after the simulated PR failure.")
+        if mode in ("push", "retry"):
+            for stage in ("Prepare", "Publish"):
+                received = (root / f"{stage}-{mode}.json").read_text(encoding="utf-8-sig")
+                if json.loads(received) != labels:
+                    raise ValueError(f"{stage} received incorrect required labels during {mode}.")
+        if mode == "push":
+            pushed = git("rev-parse", "codex/issue-37")
+            if "pr create" not in (root / "calls").read_text():
+                raise ValueError("Expected to reach PR creation with Unicode labels.")
+        elif mode == "retry" and git("rev-parse", "codex/issue-37") != pushed:
+            raise ValueError("Prepare did not recover the same commit.")
         if mode not in ("push", "retry") and ((root / "calls").exists() or git("branch", "--list", "codex/*")):
             raise ValueError("Unexpected publication attempt.")
 

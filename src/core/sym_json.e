@@ -158,11 +158,42 @@ feature -- Typed access
 
 feature -- Construction
 
+	encoded_string (a_value: READABLE_STRING_GENERAL): JSON_STRING
+			-- Preserve non-BMP text as UTF-8. EiffelStudio 25.02 otherwise
+			-- emits e.g. \u1F680, which a JSON reader consumes as \u1F68 and '0'.
+		local
+			escaped: STRING_8
+			scalars: STRING_32
+			i: INTEGER
+			code: NATURAL_32
+		do
+			scalars := {SYM_STRINGS}.unicode_scalars (a_value)
+			create escaped.make (a_value.count)
+			from i := 1 until i > scalars.count loop
+				code := scalars.code (i)
+				inspect code
+				when 0 .. 31, 0x85, 0x2028, 0x2029 then
+						-- Keep Unicode line boundaries inside a single JSONL record.
+					escaped.append ("\u")
+					escaped.append (code.to_natural_16.to_hex_string)
+				when 0x22, 0x5C then
+					escaped.extend ('\')
+					escaped.extend (code.to_character_8)
+				else
+					{UTF_CONVERTER}.utf_32_code_into_utf_8_string_8 (code, escaped)
+				end
+				i := i + 1
+			end
+			create Result.make_from_escaped_json_string (escaped)
+		ensure
+			instance_free: class
+		end
+
 	string_array (a_values: ITERABLE [READABLE_STRING_GENERAL]): JSON_ARRAY
 		do
 			create Result.make_empty
 			across a_values as c loop
-				Result.extend (create {JSON_STRING}.make_from_string_general (c.item))
+				Result.extend (encoded_string (c.item))
 			end
 		ensure
 			string_elements: contains_only_strings (Result)

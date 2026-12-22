@@ -262,32 +262,10 @@ feature {NONE} -- Event construction
 	put_string (a_object: JSON_OBJECT; a_key: READABLE_STRING_8;
 		a_value: READABLE_STRING_GENERAL)
 		local
-			k, v: JSON_STRING
-			escaped: STRING_8
-			scalars: STRING_32
-			i: INTEGER
-			code: NATURAL_32
+			k: JSON_STRING
 		do
 			create k.make_from_string (a_key)
-			scalars := {SYM_STRINGS}.unicode_scalars (a_value)
-			create escaped.make (a_value.count)
-			from i := 1 until i > scalars.count loop
-				code := scalars.code (i)
-				inspect code
-				when 0 .. 31, 0x85, 0x2028, 0x2029 then
-						-- Keep Unicode line boundaries inside a single JSONL record.
-					escaped.append ("\u")
-					escaped.append (code.to_natural_16.to_hex_string)
-				when 0x22, 0x5C then
-					escaped.extend ('\')
-					escaped.extend (code.to_character_8)
-				else
-					{UTF_CONVERTER}.utf_32_code_into_utf_8_string_8 (code, escaped)
-				end
-				i := i + 1
-			end
-			create v.make_from_escaped_json_string (escaped)
-			a_object.put (v, k)
+			a_object.put ({SYM_JSON}.encoded_string (a_value), k)
 		end
 
 	put_null (a_object: JSON_OBJECT; a_key: READABLE_STRING_8)
