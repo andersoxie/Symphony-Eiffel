@@ -164,6 +164,8 @@ feature -- Completion comments
 			dispatched, current_config: SYM_CONFIG
 			issue: SYM_ISSUE
 			before, remaining: INTEGER
+			policy: SYM_DISPATCH_POLICY
+			labels: JSON_ARRAY
 		do
 			create runner.make
 			create tracker.make_with_runner (runner)
@@ -220,6 +222,24 @@ feature -- Completion comments
 			tracker.report_completion (dispatched, issue, "eligible again", agent workflow_unchanged, agent workflow_unchanged)
 			assert ("a subsequent eligible attempt posts and removes only its own body", runner.pending_count = 0 and then
 				attached runner.body_file as sent and then sent.last_string.same_string ("eligible again") and then not sent.exists)
+
+				-- The list and the detail request can spell the same scalar differently.
+			current_config.required_labels.extend ({STRING_32} "%/128640/ ready")
+			source := record (101, 42, "open")
+			labels := json.string_array (<<{STRING_32} "team", {STRING_32} "%/128640/ ready">>)
+			labels.extend (create {JSON_STRING}.make_from_escaped_json_string ("\uD83D\uDE80 Ready"))
+			source.put (labels, "labels")
+			runner.enqueue_success (snapshot (<<page (<<source>>)>>))
+			issue := gateway.fetch_issues_by_states (strings (<<"open">>)).issues.first
+			create policy
+			assert ("literal and escaped labels deduplicate before dispatch", issue.labels.count = 2 and then
+				policy.is_candidate (issue, current_config))
+			source.replace (json.parsed_value ("[%"team%",{%"name%":%"\ud83d\ude80 READY%"}]"), "labels")
+			runner.enqueue_success (source.representation)
+			runner.enqueue_success ("")
+			tracker.report_completion (current_config, issue, "same label", agent workflow_unchanged, agent workflow_unchanged)
+			assert ("escaped object label permits the same comment", runner.pending_count = 0 and then
+				attached runner.body_file as posted and then posted.last_string.same_string ("same label") and then not posted.exists)
 		end
 
 	test_comment_failure_cleanup_and_recovery

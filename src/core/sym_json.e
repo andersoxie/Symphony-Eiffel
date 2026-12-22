@@ -70,15 +70,24 @@ feature -- Parsing
 
 feature -- Typed access
 
+	decoded_string (a_value: JSON_STRING): STRING_32
+			-- A supplementary character has one comparison value whether the
+			-- JSON contains UTF-8 bytes or a pair of escaped UTF-16 code units.
+		do
+			Result := {SYM_STRINGS}.unicode_scalars (a_value.unescaped_string_32)
+		ensure
+			instance_free: class
+		end
+
 	string (a_object: JSON_OBJECT; a_key: READABLE_STRING_8): detachable STRING_32
 		do
 			if attached {JSON_STRING} a_object.item (a_key) as v then
-				Result := v.unescaped_string_32
+				Result := decoded_string (v)
 			end
 		ensure
 			string_returned_when_present:
 				attached {JSON_STRING} a_object.item (a_key) as value implies
-					attached Result as text and then text.same_string (value.unescaped_string_32)
+					attached Result as text and then text.same_string (decoded_string (value))
 			non_string_not_returned:
 				not attached {JSON_STRING} a_object.item (a_key) implies Result = Void
 		end
@@ -145,7 +154,7 @@ feature -- Typed access
 			if attached array (a_object, a_key) as a then
 				across a as c loop
 					if attached {JSON_STRING} c.item as s then
-						Result.extend (s.unescaped_string_32)
+						Result.extend (decoded_string (s))
 					end
 				end
 			end

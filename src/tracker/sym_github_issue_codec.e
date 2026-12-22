@@ -62,7 +62,7 @@ feature -- Decoding
 						if attached json.array (a_object, "labels") as source_labels then
 							across source_labels as cursor loop
 								if attached {JSON_STRING} cursor.item as label then
-									labels.extend (label.unescaped_string_32)
+									labels.extend (json.decoded_string (label))
 								elseif attached {JSON_OBJECT} cursor.item as label_object and then
 									attached json.string (label_object, "name") as name
 								then
