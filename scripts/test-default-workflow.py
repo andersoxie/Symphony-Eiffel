@@ -16,30 +16,20 @@ DEFAULT_EXE = ROOT / ".build/eiffel/EIFGENs/symphony/W_code/symphony.exe"
 ORIGIN = "https://github.com/andersoxie/Symphony-Eiffel.git"
 PUBLISHER = Path("scripts/Publish-SymphonyIssue.ps1")
 FIXTURES = ROOT / "tests/fixtures/default-workflow"
-MOCK_GH = r"""
+HOOK = r"""
 param([string] $Stage)
 if ($env:MOCK_RUN -in 'push', 'retry') {
     [IO.File]::WriteAllText("$env:SYMPHONY_WORKFLOW_DIR/$Stage-$env:MOCK_RUN.json", $env:SYMPHONY_REQUIRED_LABELS)
-}
-function gh {
-    $global:LASTEXITCODE = 0
-    $operation = "$($args[0]) $($args[1])"
-    Add-Content -LiteralPath "$env:SYMPHONY_WORKFLOW_DIR/calls" -Value $operation -Encoding Ascii
-    switch ($operation) {
-        'issue view' { [IO.File]::ReadAllText("$env:SYMPHONY_WORKFLOW_DIR/issue.json") }
-        'pr list' { '[]' }
-        'pr create' {
-            if ($args -notcontains '--draft' -or $args -notcontains 'codex/issue-37') { throw 'Unexpected PR.' }
-            if ($env:MOCK_RUN -eq 'push') { $global:LASTEXITCODE = 1; return }
-            'https://github.com/andersoxie/Symphony-Eiffel/pull/999'
-        }
-        default { throw "Unexpected gh operation $operation" }
-    }
+    # The native mock writes UTF-8 bytes even on a legacy Windows console.
+    [Console]::OutputEncoding = [Text.Encoding]::GetEncoding(850)
 }
 if ($Stage -eq 'Publish' -and $env:MOCK_RUN -like 'turn_*' -and $env:SYMPHONY_RUN_SUCCEEDED -cne '0') {
     throw 'Workflow changed during the turn but the host authorized publication.'
 }
 & "$PSScriptRoot/publisher.ps1" -Stage $Stage
+if ($env:MOCK_RUN -in 'push', 'retry' -and [Console]::OutputEncoding.CodePage -ne 850) {
+    throw 'The hook changed the shared console encoding.'
+}
 if ($Stage -eq 'Publish' -and $env:SYMPHONY_RUN_SUCCEEDED -eq '1') {
     if ($env:MOCK_RUN -eq 'after_run') {
         [IO.File]::WriteAllText("$env:SYMPHONY_WORKFLOW_DIR/after_run", '')
@@ -76,7 +66,8 @@ def exercise(exe, root):
     env.update(TEMP=str(temp), TMP=str(temp))
 
     def run(*args, cwd=root):
-        return subprocess.run(args, cwd=cwd, env=env, check=True, timeout=60,
+        # Isolate test console changes from the calling terminal and other runners.
+        return subprocess.run(args, cwd=cwd, env=env, check=True, timeout=60, creationflags=subprocess.CREATE_NO_WINDOW,
                               stdout=subprocess.PIPE, encoding="utf-8").stdout
 
     def git(*args):
@@ -106,7 +97,7 @@ def exercise(exe, root):
         raise ValueError("Could not isolate the workflow.")
     shutil.copyfile(FIXTURES / "fake_codex.sh", root / "fake_codex.sh")
     (root / "scripts").mkdir()
-    (root / PUBLISHER).write_text(MOCK_GH, encoding="utf-8")
+    (root / PUBLISHER).write_text(HOOK, encoding="utf-8")
     publisher = (ROOT / PUBLISHER).read_text(encoding="utf-8")
     (root / "scripts/publisher.ps1").write_text(
         publisher.replace(ORIGIN, origin.as_posix().replace("'", "''")), encoding="utf-8-sig")
@@ -221,9 +212,9 @@ def exercise(exe, root):
                 if json.loads(received) != labels:
                     raise ValueError(f"{stage} received incorrect required labels during {mode}.")
         if mode == "push":
-            pushed = git("rev-parse", "codex/issue-37")
             if "pr create" not in (root / "calls").read_text():
                 raise ValueError("Expected to reach PR creation with Unicode labels.")
+            pushed = git("rev-parse", "codex/issue-37")
         elif mode == "retry" and git("rev-parse", "codex/issue-37") != pushed:
             raise ValueError("Prepare did not recover the same commit.")
         if mode not in ("push", "retry") and ((root / "calls").exists() or git("branch", "--list", "codex/*")):

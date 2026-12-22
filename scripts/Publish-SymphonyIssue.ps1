@@ -40,8 +40,42 @@ function Invoke-CheckoutGit {
 }
 
 function Invoke-IssueGitHub {
-    $output = & gh @args
-    if ($LASTEXITCODE -ne 0) { throw "GitHub $($args[0]) failed with exit code $LASTEXITCODE." }
+    $gh = Get-Command gh -ErrorAction Stop
+    if ($gh.CommandType -eq 'Application') {
+        # Windows PowerShell normally decodes native stdout using the shared
+        # console code page. Read gh's UTF-8 output on a private pipe instead.
+        $process = [Diagnostics.Process]::new()
+        $bytes = [IO.MemoryStream]::new()
+        try {
+            $start = $process.StartInfo
+            $start.FileName = $gh.Path
+            $start.WorkingDirectory = $workspace
+            $start.UseShellExecute = $false
+            $start.RedirectStandardOutput = $true
+            # .NET Framework has no ArgumentList. Quote each Windows argument,
+            # doubling backslashes before embedded quotes and the closing quote.
+            $quoted = foreach ($arg in $args) {
+                '"' + ([string]$arg -replace '(\\*)"', '$1$1\"' -replace '(\\+)$', '$1$1') + '"'
+            }
+            $start.Arguments = $quoted -join ' '
+            if (-not $process.Start()) { throw 'Could not launch GitHub CLI.' }
+            # Drain and reap even if the command returned invalid UTF-8.
+            $process.StandardOutput.BaseStream.CopyTo($bytes)
+            $process.WaitForExit()
+            $exitCode = $process.ExitCode
+            if ($exitCode -eq 0) {
+                $output = [Text.UTF8Encoding]::new($false, $true).GetString($bytes.GetBuffer(), 0, [int]$bytes.Length)
+            }
+        } finally {
+            $bytes.Dispose()
+            $process.Dispose()
+        }
+    } else {
+        # PowerShell commands already return decoded strings.
+        $output = & $gh @args
+        $exitCode = $LASTEXITCODE
+    }
+    if ($exitCode -ne 0) { throw "GitHub $($args[0]) failed with exit code $exitCode." }
     ($output -join "`n").Trim()
 }
 
