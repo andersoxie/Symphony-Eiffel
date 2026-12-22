@@ -146,6 +146,19 @@ class PublisherTest(unittest.TestCase):
         self.assert_rejected()
         self.assertEqual((note / "file").read_text(), "note\n")
 
+    def test_attempt_token_requires_exact_characters(self):
+        (self.checkout / "note").write_bytes(b"selected\n")
+        self.request("note")
+        path = self.workspace / ".symphony-publish.json"
+        request = json.loads(path.read_text())
+        request["attempt"] += "\u200d"
+        path.write_text(json.dumps(request))
+        self.handoff("Publish", "Stale publication request")
+        self.assertFalse(self.calls.exists())
+        self.assertFalse(self.journal.exists())
+        self.assertEqual(self.git("rev-parse", "HEAD"), self.git("rev-parse", "origin/main"))
+        self.assertEqual(self.git("diff", "--name-only"), "note")
+
     def test_explicit_rename_with_non_ascii_path(self):
         name = "å [1].txt"
         (self.checkout / "note").rename(self.checkout / name)

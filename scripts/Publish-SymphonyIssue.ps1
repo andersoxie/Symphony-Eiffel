@@ -306,7 +306,10 @@ try {
     [IO.File]::Delete($requestFile)
 }
 $parent = Invoke-CheckoutGit rev-parse HEAD
-if ($request.attempt -isnot [string] -or $request.attempt -cne $attempt -or -not $attempt.EndsWith("-$parent")) {
+# Attempt IDs are opaque. Linguistic comparison ignores some Unicode characters.
+if ($request.attempt -isnot [string] -or
+    -not $attempt.Equals($request.attempt, [StringComparison]::Ordinal) -or
+    -not $attempt.EndsWith("-$parent", [StringComparison]::Ordinal)) {
     throw 'Stale publication request.'
 }
 foreach ($value in $request.title, $request.summary, $request.tests) {
