@@ -105,25 +105,36 @@ feature -- Publication lifecycle
 			-- may still be exiting or waiting to retry after an identifier moves.
 		local
 			file, data, sentinel: RAW_FILE
-			root, original: DIRECTORY
+			base, root, linked, original: DIRECTORY
+			shell: SYM_SHELL_RUNNER
 			service: SYM_TEST_STOP_SERVICE
 			first, second: SYM_ISSUE
-			a_x, a_y, b_x: STRING_8
+			a_x, a_y, b_x, prefix: STRING_8
 			preserved: BOOLEAN
 		do
 			create file.make_open_temporary
 			create data.make_open_temporary
-			create root.make_with_path (file.path.absolute_path.appended_with_extension ("root"))
+			create base.make_with_path (file.path.absolute_path.appended_with_extension ("base"))
+			base.create_dir
+			create root.make_with_path (base.path.extended ("root"))
 			root.create_dir
+			create linked.make_with_path (base.path.extended ("linked"))
+			create shell.make
+			if {PLATFORM}.is_windows then
+				shell.run ("cmd.exe", <<"/d", "/c", "mklink", "/J", "linked", "root">>, base.path, 10_000)
+			else
+				shell.run ("ln", <<"-s", "root", "linked">>, base.path, 10_000)
+			end
+			assert ("operator root link created", shell.last_result.is_success and then linked.exists)
 			create original.make_with_path (root.path.extended ("X"))
 			original.create_dir
 			create sentinel.make_with_path (original.path.extended ("pending"))
 			sentinel.open_write
 			sentinel.close
-			file.put_string ("---%Ntracker:%N  kind: json_file%N  active_states: [open]%N  terminal_states: [closed]%N  provider:%N    path: '")
-			file.put_string ({UTF_CONVERTER}.utf_32_string_to_utf_8_string_8 (data.path.absolute_path.name))
-			file.put_string ("'%Nworkspace:%N  root: '")
-			file.put_string ({UTF_CONVERTER}.utf_32_string_to_utf_8_string_8 (root.path.name) + "'%N---%NTest")
+			prefix := "---%Ntracker:%N  kind: json_file%N  active_states: [open]%N  terminal_states: [closed]%N  provider:%N    path: '"
+			prefix.append ({UTF_CONVERTER}.utf_32_string_to_utf_8_string_8 (data.path.absolute_path.name))
+			prefix.append ("'%Nworkspace:%N  root: '")
+			file.put_string (prefix + {UTF_CONVERTER}.utf_32_string_to_utf_8_string_8 (root.path.name) + "'%N---%NTest")
 			file.close
 			create first.make ("A", "X", "Test", "open")
 			create second.make ("B", "Y", "Test", "open")
@@ -138,6 +149,12 @@ feature -- Publication lifecycle
 			service.finish_worker (first)
 			service.poll_and_dispatch (True)
 			assert ("X reserved until A reaped", not service.attempted_launch)
+			file.open_write
+			file.put_string (prefix + {UTF_CONVERTER}.utf_32_string_to_utf_8_string_8 (linked.path.name) + "'%N---%NTest")
+			file.close
+			service.reload_workflow
+			service.poll_and_dispatch (True)
+			assert ("X remains reserved through root alias", service.is_ready and not service.attempted_launch)
 			service.process_worker_exits (True)
 			service.poll_and_dispatch (True)
 			assert ("B takes over idle X", service.running_count = 1 and service.retrying_count = 1)
@@ -172,7 +189,15 @@ feature -- Publication lifecycle
 			service.process_worker_exits (False)
 			if sentinel.exists then sentinel.delete end
 			if original.exists then original.delete end
+				-- Remove the link alone. Never recurse through it.
+			if {PLATFORM}.is_windows then
+				linked.delete
+			else
+				shell.run ("unlink", <<"linked">>, base.path, 10_000)
+				assert ("root link removed", shell.last_result.is_success)
+			end
 			root.delete
+			base.delete
 			file.delete
 			data.delete
 			assert ("cleanup entitlement never returned to A", preserved and service.claims_released)

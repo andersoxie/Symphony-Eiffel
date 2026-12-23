@@ -286,7 +286,7 @@ feature {NONE} -- Polling and dispatch
 			if not running.is_empty then
 				target := workspace_location (a_identifier, a_config)
 				across running as entry until Result loop
-					Result := overlaps (target, workspace_location (entry.item.workspace_identifier, entry.item.config))
+					Result := safety.workspace_paths_overlap (target, workspace_location (entry.item.workspace_identifier, entry.item.config))
 				end
 			end
 		end
@@ -302,7 +302,7 @@ feature {NONE} -- Polling and dispatch
 				target := workspace_location (a_identifier, a_config)
 				across retries as entry loop
 					if attached entry.item.workspace_config as previous and then
-						overlaps (target, workspace_location (entry.item.workspace_identifier, previous))
+						safety.workspace_paths_overlap (target, workspace_location (entry.item.workspace_identifier, previous))
 					then
 						entry.item.release_workspace
 					end
@@ -314,12 +314,6 @@ feature {NONE} -- Polling and dispatch
 		do
 			Result := a_config.workspace_root.canonical_path.extended (safety.workspace_key (a_identifier))
 			if {PLATFORM}.is_mac then create Result.make_from_string (Result.name.as_lower) end
-		end
-
-	overlaps (a_left, a_right: PATH): BOOLEAN
-			-- Reloading a nested workspace root must not bypass reservations.
-		do
-			Result := safety.is_within (a_left, a_right) or else safety.is_within (a_right, a_left)
 		end
 
 	has_publication_capacity (a_id: STRING_32; a_config: SYM_CONFIG): BOOLEAN

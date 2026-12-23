@@ -397,7 +397,8 @@ Configure states using GitHub's `open` and `closed` names. The example dispatche
 treats closed issues as terminal. Terminal workspaces can be deleted during startup cleanup or
 when a running worker or scheduled retry observes closure. If the workflow changes before a retry,
 terminal cleanup uses the previous dispatch's workspace root and removal hook. A new worker uses
-the reloaded configuration. A running worker reserves its workspace until reaped. If another
+the reloaded configuration. A running worker reserves its workspace until reaped, including
+when the reloaded root is a symlink or junction to the same directory. If another
 issue takes over an idle workspace, the original retry loses permission to delete it.
 Closing an already unclaimed issue
 may leave its workspace until the next service startup. Use `required_labels` to select work for
