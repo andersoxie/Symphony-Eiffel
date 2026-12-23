@@ -108,6 +108,7 @@ feature {NONE} -- Initialization
 
 			create gateway
 			gateway.test_secret_names_survive_adapter_replacements
+			gateway.test_adapter_exception_then_recovery
 
 			create service
 			service.test_failed_reload_revokes_before_logging
@@ -121,7 +122,7 @@ feature {NONE} -- Initialization
 			service.test_terminal_cleanup_during_stop
 			service.test_worker_finishes_while_stopped_poll_is_blocked
 
-			io.put_string ("85 Eiffel tests passed.%N")
+			io.put_string ("86 Eiffel tests passed.%N")
 		end
 
 end

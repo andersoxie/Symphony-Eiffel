@@ -76,41 +76,19 @@ feature -- Adapter lifecycle
 feature -- Reads
 
 	fetch_issues_by_states (a_states: LIST [STRING_32]): SYM_TRACKER_RESULT
-		local
-			locked: BOOLEAN
 		do
-			mutex.lock
-			locked := True
-			adapter.fetch_issues_by_states (a_states)
-			create Result.make (adapter.last_issues, adapter.last_error)
-			mutex.unlock
-			locked := False
+			Result := read_snapshot (a_states, Void)
 		ensure
 			empty_short_circuit: a_states.is_empty implies Result.issues.is_empty
 			failure_has_no_issues: not Result.is_success implies Result.issues.is_empty
-		rescue
-			if locked then mutex.unlock end
-			create Result.make (create {ARRAYED_LIST [SYM_ISSUE]}.make (0),
-				create {SYM_ERROR}.make ("tracker_request", "Unexpected tracker adapter failure"))
 		end
 
 	fetch_issues_by_ids (a_ids: LIST [STRING_32]): SYM_TRACKER_RESULT
-		local
-			locked: BOOLEAN
 		do
-			mutex.lock
-			locked := True
-			adapter.fetch_issues_by_ids (a_ids)
-			create Result.make (adapter.last_issues, adapter.last_error)
-			mutex.unlock
-			locked := False
+			Result := read_snapshot (Void, a_ids)
 		ensure
 			empty_short_circuit: a_ids.is_empty implies Result.issues.is_empty
 			failure_has_no_issues: not Result.is_success implies Result.issues.is_empty
-		rescue
-			if locked then mutex.unlock end
-			create Result.make (create {ARRAYED_LIST [SYM_ISSUE]}.make (0),
-				create {SYM_ERROR}.make ("tracker_request", "Unexpected tracker adapter failure"))
 		end
 
 feature -- Completion
@@ -123,6 +101,40 @@ feature -- Completion
 		end
 
 feature {NONE} -- Implementation
+
+	read_snapshot (a_states, a_ids: detachable LIST [STRING_32]): SYM_TRACKER_RESULT
+			-- A rescue without retry re-raises the exception. Re-enter only
+			-- to return a failure, never to repeat the adapter operation.
+		require
+			one_filter: (a_states /= Void) /= (a_ids /= Void)
+		local
+			locked, failed: BOOLEAN
+		do
+			if failed then
+				create Result.make (create {ARRAYED_LIST [SYM_ISSUE]}.make (0),
+					create {SYM_ERROR}.make ("tracker_request", "Unexpected tracker adapter failure"))
+			else
+				mutex.lock
+				locked := True
+				if attached a_states as states then
+					adapter.fetch_issues_by_states (states)
+				elseif attached a_ids as ids then
+					adapter.fetch_issues_by_ids (ids)
+				end
+				create Result.make (adapter.last_issues, adapter.last_error)
+				mutex.unlock
+				locked := False
+			end
+		ensure
+			failure_has_no_issues: not Result.is_success implies Result.issues.is_empty
+		rescue
+			if locked then mutex.unlock end
+			if not failed then
+				locked := False
+				failed := True
+				retry
+			end
+		end
 
 	retain_secret_names (a_names: ITERABLE [STRING_32])
 			-- Called during initialization or while the gateway mutex is held.
