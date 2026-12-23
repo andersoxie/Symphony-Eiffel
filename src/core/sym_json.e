@@ -69,6 +69,10 @@ feature -- Parsing
 			end
 		ensure
 			structurally_independent: Result /= a_value
+			preserved_string_bytes: attached {JSON_STRING} a_value as s implies
+				attached {JSON_STRING} Result as copy_text and then copy_text.item.same_string (s.item)
+			preserved_fields: attached {JSON_OBJECT} a_value as o implies
+				attached {JSON_OBJECT} Result as copy_object and then copy_object.count = o.count
 		end
 
 feature -- Typed access
@@ -85,6 +89,8 @@ feature -- Typed access
 	protocol_id (a_object: JSON_OBJECT; a_key: READABLE_STRING_8): detachable STRING_32
 			-- A malformed escape must never alias a literal replacement
 			-- character in a thread or turn ID. Keep display text forgiving.
+		require
+			id_field_named: not a_key.is_empty
 		local
 			raw: STRING_32
 		do
@@ -94,6 +100,11 @@ feature -- Typed access
 					Result := {SYM_STRINGS}.unicode_scalars (raw)
 				end
 			end
+		ensure
+			valid_id_only: attached Result as id implies
+				attached {JSON_STRING} a_object.item (a_key) as source and then
+				{SYM_JSON_PARSER}.has_paired_surrogates (source.unescaped_string_32) and then
+				id.same_string (decoded_string (source))
 		end
 
 	string (a_object: JSON_OBJECT; a_key: READABLE_STRING_8): detachable STRING_32
@@ -213,6 +224,8 @@ feature -- Construction
 			create Result.make_from_escaped_json_string (escaped)
 		ensure
 			instance_free: class
+			no_raw_breaks: not Result.item.has ('%N') and not Result.item.has ('%R')
+			empty_preserved: Result.item.is_empty = a_value.is_empty
 		end
 
 	string_array (a_values: ITERABLE [READABLE_STRING_GENERAL]): JSON_ARRAY
@@ -239,12 +252,16 @@ feature {NONE} -- Wire encoding
 					Result := p.parsed_json_value
 				end
 			end
+		ensure
+			empty_rejected: a_text.is_empty implies Result = Void
 		end
 
 	is_valid_wire_text (a_text: READABLE_STRING_8): BOOLEAN
 			-- The SDK's string reader treats EOF like an embedded NUL. For an
 			-- unterminated string it can continue appending until out of memory
 			-- when assertions are off. Check boundaries before handing it bytes.
+		require
+			sdk_input_present: not a_text.is_empty
 		local
 			i: INTEGER
 			c: CHARACTER_8

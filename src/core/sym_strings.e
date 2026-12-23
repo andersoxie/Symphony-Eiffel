@@ -107,6 +107,7 @@ feature -- Normalization
 			end
 		ensure
 			instance_free: class
+			empty_is_valid: a_text.is_empty implies Result
 		end
 
 	unicode_scalars (a_value: READABLE_STRING_GENERAL): STRING_32
@@ -135,6 +136,11 @@ feature -- Normalization
 		ensure
 			instance_free: class
 			not_longer: Result.count <= a_value.count
+			at_most_two_units_per_scalar: Result.count >= a_value.count - Result.count
+			scalars_only: across Result as c all
+				c.item.natural_32_code <= 0x10FFFF and then
+				(c.item.natural_32_code < 0xD800 or c.item.natural_32_code > 0xDFFF)
+			end
 		end
 
 	utf_8 (a_value: READABLE_STRING_GENERAL): STRING_8

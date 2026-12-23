@@ -20,6 +20,8 @@ feature {SYM_JSON} -- Tracker input
 			-- may still replace unpaired escapes when converted for display.
 		do
 			strict_values := True
+		ensure
+			enabled: strict_values
 		end
 
 feature {NONE} -- Object keys
@@ -45,6 +47,8 @@ feature {NONE} -- Object keys
 			keys := Void
 			Result := Precursor
 			keys := parent_keys
+		ensure then
+			parent_scope_restored: keys = old keys
 		end
 
 	next_json_string: detachable JSON_STRING
@@ -97,6 +101,7 @@ feature {SYM_JSON} -- Unicode validation
 			end
 		ensure
 			instance_free: class
+			empty_is_valid: a_value.is_empty implies Result
 		end
 
 end

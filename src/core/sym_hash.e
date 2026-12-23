@@ -27,10 +27,16 @@ feature -- Hashing
 			create bytes.make_filled (0, 32)
 			h.do_final (bytes, 0)
 			create Result.make (64)
-			from i := 0 until i = bytes.count loop
+			from i := 0
+			invariant
+				index_in_bounds: i >= 0 and i <= bytes.count
+				two_digits_per_byte: Result.count = 2 * i
+			until i = bytes.count loop
 				s := bytes [i].to_hex_string
 				Result.append (s.substring (s.count - 1, s.count))
 				i := i + 1
+			variant
+				bytes.count - i
 			end
 			Result.to_lower
 		ensure
