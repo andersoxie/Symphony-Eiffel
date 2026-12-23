@@ -21,6 +21,8 @@ feature -- Process control
 		do
 			monitor_missing := False
 			Precursor
+		ensure then
+			no_fallback_on_success: not monitor_missing
 		rescue
 				-- A successful-launch callback can also raise. In that case the
 				-- timer already owns the native wait and must remain the only reaper.
@@ -53,6 +55,9 @@ feature {NONE} -- Partial startup
 	wait_without_monitor (a_timeout: INTEGER)
 			-- Poll as the missing monitor would. The failed timer cannot be
 			-- joined or destroyed (its startup lock may still be held).
+		require
+			sole_reaper: monitor_missing and launched
+			valid_timeout: a_timeout >= 0
 		local
 			clock: SYM_CLOCK
 			started_at: INTEGER_64
@@ -75,6 +80,10 @@ feature {NONE} -- Partial startup
 				end
 			end
 			is_last_wait_timeout := not has_exited
+		ensure
+			wait_status: is_last_wait_timeout = not has_exited
+			unbounded_wait_reaped: a_timeout = 0 implies has_exited
+			cleanup_follows_exit: has_exited implies has_process_exited
 		end
 
 	listener_finished (a_thread: detachable PROCESS_IO_LISTENER_THREAD): BOOLEAN
@@ -88,5 +97,8 @@ feature {NONE} -- Partial startup
 				Result := True
 			end
 		end
+
+invariant
+	fallback_owns_launched_child: monitor_missing implies launched
 
 end

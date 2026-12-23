@@ -17,7 +17,11 @@ feature {SYM_SHELL_RUNNER} -- Configuration
 
 	set_logger (a_logger: SYM_LOGGER)
 			-- Windows uses the stock process manager, which has no Symphony rescue handlers.
+		require
+			before_launch: not is_running
 		do
+		ensure
+			launch_state_preserved: launched = old launched
 		end
 
 feature {NONE} -- Process creation

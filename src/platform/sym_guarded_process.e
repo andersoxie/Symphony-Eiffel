@@ -14,14 +14,24 @@ feature {SYM_SHELL_RUNNER, SYM_CODEX_TRANSPORT} -- Configuration
 
 	set_launch_preflight (a_check: FUNCTION [BOOLEAN])
 			-- A potentially blocking check, e.g. reading the current workflow.
+		require
+			idle: not is_running
 		do
 			preflight := a_check
+		ensure
+			check_installed: preflight = a_check
+			guard_preserved: launch_guard = old launch_guard
 		end
 
 	set_launch_guard (a_guard: FUNCTION [BOOLEAN])
 			-- A short in-memory decision at native launch.
+		require
+			idle: not is_running
 		do
 			launch_guard := a_guard
+		ensure
+			guard_installed: launch_guard = a_guard
+			preflight_preserved: preflight = old preflight
 		end
 
 	launch_skipped: BOOLEAN
@@ -51,6 +61,8 @@ feature {NONE} -- Process creation
 				release_launch_slot
 				acquired := False
 			end
+		ensure then
+			skipped_not_launched: launch_skipped implies not launched
 		rescue
 			if acquired then release_launch_slot end
 		end
@@ -59,10 +71,16 @@ feature {NONE} -- Process creation
 			-- No process-wide serialization needed on Unix.
 		do
 			Result := True
+		ensure
+			waited_only_for_recheck: not Result implies a_recheck_after_wait
 		end
 
 	release_launch_slot
 		do
 		end
+
+invariant
+	skip_requires_check: launch_skipped implies (preflight /= Void or launch_guard /= Void)
+	skipped_without_child: launch_skipped implies not launched
 
 end

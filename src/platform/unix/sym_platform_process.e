@@ -16,10 +16,14 @@ create {SYM_SHELL_RUNNER}
 feature {SYM_SHELL_RUNNER} -- Configuration
 
 	set_logger (a_logger: SYM_LOGGER)
+		require
+			before_launch: not is_running
 		do
 			if attached {SYM_LINUX_PROCESS_MANAGER} child_process as manager then
 				manager.set_logger (a_logger)
 			end
+		ensure
+			launch_state_preserved: launched = old launched
 		end
 
 feature {NONE} -- Implementation
