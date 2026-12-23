@@ -247,6 +247,27 @@ feature -- App-server messages
 			end
 		end
 
+	test_failed_app_server_writes
+			-- initialize, initialized, thread/start and turn/start. The peer
+			-- receives the bytes and can send valid replies despite a write error.
+		local
+			runner: SYM_TEST_TIMED_RUNNER
+			peer: SYM_TEST_LAUNCH_TRANSPORT
+		do
+			across 1 |..| 4 as stage loop
+				create peer.make_with_failed_write (stage.item)
+				create runner.make_with_peer (peer)
+				run_test_peer (runner, "hook-write")
+				assert ("retained write failure", attached runner.outcome as info and then
+					info.is_failure and then info.should_retry and then info.turn_count = 0 and then
+					info.final_answer = Void and then attached info.error as failure and then
+					failure.code.same_string ("codex_write_error"))
+				assert ("no later messages sent", peer.write_count = stage.item)
+				assert ("only cleanup ran", attached hook_status as status and then status.same_string ("0"))
+				assert ("peer released", peer.process_id = Void and then not peer.has_pending_cleanup)
+			end
+		end
+
 	test_cancel_before_hook_launch
 		local
 			runner: SYM_TEST_TIMED_RUNNER
@@ -605,7 +626,7 @@ feature {NONE} -- Timed app-server fixture
 		        continue
 		      fi
 		      echo '{"id":3,"result":{"turn":{"id":"one"}}}'
-		      if [[ $1 == hook-renamed ]]; then
+		      if [[ $1 == hook-renamed || $1 == hook-write ]]; then
 		        echo '{"method":"item/completed","params":{"threadId":"offline","turnId":"one","item":{"type":"agentMessage","text":"old workspace"}}}'
 		      fi
 		      if [[ $1 == busy-message ]]; then echo '{"method":"heartbeat","params":{}}'; fi

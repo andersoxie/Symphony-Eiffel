@@ -173,11 +173,9 @@ feature -- Lifecycle
 				params.put (client_info, "clientInfo")
 				request.put (params, "params")
 				send_request (request)
-				wait_response (1, a_config.read_timeout_ms)
-				if last_error = Void then
-					send_initialized
-					start_thread (a_workspace, a_config)
-				end
+				if last_error = Void then wait_response (1, a_config.read_timeout_ms) end
+				if last_error = Void then send_initialized end
+				if last_error = Void then start_thread (a_workspace, a_config) end
 			end
 		ensure
 			thread_started_or_error: last_error /= Void or else not thread_id.is_empty
@@ -240,7 +238,7 @@ feature -- Turns
 				end
 				request.put (params, "params")
 				send_request (request)
-				wait_turn_start (a_config.read_timeout_ms)
+				if last_error = Void then wait_turn_start (a_config.read_timeout_ms) end
 				if last_error = Void then
 					turn_count := turn_count + 1
 					emit ("session_started", session_id)
@@ -263,7 +261,19 @@ feature {NONE} -- Handshake
 			-- buffered response to an earlier request may have taken arbitrarily long.
 		do
 			transport.begin_activity_window
-			transport.send (a_request)
+			send_session_message (a_request)
+		end
+
+	send_session_message (a_message: JSON_OBJECT)
+			-- A subsequent read or send resets the transport's error. Even a
+			-- buffered reply must not authorize progress after a failed write.
+		require
+			no_prior_error: last_error = Void
+		do
+			transport.send (a_message)
+			last_error := transport.last_error
+		ensure
+			write_result_preserved: last_error = transport.last_error
 		end
 
 	send_initialized
@@ -274,7 +284,7 @@ feature {NONE} -- Handshake
 			n.put_string ("initialized", "method")
 			create p.make_empty
 			n.put (p, "params")
-			transport.send (n)
+			send_session_message (n)
 		end
 
 	start_thread (a_workspace: SYM_WORKSPACE; a_config: SYM_CONFIG)
@@ -291,7 +301,7 @@ feature {NONE} -- Handshake
 			params.put_string ("symphony_eiffel", "serviceName")
 			request.put (params, "params")
 			send_request (request)
-			wait_response (2, a_config.read_timeout_ms)
+			if last_error = Void then wait_response (2, a_config.read_timeout_ms) end
 			if attached last_error as failure then
 				report_read_error ("startup_failed", failure)
 			elseif attached response as r and then attached json.object (r, "result") as result_object and then
@@ -326,6 +336,7 @@ feature {NONE} -- Handshake
 
 	wait_response (a_id: INTEGER_64; a_timeout_ms: INTEGER_64)
 		require
+			request_sent: last_error = Void
 			request_id_valid: a_id > 0
 			positive_timeout: a_timeout_ms > 0
 		local

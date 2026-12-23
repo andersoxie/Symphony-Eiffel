@@ -30,6 +30,7 @@ feature {NONE} -- Initialization
 			core.test_stall_timeout_reload
 			core.test_handshake_deadline_after_slow_event
 			core.test_stop_before_stall_diagnostic
+			core.test_failed_app_server_writes
 			core.test_cancel_before_hook_launch
 			core.test_cancel_before_pending_recovery
 			core.test_stall_during_event_delivery
