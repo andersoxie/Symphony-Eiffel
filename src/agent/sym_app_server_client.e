@@ -439,12 +439,14 @@ feature {NONE} -- Streaming
 	handle_async_message (a_message: JSON_OBJECT; a_config: detachable SYM_CONFIG)
 		local
 			method: detachable STRING_32
+			is_request: BOOLEAN
 		do
 			method := json.string (a_message, "method")
+			is_request := has_request_id (a_message)
 			if attached method as name and then not name.is_empty and then not name.is_whitespace and then
-				(not a_message.has_key ("id") or else has_request_id (a_message))
+				(not a_message.has_key ("id") or else is_request)
 			then
-				if has_request_id (a_message) then
+				if is_request then
 					transport.record_activity
 					handle_request (a_message, name, a_config)
 				elseif name.same_string ("thread/tokenUsage/updated") then
@@ -672,8 +674,9 @@ feature {NONE} -- Message helpers
 
 	has_request_id (a_message: JSON_OBJECT): BOOLEAN
 		do
-			Result := attached {JSON_STRING} a_message.item ("id") or else
-				(attached {JSON_NUMBER} a_message.item ("id") as number and then number.item.is_integer_64)
+				-- A fractional token may round to integer text. Unpaired escapes
+				-- are also unsafe to echo as request identities.
+			Result := json.integer_64 (a_message, "id") /= Void or else json.protocol_id (a_message, "id") /= Void
 		end
 
 	put_request_id (a_response, a_request: JSON_OBJECT)

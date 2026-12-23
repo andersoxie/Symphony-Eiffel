@@ -130,6 +130,32 @@ feature -- App-server messages
 			end
 		end
 
+	test_app_server_request_ids
+			-- A malformed request must not prompt a reply carrying an ID
+			-- that could be mistaken for another caller's.
+		local
+			client: SYM_TEST_LAUNCH_CLIENT
+			peer: SYM_TEST_LAUNCH_TRANSPORT
+		do
+			create peer.make_with_deferred_close
+			create client.make_with_peer (peer)
+			across <<"101.00000000000000000001", "1e2", "%"bad\uD800%"", "%"bad\uDC00%"">> as invalid loop
+				check attached json.parsed_object ("{%"method%":%"item/tool/requestUserInput%",%"id%":" + invalid.item + "}") as request then
+					client.handle_async_message (request, Void)
+				end
+				assert ("invalid ID did not provoke a reply", client.last_error = Void and then peer.write_count = 0)
+			end
+			across <<"101", "-1", "%"valid\uFFFD%"", "%"\uD83D\uDE80%"">> as valid loop
+				create client.make_with_peer (peer)
+				check attached json.parsed_object ("{%"method%":%"item/tool/requestUserInput%",%"id%":" + valid.item + "}") as request then
+					client.handle_async_message (request, Void)
+				end
+				assert ("valid request still answered", attached client.last_error as refusal and then
+					refusal.code.same_string ("codex_input_required"))
+			end
+			assert ("only valid requests answered", peer.write_count = 4)
+		end
+
 	test_reply_during_live_poll
 			-- A listener can queue a reply while the reader is descheduled
 			-- after an empty read, before the child status is sampled.
@@ -612,6 +638,7 @@ feature {NONE} -- Timed app-server fixture
 		      echo '{"id":2,"result":{"thread":{"id":"offline"}}}' ;;
 		    *'"method":"turn/start"'*)
 		      if [[ $1 == id-* ]]; then
+		        echo '{"id":3.00000000000000000001,"error":{"code":-1}}'
 		        turn='r\uFFFD'
 		        if [[ $1 == id-bad-turn ]]; then turn='r\uDC00'; fi
 		        printf '{"id":3,"result":{"turn":{"id":"%s"}}}\n' "$turn"
