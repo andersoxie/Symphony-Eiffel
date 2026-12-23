@@ -90,6 +90,11 @@ feature {NONE} -- Implementation
 				if parser.is_date_time then
 					if last > 19 then
 						seconds := decimal_seconds (s, last)
+							-- A validated 59.xxx can round to 60 in binary64.
+							-- Keep it at the last representable instant of this minute.
+						if seconds = 60.0 then
+							seconds := 60.0 - 2.0 ^ (-47)
+						end
 					else
 						seconds := parser.fine_second
 					end
