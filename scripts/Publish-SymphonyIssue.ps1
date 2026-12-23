@@ -298,6 +298,8 @@ function Publish-PendingCommit {
     # Both the PR lookup and push can block. Verify eligibility just before
     # each write, including when Prepare resumes a pending publication.
     Assert-PublicationEligible
+    Assert-PublicationCheckout $branch $commit
+    Assert-CurrentWorkflow
     Invoke-CheckoutGit push origin "${commit}:refs/heads/$branch"
     # The push may have outlasted the PR. Discover a concurrent creation too.
     $open = Get-OpenPullRequest
@@ -311,6 +313,8 @@ function Publish-PendingCommit {
             # The remote ref read can block. Refresh routing and the workflow
             # again immediately before requesting the PR.
             Assert-PublicationEligible
+            Assert-PublicationCheckout $branch $commit
+            Assert-CurrentWorkflow
             $url = Invoke-IssueGitHub pr create --repo $repo --base main --head $branch --draft --title $pending.title --body-file $bodyFile
         } finally {
             [IO.File]::Delete($bodyFile)
@@ -322,6 +326,7 @@ function Publish-PendingCommit {
     # PR creation and branch changes are separate GitHub operations. Do not
     # consume the journal if the tip moved while the request was in flight.
     Assert-PublishedTip $commit
+    Assert-PublicationCheckout $branch $commit
     Write-PublicationFile $resultFile $url
     [IO.File]::Delete($pendingFile)
     Write-Output $url

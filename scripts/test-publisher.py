@@ -24,6 +24,10 @@ function gh {
     Add-Content -LiteralPath calls -Value $operation -Encoding Ascii
     switch ($operation) {
         'pr list' {
+            if ($env:CHANGE -eq 'amend-during-read') {
+                $null = git -C repository commit --amend -m "Concurrent update"
+                $env:CHANGE = ''
+            }
             if ($env:CHANGE -eq 'close') { $env:CHANGE = 'closed' }
             if (Test-Path -LiteralPath 'opened') {
                 '[{"state":"OPEN","url":"https://github.com/andersoxie/Symphony-Eiffel/pull/999","headRepositoryOwner":{"login":"andersoxie"}}]'
@@ -440,6 +444,27 @@ class PublisherTest(unittest.TestCase):
         self.request("note")
         self.handoff("Publish")
         self.assertEqual(self.git("show", BRANCH + ":note", cwd=self.origin), "working only")
+
+    def test_recovery_rechecks_local_tip_after_github_lookup(self):
+        (self.checkout / "note").write_bytes(b"selected\n")
+        self.request("note")
+        self.env["CHANGE"] = "closed"
+        self.handoff("Publish", "no longer eligible")
+        commit = self.git("rev-parse", "HEAD")
+        journal = self.journal.read_bytes()
+        self.env["CHANGE"] = "amend-during-read"
+        self.handoff("Prepare", "checkout changed")
+        self.assertNotEqual(self.git("rev-parse", "HEAD"), commit)
+        self.assertEqual(self.journal.read_bytes(), journal)
+        self.assertFalse((self.metadata / "symphony-attempt").exists())
+        self.assertEqual(self.git("branch", "--list", BRANCH, cwd=self.origin), "")
+        self.assertNotIn("pr create", self.calls.read_text())
+        self.git("update-ref", "HEAD", commit, self.git("rev-parse", "HEAD"))
+        del self.env["CHANGE"]
+        self.handoff("Prepare")
+        self.assertEqual(self.git("rev-parse", BRANCH, cwd=self.origin), commit)
+        self.assertEqual(self.calls.read_text().splitlines().count("pr create"), 1)
+        self.assertFalse(self.journal.exists())
 
     def test_recovery_rejects_replaced_commit_with_identical_tree(self):
         (self.checkout / "note").write_bytes(b"selected\n")
