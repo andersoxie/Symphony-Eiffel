@@ -28,6 +28,9 @@ function gh {
                 $null = git -C repository commit --amend -m "Concurrent update"
                 $env:CHANGE = ''
             }
+            if ($env:CHANGE -eq 'redirect-origin') {
+                git -C repository config remote.origin.pushurl (Join-Path $PSScriptRoot 'other.git')
+            }
             if ($env:CHANGE -eq 'close') { $env:CHANGE = 'closed' }
             if (Test-Path -LiteralPath 'opened') {
                 '[{"state":"OPEN","url":"https://github.com/andersoxie/Symphony-Eiffel/pull/999","headRepositoryOwner":{"login":"andersoxie"}}]'
@@ -475,6 +478,24 @@ class PublisherTest(unittest.TestCase):
         self.request("note")
         self.handoff("Publish")
         self.assertEqual(self.git("show", BRANCH + ":note", cwd=self.origin), "working only")
+
+    def test_push_destination_changed_during_github_lookup(self):
+        other = self.origin.parent / "other.git"
+        self.git("init", "--bare", str(other))
+        (self.checkout / "note").write_bytes(b"selected\n")
+        self.request("note")
+        self.env["CHANGE"] = "redirect-origin"
+        self.handoff("Publish", "Unexpected origin")
+        commit = self.git("rev-parse", "HEAD")
+        self.assertEqual(self.git("branch", "--list", BRANCH, cwd=other), "")
+        self.assertEqual(self.git("branch", "--list", BRANCH, cwd=self.origin), "")
+        self.assertEqual(json.loads(self.journal.read_bytes())["commit"], commit)
+        self.assertNotIn("pr create", self.calls.read_text())
+        self.git("config", "--unset", "remote.origin.pushurl")
+        del self.env["CHANGE"]
+        self.handoff("Prepare")
+        self.assertEqual(self.git("rev-parse", BRANCH, cwd=self.origin), commit)
+        self.assertFalse(self.journal.exists())
 
     def test_recovery_rechecks_local_tip_after_github_lookup(self):
         (self.checkout / "note").write_bytes(b"selected\n")

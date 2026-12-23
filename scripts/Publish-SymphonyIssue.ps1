@@ -225,10 +225,22 @@ function Get-OpenPullRequest {
     $open
 }
 
+function Assert-PublicationOrigin {
+    # Git configuration can change while a GitHub read is in flight.
+    $fetch = Invoke-CheckoutGit remote get-url origin
+    $push = Invoke-CheckoutGit remote get-url --push --all origin
+    if ($fetch -isnot [string] -or $push -isnot [string] -or
+        -not $origin.Equals($fetch, [StringComparison]::Ordinal) -or
+        -not $origin.Equals($push, [StringComparison]::Ordinal)) {
+        throw 'Unexpected origin. Check the issue checkout.'
+    }
+}
+
 function Assert-PublishedTip([string] $Commit) {
     # GitHub opens a PR by branch name. A concurrent push during the issue
     # lookup must not silently substitute a different commit.
     $ref = "refs/heads/$branch"
+    Assert-PublicationOrigin
     $tip = Invoke-CheckoutGit ls-remote --refs origin $ref
     if ($tip -isnot [string] -or -not $tip.Equals("$Commit`t$ref", [StringComparison]::Ordinal)) {
         throw 'The remote branch changed. Inspect it before publishing.'
@@ -324,6 +336,7 @@ function Publish-PendingCommit([string] $ExpectedJournal) {
     Assert-PublicationEligible
     Assert-PublicationCheckout $branch $commit
     Assert-PendingJournal $journal
+    Assert-PublicationOrigin
     Assert-CurrentWorkflow
     Invoke-CheckoutGit push origin "${commit}:refs/heads/$branch"
     # The push may have outlasted the PR. Discover a concurrent creation too.
@@ -367,10 +380,7 @@ if ($Stage -eq 'Prepare' -or $env:SYMPHONY_RUN_SUCCEEDED -cne '1') {
     [IO.File]::Delete($requestFile)
     if ($Stage -eq 'Publish') { return }
 }
-if ((Invoke-CheckoutGit remote get-url origin) -ne $origin -or
-    ((Invoke-CheckoutGit remote get-url --push --all origin) -join "`n") -ne $origin) {
-    throw 'Unexpected origin. Check the issue checkout.'
-}
+Assert-PublicationOrigin
 $current = Invoke-CheckoutGit branch --show-current
 if ($current -cmatch "^codex/issue-$number(-[a-zA-Z0-9._-]+)?$") {
     $branch = $current
