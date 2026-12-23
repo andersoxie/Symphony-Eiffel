@@ -175,6 +175,10 @@ feature -- Completion comments
 			across <<"{%"label", "{%"label%":%"ready", "[%"value\", "[%"value\%"", "[%"value\\", "[%"\u1234">> as incomplete loop
 				assert ("truncated strings rejected before SDK decoding", json.parsed_value (incomplete.item) = Void)
 			end
+			across <<"{%"value%":1.}", "[10e]", "{%"value%":2E}", "[-.1]">> as invalid_number loop
+				assert ("incomplete decimal or exponent rejected", json.parsed_value (invalid_number.item) = Void)
+			end
+			assert ("complete decimal and exponent still accepted", json.parsed_value ("[-0.1,1e2,2E-3]") /= Void)
 			assert ("closing quotes distinguished from escaped quotes and backslashes",
 				json.parsed_value ("[%"\%"%",%"\\%",%"\\\%"%"]") /= Void)
 			across <<"%/194/%/128/", "%/223/%/191/", "%/224/%/160/%/128/", "%/237/%/159/%/191/",

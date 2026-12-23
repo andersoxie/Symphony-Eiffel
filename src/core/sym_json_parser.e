@@ -7,7 +7,7 @@ class
 inherit
 	JSON_PARSER
 		redefine
-			next_json_object, next_json_value, next_json_string
+			next_json_object, next_json_value, next_json_string, is_valid_number
 		end
 
 create
@@ -22,6 +22,20 @@ feature {SYM_JSON} -- Tracker input
 			strict_values := True
 		ensure
 			enabled: strict_values
+		end
+
+feature {NONE} -- Numeric tokens
+
+	is_valid_number (a_number: STRING_8): BOOLEAN
+			-- The SDK reads one byte past a trailing decimal point or
+			-- exponent marker. A minus must also be followed by a digit.
+		do
+			Result := not a_number.is_empty and then
+				(a_number [1] /= '-' or else (a_number.count > 1 and then a_number [2].is_digit)) and then
+				not a_number.ends_with (".") and then not a_number.ends_with ("e") and then
+				not a_number.ends_with ("E") and then Precursor (a_number)
+		ensure then
+			digit_present: Result implies (a_number [1].is_digit or else a_number [2].is_digit)
 		end
 
 feature {NONE} -- Object keys
