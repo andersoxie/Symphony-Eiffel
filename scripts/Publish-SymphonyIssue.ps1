@@ -89,7 +89,7 @@ function ConvertFrom-PublicationJson([string] $Json) {
     ConvertFrom-Json -InputObject $Json
 }
 
-function Read-PublicationJson([string] $Path) {
+function Read-PublicationText([string] $Path) {
     # Never substitute a replacement character for a filename or pending PR text.
     $bytes = [IO.File]::ReadAllBytes($Path)
     try {
@@ -98,15 +98,15 @@ function Read-PublicationJson([string] $Path) {
         throw 'Invalid UTF-8 in publication file.'
     }
     if ($json.Length -gt 0 -and $json[0] -eq [char]0xfeff) { $json = $json.Substring(1) }
-    ConvertFrom-PublicationJson $json
+    $json
 }
 
-function Write-PublicationFile([string] $Path, [string] $Content) {
+function Write-PublicationFile([string] $Path, [string] $Content, [switch] $CreateOnly) {
     # Do not truncate an existing link or expose a half-written retry journal.
     $temporary = Join-Path $metadata ([IO.Path]::GetRandomFileName())
     try {
         [IO.File]::WriteAllText($temporary, $Content, $utf8)
-        if ([IO.File]::Exists($Path)) {
+        if (-not $CreateOnly -and [IO.File]::Exists($Path)) {
             # A brief reader can deny delete sharing on Windows. Retry only
             # the atomic rename, never truncate or delete the original.
             $stamp = [IO.File]::GetLastWriteTimeUtc($Path)
@@ -243,7 +243,18 @@ function Assert-PublicationCheckout([string] $ExpectedBranch, [string] $Expected
     }
 }
 
-function Clear-UncommittedPublication($Pending) {
+function Assert-PendingJournal([string] $Expected) {
+    # A slow Git or GitHub request can outlive the journal it started with.
+    # Do not publish, roll back or consume a different handoff.
+    if (-not [IO.File]::Exists($pendingFile) -or
+        ((Get-Item -LiteralPath $pendingFile -Force).Attributes -band [IO.FileAttributes]::ReparsePoint) -or
+        -not $Expected.Equals((Read-PublicationText $pendingFile), [StringComparison]::Ordinal)) {
+        throw 'The pending journal changed. Inspect it before publishing.'
+    }
+}
+
+function Clear-UncommittedPublication($Pending, [string] $Journal) {
+    Assert-PendingJournal $Journal
     # A failing commit hook may itself have staged edits. Preserve those and
     # the journal for inspection, just as on recovery from an interrupted commit.
     $index = Invoke-CheckoutGit write-tree
@@ -258,6 +269,7 @@ function Clear-UncommittedPublication($Pending) {
     } elseif ($index -ne (Invoke-CheckoutGit rev-parse 'HEAD^{tree}')) {
         throw 'The staged files changed. Inspect the index before retrying.'
     }
+    Assert-PendingJournal $Journal
     [IO.File]::Delete($pendingFile)
 }
 
@@ -266,7 +278,8 @@ function Publish-PendingCommit {
     if ((Get-Item -LiteralPath $pendingFile -Force).Attributes -band [IO.FileAttributes]::ReparsePoint) {
         throw 'Unexpected journal link.'
     }
-    $pending = Read-PublicationJson $pendingFile
+    $journal = Read-PublicationText $pendingFile
+    $pending = ConvertFrom-PublicationJson $journal
     $commit = Invoke-CheckoutGit rev-parse HEAD
     if ($pending.branch -cne $branch) { throw 'The pending branch changed. Inspect it before publishing.' }
     $recorded = $pending.PSObject.Properties['commit']
@@ -275,7 +288,7 @@ function Publish-PendingCommit {
         throw 'The pending commit changed. Inspect it before publishing.'
     }
     if ($commit -eq $pending.parent) {
-        Clear-UncommittedPublication $pending
+        Clear-UncommittedPublication $pending $journal
         return
     }
     # A merge can have the expected first parent and tree while introducing
@@ -291,7 +304,9 @@ function Publish-PendingCommit {
         # The pre-commit journal also covers a crash before this write. Bind
         # the validated commit before the first network call, including on upgrade.
         $pending | Add-Member -NotePropertyName commit -NotePropertyValue $commit
-        Write-PublicationFile $pendingFile ($pending | ConvertTo-Json)
+        Assert-PendingJournal $journal
+        $journal = $pending | ConvertTo-Json
+        Write-PublicationFile $pendingFile $journal
     }
     # Refuse to update a branch whose pull request was already closed.
     $null = Get-OpenPullRequest
@@ -299,6 +314,7 @@ function Publish-PendingCommit {
     # each write, including when Prepare resumes a pending publication.
     Assert-PublicationEligible
     Assert-PublicationCheckout $branch $commit
+    Assert-PendingJournal $journal
     Assert-CurrentWorkflow
     Invoke-CheckoutGit push origin "${commit}:refs/heads/$branch"
     # The push may have outlasted the PR. Discover a concurrent creation too.
@@ -314,6 +330,7 @@ function Publish-PendingCommit {
             # again immediately before requesting the PR.
             Assert-PublicationEligible
             Assert-PublicationCheckout $branch $commit
+            Assert-PendingJournal $journal
             Assert-CurrentWorkflow
             $url = Invoke-IssueGitHub pr create --repo $repo --base main --head $branch --draft --title $pending.title --body-file $bodyFile
         } finally {
@@ -327,7 +344,9 @@ function Publish-PendingCommit {
     # consume the journal if the tip moved while the request was in flight.
     Assert-PublishedTip $commit
     Assert-PublicationCheckout $branch $commit
+    Assert-PendingJournal $journal
     Write-PublicationFile $resultFile $url
+    Assert-PendingJournal $journal
     [IO.File]::Delete($pendingFile)
     Write-Output $url
 }
@@ -374,7 +393,7 @@ if ((Get-Item -LiteralPath $requestFile -Force).Attributes -band [IO.FileAttribu
     throw 'Unexpected publication request link.'
 }
 try {
-    $request = Read-PublicationJson $requestFile
+    $request = ConvertFrom-PublicationJson (Read-PublicationText $requestFile)
 } finally {
     [IO.File]::Delete($requestFile)
 }
@@ -423,7 +442,8 @@ Assert-CurrentWorkflow
 # Filters can run for the duration of candidate construction. Verify both
 # the symbolic branch and the expected parent before touching the real index.
 Assert-PublicationCheckout $branch $parent
-Write-PublicationFile $pendingFile ($pending | ConvertTo-Json)
+$journal = $pending | ConvertTo-Json
+Write-PublicationFile $pendingFile $journal -CreateOnly
 try {
     # Updating the real index is conditional on the old entries still matching.
     # A concurrent staging change must not be overwritten by this handoff.
@@ -434,7 +454,7 @@ try {
 } catch {
     if ((Invoke-CheckoutGit branch --show-current) -ceq $branch -and
         (Invoke-CheckoutGit rev-parse HEAD) -ceq $parent) {
-        Clear-UncommittedPublication $pending
+        Clear-UncommittedPublication $pending $journal
     }
     throw
 }

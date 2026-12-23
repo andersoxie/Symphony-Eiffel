@@ -56,6 +56,12 @@ function gh {
             }
         }
         'pr create' {
+            if ($env:CHANGE -eq 'replace-journal') {
+                $journal = 'repository/.git/symphony-pending.json'
+                Copy-Item -LiteralPath $journal -Destination snapshot
+                Set-Content -LiteralPath $journal -NoNewline -Encoding Ascii -Value '{"replacement":true}'
+                Set-Content -LiteralPath opened -Value 999
+            }
             if ($env:CHANGE -eq 'move-creating') {
                 git -C "$PSScriptRoot/origin" update-ref refs/heads/codex/issue-37 HEAD
                 Set-Content -LiteralPath opened -Value 999
@@ -567,6 +573,23 @@ class PublisherTest(unittest.TestCase):
         self.assertEqual(self.git("rev-parse", BRANCH, cwd=self.origin), self.git("rev-parse", "HEAD"))
         self.assertEqual(self.calls.read_text().splitlines().count("pr create"), 1)
         self.assertFalse(self.journal.exists())
+
+    def test_journal_replacement_during_pr_creation_is_not_consumed(self):
+        (self.checkout / "note").write_bytes(b"selected\n")
+        self.request("note")
+        self.env["CHANGE"] = "replace-journal"
+        self.handoff("Publish", "pending journal changed")
+        self.assertEqual(self.journal.read_bytes(), b'{"replacement":true}')
+        self.assertFalse((self.metadata / "symphony-pr-url").exists())
+        self.assertFalse((self.metadata / "symphony-pr-body.md").exists())
+        self.assertFalse((self.metadata / "symphony-attempt").exists())
+        # Restoring the original verified journal can reuse the open draft.
+        del self.env["CHANGE"]
+        self.journal.write_bytes((self.workspace / "snapshot").read_bytes())
+        self.handoff("Prepare")
+        self.assertEqual(self.calls.read_text().splitlines().count("pr create"), 1)
+        self.assertFalse(self.journal.exists())
+        self.assertTrue((self.metadata / "symphony-pr-url").read_text().endswith("/999"))
 
     def test_remote_tip_changed_during_pr_creation(self):
         (self.checkout / "note").write_bytes(b"selected\n")
