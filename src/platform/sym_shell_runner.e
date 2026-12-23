@@ -22,6 +22,9 @@ feature {NONE} -- Initialization
 	make_with_logger (a_logger: SYM_LOGGER)
 		do
 			make_with_output_limit_and_logger (65_536, a_logger)
+		ensure
+			logger_set: logger = a_logger
+			default_limit: output_limit = 65_536
 		end
 
 	make_with_output_limit (a_limit: INTEGER)
@@ -79,6 +82,8 @@ feature -- Execution
 
 	run_workflow_hook (a_script: READABLE_STRING_GENERAL; a_cwd: PATH; a_config: SYM_CONFIG; a_can_publish: detachable FUNCTION [BOOLEAN])
 			-- Keep the trusted workflow directory and this attempt's status local to the hook process.
+		require
+			positive_timeout: a_config.hook_timeout_ms > 0
 		local
 			variables: HASH_TABLE [READABLE_STRING_GENERAL, READABLE_STRING_GENERAL]
 		do
@@ -101,6 +106,8 @@ feature -- Execution
 	run_preparation_hook (a_script: READABLE_STRING_GENERAL; a_cwd: PATH; a_config: SYM_CONFIG; a_permitted: detachable FUNCTION [BOOLEAN])
 			-- Preparation can resume an earlier commit even with RUN_SUCCEEDED=0.
 			-- Deny the launch outright on cancellation, without a cleanup retry.
+		require
+			positive_timeout: a_config.hook_timeout_ms > 0
 		local
 			variables: HASH_TABLE [READABLE_STRING_GENERAL, READABLE_STRING_GENERAL]
 		do
@@ -136,11 +143,18 @@ feature {NONE} -- Hook launch
 			create utf
 			Result.force (utf.utf_8_string_8_to_string_32 (json.string_array (a_config.required_labels).representation),
 				"SYMPHONY_REQUIRED_LABELS")
+		ensure
+			dispatch_signature: attached Result.item ("SYMPHONY_WORKFLOW_SHA256") as signature and then
+				signature.to_string_32.same_string_general (a_config.workflow_signature)
+			labels_set: Result.has ("SYMPHONY_REQUIRED_LABELS")
+			no_inherited_success: not Result.has ("SYMPHONY_RUN_SUCCEEDED")
 		end
 
 	run_hook_with_environment (a_script: READABLE_STRING_GENERAL; a_cwd: PATH; a_timeout_ms: INTEGER_64;
 		a_variables: detachable HASH_TABLE [READABLE_STRING_GENERAL, READABLE_STRING_GENERAL];
 		a_preflight, a_permission: detachable FUNCTION [BOOLEAN])
+		require
+			positive_timeout: a_timeout_ms > 0
 		local
 			args: ARRAYED_LIST [READABLE_STRING_GENERAL]
 		do
@@ -208,6 +222,10 @@ feature {NONE} -- Process execution
 	run_with_environment (a_executable: READABLE_STRING_GENERAL; a_arguments: ITERABLE [READABLE_STRING_GENERAL];
 		a_cwd: PATH; a_timeout_ms: INTEGER_64; a_variables: detachable HASH_TABLE [READABLE_STRING_GENERAL, READABLE_STRING_GENERAL];
 		a_confirm_exit: BOOLEAN; a_preflight, a_permission: detachable FUNCTION [BOOLEAN])
+		require
+			executable_present: not a_executable.is_empty
+			positive_timeout: a_timeout_ms > 0
+			hook_owns_exit: a_variables /= Void implies a_confirm_exit
 		local
 			process: PROCESS
 			capture: SYM_PROCESS_OUTPUT
@@ -257,6 +275,9 @@ feature {NONE} -- Process execution
 			end
 		ensure
 			result_recorded: last_result /= old last_result
+			guarded_skip: last_launch_skipped implies a_preflight /= Void or a_permission /= Void
+			no_child_on_skip: last_launch_skipped implies not last_result.launched
+			output_bounded: last_result.output.count <= output_limit
 		rescue
 			caught := {EXCEPTION_MANAGER}.last_exception
 			if attached process as owned_process then stop_process (owned_process, a_confirm_exit, a_variables /= Void) end
@@ -385,5 +406,6 @@ feature {NONE} -- Shared environment
 
 invariant
 	positive_output_limit: output_limit > 0
+	skipped_not_successful: last_launch_skipped implies not last_result.is_success
 
 end

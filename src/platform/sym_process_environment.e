@@ -20,6 +20,11 @@ feature {NONE} -- Environment parsing
 			if Result = Void and then a_var.count > 1 and then a_var.index_of ('=', 1) = a_var.count then
 				Result := [{STRING_32} "", a_var.substring (1, a_var.count - 1)]
 			end
+		ensure then
+			empty_value_kept: a_var.count > 1 and then a_var.index_of ('=', 1) = a_var.count implies
+				attached Result as pair and then pair.value.is_empty
+			valid_pair: attached Result as pair implies not pair.key.is_empty and then
+				(pair.key + "=" + pair.value).same_string (a_var)
 		end
 
 end
