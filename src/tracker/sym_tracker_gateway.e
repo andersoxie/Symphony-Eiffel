@@ -17,7 +17,7 @@ feature {NONE} -- Initialization
 			retain_secret_names (a_adapter.secret_environment_names)
 		ensure
 			adapter_selected: kind.same_string (a_adapter.kind)
-			no_replacements: adapter_generation = 0
+			initial_adapter: adapter = a_adapter
 		end
 
 feature -- Access
@@ -60,15 +60,9 @@ feature -- Adapter lifecycle
 		do
 			mutex.lock
 			locked := True
-			-- Extend the filter before publishing the replacement. Retaining old
-			-- names protects late launches through this same shared gateway.
-			retain_secret_names (a_adapter.secret_environment_names)
-			adapter := a_adapter
-			adapter_generation := adapter_generation + 1
+			install_adapter (a_adapter)
 			mutex.unlock
 			locked := False
-		ensure
-			replacement_recorded: adapter_generation > old adapter_generation
 		rescue
 			if locked then mutex.unlock end
 		end
@@ -101,6 +95,17 @@ feature -- Completion
 		end
 
 feature {NONE} -- Implementation
+
+	install_adapter (a_adapter: SYM_TRACKER_ADAPTER)
+			-- Called with the mutex held, including during postcondition checks.
+			-- Keep old secret names for workers preparing a late launch.
+		do
+			retain_secret_names (a_adapter.secret_environment_names)
+			adapter := a_adapter
+		ensure
+			selected: adapter = a_adapter
+			filter_not_reduced: retained_secret_names.count >= old retained_secret_names.count
+		end
 
 	read_snapshot (a_states, a_ids: detachable LIST [STRING_32]): SYM_TRACKER_RESULT
 			-- A rescue without retry re-raises the exception. Re-enter only
@@ -155,8 +160,9 @@ feature {NONE} -- Implementation
 
 	adapter: SYM_TRACKER_ADAPTER
 
-	adapter_generation: NATURAL_64
-
 	mutex: MUTEX
+
+invariant
+	adapter_lock_available: mutex.is_set
 
 end

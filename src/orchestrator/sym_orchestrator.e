@@ -1038,4 +1038,9 @@ feature {NONE} -- State
 			create Result
 		end
 
+invariant
+		-- Workers also call the stop check. Only the scheduler can inspect
+		-- running, retry and telemetry state outside the stop mutex.
+	stop_lock_available: stop_lock.is_set
+
 end

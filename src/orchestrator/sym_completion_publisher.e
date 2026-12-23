@@ -230,4 +230,9 @@ feature {NONE} -- State
 	factory: SYM_TRACKER_FACTORY
 	logger: SYM_LOGGER
 
+invariant
+		-- Queue and reservation counts are checked together under mutex.
+	queue_lock_available: mutex.is_set
+	wakeup_available: ready.is_set
+
 end
