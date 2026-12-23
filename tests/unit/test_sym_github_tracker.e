@@ -179,6 +179,11 @@ feature -- Completion comments
 				assert ("incomplete decimal or exponent rejected", json.parsed_value (invalid_number.item) = Void)
 			end
 			assert ("complete decimal and exponent still accepted", json.parsed_value ("[-0.1,1e2,2E-3]") /= Void)
+			across <<"{%"id%":1,b:2", "{", "{%"id%"", "{%"id%":1,", "[{%"id%":1,b:2]",
+				"{%"a%":[}]", "[]]", "{%"id%":1,}:2">> as invalid_object loop
+				assert ("malformed container rejected", json.parsed_value (invalid_object.item) = Void)
+			end
+			assert ("quoted delimiters do not end containers", json.parsed_value ("[{%"key%":%"}][{%"}]") /= Void)
 			assert ("closing quotes distinguished from escaped quotes and backslashes",
 				json.parsed_value ("[%"\%"%",%"\\%",%"\\\%"%"]") /= Void)
 			across <<"%/194/%/128/", "%/223/%/191/", "%/224/%/160/%/128/", "%/237/%/159/%/191/",
@@ -239,6 +244,10 @@ feature -- Completion comments
 			malformed := source.representation
 			malformed.replace_substring_all ("42", "42.00000000000000000001")
 			runner.enqueue_success (malformed)
+				-- The SDK previously accepted all earlier fields of this truncated
+				-- detail, including the matching ID, number and required labels.
+			malformed := source.representation
+			runner.enqueue_success (malformed.substring (1, malformed.count - 1) + ",x:1")
 			runner.enqueue_success ("{}")
 			runner.enqueue_success ("{%"pull_request%":{}}")
 			runner.enqueue_truncated_success (source.representation)

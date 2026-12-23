@@ -269,8 +269,10 @@ feature {NONE} -- Wire encoding
 			i: INTEGER
 			c: CHARACTER_8
 			quoted, escaped: BOOLEAN
+			closers: ARRAYED_STACK [CHARACTER_8]
 		do
 			Result := {SYM_STRINGS}.is_valid_utf_8 (a_text)
+			create closers.make (8)
 			from i := 1 until i > a_text.count or else not Result loop
 				c := a_text [i]
 				if c.code < 0x20 then
@@ -281,10 +283,21 @@ feature {NONE} -- Wire encoding
 					quoted := not quoted
 				elseif c = '\' and then quoted then
 					escaped := True
+				elseif not quoted then
+						-- A missing closer can also take the SDK past EOF when
+						-- it advances to the next object key or value.
+					inspect c
+					when '{' then closers.extend ('}')
+					when '[' then closers.extend (']')
+					when '}', ']' then
+						Result := not closers.is_empty and then closers.item = c
+						if Result then closers.remove end
+					else
+					end
 				end
 				i := i + 1
 			end
-			Result := Result and then not quoted
+			Result := Result and then not quoted and then closers.is_empty
 		end
 
 feature {NONE} -- Contract support

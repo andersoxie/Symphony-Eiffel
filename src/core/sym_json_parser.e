@@ -70,7 +70,11 @@ feature {NONE} -- Object keys
 			name: STRING_32
 		do
 			Result := Precursor
-			if not has_error and then attached Result as token and then
+				-- The SDK silently stops the object when a key is absent,
+				-- returning any earlier fields as a successful partial result.
+			if not has_error and then keys /= Void and then Result = Void then
+				report_error ("Expected a quoted JSON object key")
+			elseif not has_error and then attached Result as token and then
 				(keys /= Void or else (strict_values and then token.item.has_substring ("\u")))
 			then
 				name := token.unescaped_string_32
