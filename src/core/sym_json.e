@@ -248,7 +248,13 @@ feature {NONE} -- Wire encoding
 			p: SYM_JSON_PARSER
 		do
 			if not a_text.is_empty and then is_valid_wire_text (a_text) then
-				create p.make_with_string (a_text.to_string_8)
+					-- The SDK trims mutable buffers in place. Keep process
+					-- output and JSONL records intact, including their padding.
+				if a_text [1].is_space or else a_text [a_text.count].is_space then
+					create p.make_with_string (create {STRING_8}.make_from_string (a_text))
+				else
+					create p.make_with_string (a_text)
+				end
 				if a_tracker then p.require_scalar_values end
 				p.parse_content
 				if p.is_valid then
@@ -257,6 +263,7 @@ feature {NONE} -- Wire encoding
 			end
 		ensure
 			empty_rejected: a_text.is_empty implies Result = Void
+			input_not_trimmed: a_text.count = old a_text.count
 		end
 
 	is_valid_wire_text (a_text: READABLE_STRING_8): BOOLEAN

@@ -158,7 +158,15 @@ feature -- Completion comments
 	test_strict_utf_8_responses
 			-- Invalid leaders, overlong encodings, encoded surrogates, out-of-range
 			-- values and truncated sequences must never be treated as valid JSON.
+		local
+			padded: STRING_8
 		do
+			padded := "%T{%"id%":1}%R%N"
+			assert ("padded detail accepted without mutating output", json.parsed_tracker_value (padded) /= Void and then
+				padded.same_string ("%T{%"id%":1}%R%N"))
+			padded := " {%"id%":} "
+			assert ("malformed message rejected without mutating output", json.parsed_object (padded) = Void and then
+				padded.same_string (" {%"id%":} "))
 			across <<"%/128/", "%/255/", "%/192/%/128/", "%/193/%/161/", "%/224/%/159/%/191/",
 				"%/237/%/160/%/128/", "%/240/%/143/%/191/%/191/", "%/244/%/144/%/128/%/128/",
 				"%/245/%/128/%/128/%/128/", "%/194/", "%/226/A%/172/", "%/240/%/159/%/154/">> as invalid loop
