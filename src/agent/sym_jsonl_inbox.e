@@ -29,8 +29,10 @@ feature -- Callback input
 		local
 			i: INTEGER
 			line: STRING_8
+			locked: BOOLEAN
 		do
 			mutex.lock
+			locked := True
 			last_activity_ms := clock.monotonic_milliseconds
 			if not overflowed then
 				partial.append (a_chunk)
@@ -47,31 +49,38 @@ feature -- Callback input
 						i := partial.index_of ('%N', 1)
 					end
 				end
-				if not overflowed and then partial.count > max_line_size then
+					-- CRLF can straddle two callbacks. Only a possible
+					-- delimiter CR may exceed the payload limit.
+				if not overflowed and then not partial_is_bounded then
 					overflowed := True
 					lines.wipe_out
 					partial.wipe_out
 				end
 			end
+			check
+				partial_line_bounded: partial_is_bounded
+				overflow_clears_pending_input: overflowed implies partial.is_empty and lines.is_empty
+			end
 			mutex.unlock
-		ensure
-			partial_line_bounded: partial.count <= max_line_size
-			overflow_clears_pending_input: overflowed implies partial.is_empty and lines.is_empty
+			locked := False
 		rescue
-			mutex.unlock
+			if locked then mutex.unlock end
 		end
 
 	append_stderr (a_chunk: READABLE_STRING_8)
+		local
+			locked: BOOLEAN
 		do
 			mutex.lock
+			locked := True
 			last_activity_ms := clock.monotonic_milliseconds
 			diagnostics.append (a_chunk)
 			if diagnostics.count > max_diagnostic_size then diagnostics.remove_head (diagnostics.count - max_diagnostic_size) end
+			check diagnostics_bounded: diagnostics.count <= max_diagnostic_size end
 			mutex.unlock
-		ensure
-			diagnostics_bounded: diagnostics.count <= max_diagnostic_size
+			locked := False
 		rescue
-			mutex.unlock
+			if locked then mutex.unlock end
 		end
 
 feature -- Consumption
@@ -81,64 +90,84 @@ feature -- Consumption
 			if attached next_record as record then Result := record.text end
 		ensure
 			line_size_bounded: attached Result as line implies line.count <= max_line_size
-			line_terminator_removed: attached Result as line implies not line.ends_with ("%R")
+			line_terminator_removed: attached Result as line implies not line.ends_with ("%N")
 		end
 
 	next_record: detachable TUPLE [text: STRING_8; received_ms: INTEGER_64]
 			-- Preserve the time the complete line arrived, even when the worker
 			-- is still handling an earlier event.
+		local
+			locked: BOOLEAN
 		do
 			mutex.lock
+			locked := True
 			if not lines.is_empty then
 				lines.start
 				Result := lines.item
 				lines.remove
 			end
 			mutex.unlock
+			locked := False
 		ensure
 			line_size_bounded: attached Result as record implies record.text.count <= max_line_size
-			line_terminator_removed: attached Result as record implies not record.text.ends_with ("%R")
+			line_terminator_removed: attached Result as record implies not record.text.ends_with ("%N")
 		rescue
-			mutex.unlock
-			Result := Void
+			if locked then mutex.unlock end
 		end
 
 	activity_milliseconds: INTEGER_64
+		local
+			locked: BOOLEAN
 		do
 			mutex.lock
+			locked := True
 			Result := last_activity_ms
 			mutex.unlock
+			locked := False
 		ensure
 			non_negative: Result >= 0
 		rescue
-			mutex.unlock
+			if locked then mutex.unlock end
 		end
 
 	diagnostic_snapshot: STRING_8
+		local
+			locked: BOOLEAN
 		do
 			mutex.lock
+			locked := True
 			Result := diagnostics.twin
 			mutex.unlock
+			locked := False
 		ensure
 			bounded: Result.count <= max_diagnostic_size
 			independent_copy: Result /= diagnostics
 		rescue
-			mutex.unlock
-			create Result.make_empty
+			if locked then mutex.unlock end
 		end
 
 	has_overflowed: BOOLEAN
+		local
+			locked: BOOLEAN
 		do
 			mutex.lock
+			locked := True
 			Result := overflowed
+			check overflow_clears_pending_input: Result implies partial.is_empty and lines.is_empty end
 			mutex.unlock
-		ensure
-			overflow_clears_pending_input: Result implies partial.is_empty and lines.is_empty
+			locked := False
 		rescue
-			mutex.unlock
+			if locked then mutex.unlock end
 		end
 
 feature {NONE} -- Storage
+
+	partial_is_bounded: BOOLEAN
+			-- Called only while holding `mutex'.
+		do
+			Result := partial.count <= max_line_size or else
+				(partial.count = max_line_size + 1 and then partial.ends_with ("%R"))
+		end
 
 	mutex: MUTEX
 

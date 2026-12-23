@@ -42,7 +42,7 @@ feature -- App-server messages
 	test_jsonl_complete_line_limit
 		local
 			inbox: SYM_JSONL_INBOX
-			oversized: STRING_8
+			oversized, full_line: STRING_8
 		do
 			create inbox.make
 			create oversized.make_filled ('x', 10_485_761)
@@ -50,6 +50,30 @@ feature -- App-server messages
 			inbox.append_stdout (oversized)
 			assert ("complete oversized line rejected", inbox.has_overflowed)
 			assert ("oversized line not queued", inbox.next_line = Void)
+
+				-- The pipe may split a CRLF delimiter between two callbacks.
+			create full_line.make_filled (' ', 10_485_760)
+			full_line.put ('{', 1)
+			full_line.put ('}', 2)
+			create inbox.make
+			inbox.append_stdout (full_line + "%R%N")
+			assert ("full line with CRLF", attached inbox.next_line as whole and then whole.same_string (full_line))
+			inbox.append_stdout ("{}%N")
+			inbox.append_stdout (full_line + "%R")
+			assert ("possible delimiter does not discard queued records", not inbox.has_overflowed)
+			inbox.append_stdout ("%N")
+			assert ("earlier record retained", attached inbox.next_line as first and then first.same_string ("{}"))
+			assert ("full line with split CRLF", attached inbox.next_line as split and then split.same_string (full_line))
+
+				-- Only the final CR belongs to the delimiter. Any preceding
+				-- CR is legal JSON whitespace and counts against the byte limit.
+			inbox.append_stdout ("{}%R%R%N[]%N")
+			assert ("trailing whitespace preserved", attached inbox.next_line as padded and then padded.same_string ("{}%R"))
+			assert ("next record intact", attached inbox.next_line as following and then following.same_string ("[]"))
+			inbox.append_stdout ("{}%N")
+			inbox.append_stdout (full_line + "%R")
+			inbox.append_stdout ("%R%N")
+			assert ("payload CR exceeds limit", inbox.has_overflowed and then inbox.next_line = Void)
 		end
 
 	test_drain_messages_on_exit
