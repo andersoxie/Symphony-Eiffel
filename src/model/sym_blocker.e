@@ -42,6 +42,12 @@ feature -- Access
 			if attached state as v then Result.put ({SYM_JSON}.encoded_string (v), "state") else Result.put (Void, "state") end
 		ensure
 			stable_shape: Result.count = 3
+			id_nullable: (id = Void) = attached {JSON_NULL} Result.item ("id")
+			identifier_nullable: (identifier = Void) = attached {JSON_NULL} Result.item ("identifier")
+			state_nullable: (state = Void) = attached {JSON_NULL} Result.item ("state")
 		end
+
+invariant
+	independent_identity: attached id as key implies key /= identifier
 
 end

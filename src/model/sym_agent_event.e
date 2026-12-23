@@ -87,6 +87,7 @@ feature -- Access
 		ensure
 			rate_limits_set: rate_limits = a_value
 			time_set: rate_limit_received_ms = a_received_ms
+			sequence_advanced: rate_limit_sequence > old rate_limit_sequence
 		rescue
 			if locked then rate_limit_order.lock.unlock end
 		end
@@ -99,5 +100,13 @@ feature {NONE} -- Helper
 		end
 
 	clock: SYM_CLOCK once create Result end
+
+invariant
+	event_present: not event.is_empty
+	utc_timestamp: timestamp.count = 24 and then timestamp [11] = 'T' and then timestamp [24] = 'Z'
+	usage_non_negative: input_tokens >= 0 and output_tokens >= 0 and total_tokens >= 0
+	receipt_non_negative: rate_limit_received_ms >= 0 and rate_limit_sequence >= 0
+	ordered_update: (rate_limits /= Void) = (rate_limit_sequence > 0)
+	no_receipt_without_update: rate_limits = Void implies rate_limit_received_ms = 0
 
 end

@@ -16,6 +16,7 @@ feature {NONE} -- Initialization
 			identifier_present: not a_identifier.is_empty
 			workspace_identifier_present: not a_workspace_identifier.is_empty
 			attempt_positive: a_attempt >= 1
+			non_negative_deadline: a_due_at_ms >= 0
 		do
 			issue_id := a_issue_id.to_string_32.twin
 			identifier := a_identifier.to_string_32.twin
@@ -59,10 +60,20 @@ feature -- Access
 feature {SYM_ORCHESTRATOR} -- Workspace handoff
 
 	release_workspace
+		require
+			owns_cleanup: workspace_config /= Void
 		do
 			workspace_config := Void
 		ensure
 			released: workspace_config = Void
+			schedule_preserved: attempt = old attempt and due_at_ms = old due_at_ms
+			identity_preserved: issue_id = old issue_id and workspace_identifier = old workspace_identifier
 		end
+
+invariant
+	issue_id_present: not issue_id.is_empty
+	identifiers_present: not identifier.is_empty and not workspace_identifier.is_empty
+	positive_attempt: attempt >= 1
+	non_negative_deadline: due_at_ms >= 0
 
 end

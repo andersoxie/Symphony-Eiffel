@@ -207,6 +207,10 @@ feature -- Conversion
 			if attached updated_at as v then Result.put_string (clock.iso_8601 (v), "updated_at") else Result.put (Void, "updated_at") end
 		ensure
 			stable_shape: Result.count = 15
+			label_count: attached json.array (Result, "labels") as values and then values.count = labels.count
+			blocker_count: attached json.array (Result, "blocked_by") as blockers and then blockers.count = blocked_by.count
+			native_snapshot: attached native_ref as source implies
+				attached json.object (Result, "native_ref") as snapshot and then snapshot /= source
 		end
 
 feature {NONE} -- Shared helpers
@@ -221,7 +225,7 @@ feature {NONE} -- Shared helpers
 		once create Result end
 
 invariant
-	labels_attached: labels /= Void
-	blocked_by_attached: blocked_by /= Void
+	labels_compared_by_value: not labels.is_empty implies labels.object_comparison
+	independent_identity: id /= identifier
 
 end
