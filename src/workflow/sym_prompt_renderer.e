@@ -636,6 +636,9 @@ feature {NONE} -- Lexical helpers
 			if is_identifier (variable_name) and then separator.same_string ("in") and then not source.is_empty then
 				Result := [variable_name, source]
 			end
+		ensure
+			valid_binding: attached Result as header implies
+				is_identifier (header.variable_name) and not header.source.is_empty
 		end
 
 	first_word (a_text: STRING_32): STRING_32
@@ -786,6 +789,8 @@ feature {NONE} -- Lexical helpers
 
 	unquoted (a_text: STRING_32): STRING_32
 			-- Remove matching quotes and the common backslash escapes.
+		require
+			matching_quotes: is_quoted (a_text)
 		local
 			position: INTEGER
 			escaped: BOOLEAN
@@ -907,6 +912,9 @@ feature {NONE} -- Lexical helpers
 			across a_environment as c loop
 				Result.force (c.item, c.key)
 			end
+		ensure
+			separate_scope: Result /= a_environment
+			kept_bindings: Result.count = a_environment.count
 		end
 
 	decoded_utf_8 (a_text: READABLE_STRING_8): STRING_32

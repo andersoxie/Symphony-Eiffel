@@ -123,6 +123,8 @@ feature {NONE} -- Front matter splitting
 
 	is_marker (s: STRING_8; a_start: INTEGER): BOOLEAN
 			-- Is this line exactly "---"?
+		require
+			in_range: a_start >= 1 and a_start <= s.count + 1
 		do
 			Result := a_start + 2 <= s.count and then s.same_characters ("---", 1, 3, a_start) and then
 				(a_start + 2 = s.count or else s [a_start + 3] = '%N' or else s [a_start + 3] = '%R')
@@ -130,12 +132,17 @@ feature {NONE} -- Front matter splitting
 
 	line_end_after (s: STRING_8; a_start: INTEGER): INTEGER
 			-- Advance over LF, CRLF or CR without changing the prompt or file signature.
+		require
+			within_line: s.valid_index (a_start)
 		do
 			from Result := a_start until Result > s.count or else s [Result] = '%N' or else s [Result] = '%R' loop
 				Result := Result + 1
 			end
 			if Result <= s.count and then s [Result] = '%R' then Result := Result + 1 end
 			if Result <= s.count and then s [Result] = '%N' then Result := Result + 1 end
+		ensure
+			advanced: Result > a_start
+			in_range: Result <= s.count + 1
 		end
 
 	set_error (a_code, a_message: READABLE_STRING_GENERAL)
@@ -146,5 +153,9 @@ feature {NONE} -- Front matter splitting
 	yaml: SYM_YAML_PARSER
 
 	hash: SYM_HASH once create Result end
+
+invariant
+	no_partial_workflow: error /= Void implies workflow = Void
+	byte_signature: attached workflow as loaded implies loaded.signature.count = 64
 
 end

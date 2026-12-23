@@ -13,6 +13,8 @@ feature {NONE} -- Initialization
 	make
 		do
 			create error_message.make_empty
+		ensure
+			idle: root = Void and error_message.is_empty and not has_non_mapping_root
 		end
 
 feature -- Result
@@ -26,6 +28,8 @@ feature -- Result
 	is_valid: BOOLEAN
 		do
 			Result := root /= Void
+		ensure
+			root_available: Result = (root /= Void)
 		end
 
 feature -- Parsing
@@ -105,6 +109,13 @@ feature {NONE} -- Conversion
 			else
 				create {JSON_NULL} Result
 			end
+		ensure
+			sequence_count_preserved: attached {YAML_SEQUENCE} a_value as source implies
+				attached {JSON_ARRAY} Result as output and then output.count = source.count
 		end
+
+invariant
+	valid_root_has_no_error: root /= Void implies error_message.is_empty
+	non_map_has_diagnostic: has_non_mapping_root implies not error_message.is_empty
 
 end

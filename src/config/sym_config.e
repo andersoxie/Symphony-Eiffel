@@ -26,6 +26,7 @@ feature {NONE} -- Initialization
 			validate
 		ensure
 			source_path_set: workflow_path.is_equal (a_workflow.path)
+			signature_set: workflow_signature.same_string (a_workflow.signature)
 		end
 
 feature -- Status
@@ -437,6 +438,9 @@ feature {NONE} -- Validation
 	set_error (a_code, a_message: READABLE_STRING_GENERAL)
 		do
 			if error = Void then create error.make (a_code, a_message) end
+		ensure
+			failure_recorded: error /= Void
+			first_error_preserved: old error /= Void implies error = old error
 		end
 
 	normalized_list_has (a_list: ITERABLE [READABLE_STRING_GENERAL]; a_value: READABLE_STRING_GENERAL): BOOLEAN
@@ -462,6 +466,9 @@ feature {NONE} -- Shared helpers
 	environment: EXECUTION_ENVIRONMENT once create Result end
 
 invariant
+	source_identified: not workflow_signature.is_empty
+	valid_workspace: error = Void implies not workspace_root.is_empty
+	command_safe_for_native_call: error = Void implies not codex_command.has ('%U')
 	provider_attached: tracker_provider /= Void
 	state_limits_attached: state_concurrency /= Void
 	positive_state_limits: across state_concurrency as cursor all cursor.item > 0 end
