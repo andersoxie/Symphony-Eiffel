@@ -1088,6 +1088,21 @@ feature -- Model/adapter tests
 			tracker.fetch_issues_by_states (states)
 			assert ("duplicate rejected", attached tracker.last_error as e and then e.code.same_string ("tracker_response"))
 			assert ("atomic empty result", tracker.last_issues.is_empty)
+
+			config.tracker_provider.replace ({SYM_JSON}.encoded_string ("examples/issues.json"), "path")
+			tracker.validate_config (config)
+			tracker.fetch_issues_by_states (states)
+			assert ("snapshot available", not tracker.last_issues.is_empty)
+			config.tracker_provider.replace ({SYM_JSON}.encoded_string (""), "path")
+			tracker.validate_config (config)
+			assert ("rejected source invalidates snapshot", tracker.last_error /= Void and then
+				tracker.source_path.is_empty and then tracker.last_issues.is_empty)
+			tracker.fetch_issues_by_states (states)
+			assert ("no read of previous source", tracker.last_error /= Void and tracker.last_issues.is_empty)
+			config.tracker_provider.replace ({SYM_JSON}.encoded_string ("examples/issues.json"), "path")
+			tracker.validate_config (config)
+			tracker.fetch_issues_by_states (states)
+			assert ("new validation enables fresh read", tracker.last_error = Void and not tracker.last_issues.is_empty)
 		end
 
 	test_rfc3339_offsets

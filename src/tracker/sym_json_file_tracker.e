@@ -40,6 +40,9 @@ feature -- Contract
 			p: PATH
 			resolved: detachable STRING_32
 		do
+				-- Discard both the old location and its snapshot before validation.
+			create source_path.make_empty
+			last_issues.wipe_out
 			last_error := Void
 			if not a_config.tracker_kind.is_case_insensitive_equal (kind) then
 				create last_error.make ("unsupported_tracker_kind", "Expected tracker.kind=json_file")
@@ -55,7 +58,8 @@ feature -- Contract
 				create last_error.make ("invalid_tracker_config", "json_file provider requires a non-empty path")
 			end
 		ensure then
-			success_has_source: last_error = Void implies not source_path.is_empty
+			source_only_on_success: (last_error = Void) = not source_path.is_empty
+			no_previous_snapshot: last_issues.is_empty
 		end
 
 	fetch_issues_by_states (a_states: LIST [STRING_32])
@@ -122,6 +126,8 @@ feature {NONE} -- Reading
 			if failed then
 				last_issues.wipe_out
 				create last_error.make ("tracker_request", "Unexpected error while reading JSON tracker file")
+			elseif source_path.is_empty then
+				create last_error.make ("invalid_tracker_config", "JSON tracker must be validated before reading")
 			elseif attached read_snapshot as data then
 				v := json.parsed_tracker_value (data)
 				if attached {JSON_ARRAY} v as root_array then
