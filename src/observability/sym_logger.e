@@ -186,7 +186,20 @@ feature -- Status
 			-- Optional append-only sink.
 
 	file_sink_failed: BOOLEAN
-			-- Has the file sink failed and been disabled?
+			-- Synchronized snapshot, including when evaluated in contracts.
+		local
+			locked: BOOLEAN
+		do
+			write_lock.lock
+			locked := True
+			Result := sink_disabled
+			write_lock.unlock
+			locked := False
+		ensure
+			failure_requires_file: Result implies has_file_sink
+		rescue
+			if locked then write_lock.unlock end
+		end
 
 	has_file_sink: BOOLEAN
 		do
@@ -379,6 +392,8 @@ feature {NONE} -- Sinks
 
 	emit_line (a_line: READABLE_STRING_8)
 			-- Serialize sink writes so every physical JSON line remains intact.
+		require
+			one_record: a_line.ends_with ("%N") and then a_line.index_of ('%N', 1) = a_line.count and then not a_line.has ('%R')
 		local
 			l_stdout_ok, l_fallback, locked: BOOLEAN
 		do
@@ -387,10 +402,10 @@ feature {NONE} -- Sinks
 			l_stdout_ok := write_stdout_safely (a_line)
 			l_fallback := not l_stdout_ok
 			if attached log_file_path then
-				if not file_sink_failed then
-					file_sink_failed := not append_file_safely (a_line)
+				if not sink_disabled then
+					sink_disabled := not append_file_safely (a_line)
 				end
-				l_fallback := l_fallback or file_sink_failed
+				l_fallback := l_fallback or sink_disabled
 			end
 			if l_fallback then
 				write_stderr_safely (a_line)
@@ -463,6 +478,9 @@ feature {NONE} -- Sinks
 feature {NONE} -- Implementation
 
 	clock: SYM_CLOCK
+
+	sink_disabled: BOOLEAN
+			-- Read and written only while holding write_lock.
 
 	write_lock: MUTEX
 

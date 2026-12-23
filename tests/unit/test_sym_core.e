@@ -728,6 +728,9 @@ feature -- Observability tests
 	test_rescued_exception_logging
 		local
 			logger: SYM_LOGGER
+			writer: WORKER_THREAD
+			directory: DIRECTORY
+			sink: RAW_FILE
 			log_file: PLAIN_TEXT_FILE
 			detailed, untagged: DEVELOPER_EXCEPTION
 			description: STRING_32
@@ -753,6 +756,17 @@ feature -- Observability tests
 			log_rescued_exception (untagged, agent logger.error_last_exception ("test_failure"))
 			log_file.delete
 			assert ("caller recovered after file sink failed", logger.file_sink_failed)
+				-- The path becomes writable again. Neither a worker nor the
+				-- main thread should reopen a failed sink on subsequent events.
+			create directory.make_with_path (log_file.path)
+			directory.create_dir
+			create writer.make (agent logger.info ("worker", "After sink failure", Void))
+			writer.launch
+			logger.info ("scheduler", "After sink failure", Void)
+			writer.join
+			create sink.make_with_path (log_file.path.extended ("child.log"))
+			assert ("failed sink stays disabled across threads", logger.file_sink_failed and not sink.exists)
+			directory.delete
 			assert ("one JSON line per exception", lines.count = 4 and then lines.last.is_empty)
 			assert ("control character escaped", not lines [1].has ('%/27/'))
 			assert ("original description preserved", is_rescue_event (lines [1], "test_failure", description))
