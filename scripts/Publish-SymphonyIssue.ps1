@@ -210,6 +210,19 @@ function Assert-PublishedTip([string] $Commit) {
     Assert-CurrentWorkflow
 }
 
+function Clear-UncommittedPublication($Pending) {
+    # A failing commit hook may itself have staged edits. Preserve those and
+    # the journal for inspection, just as on recovery from an interrupted commit.
+    $index = Invoke-CheckoutGit write-tree
+    if ($index -eq $Pending.tree) {
+        $staged = @($Pending.files)
+        Invoke-CheckoutGit restore --staged '--' @staged
+    } elseif ($index -ne (Invoke-CheckoutGit rev-parse 'HEAD^{tree}')) {
+        throw 'The staged files changed. Inspect the index before retrying.'
+    }
+    [IO.File]::Delete($pendingFile)
+}
+
 function Publish-PendingCommit {
     # The journal is written before commit. Retry only the exact reviewed tree.
     if ((Get-Item -LiteralPath $pendingFile -Force).Attributes -band [IO.FileAttributes]::ReparsePoint) {
@@ -224,15 +237,7 @@ function Publish-PendingCommit {
         throw 'The pending commit changed. Inspect it before publishing.'
     }
     if ($commit -eq $pending.parent) {
-        # A previous hook stopped between staging and committing. Keep working files intact.
-        $index = Invoke-CheckoutGit write-tree
-        if ($index -eq $pending.tree) {
-            $staged = @($pending.files)
-            Invoke-CheckoutGit restore --staged '--' @staged
-        } elseif ($index -ne (Invoke-CheckoutGit rev-parse 'HEAD^{tree}')) {
-            throw 'The staged files changed. Inspect the index before retrying.'
-        }
-        [IO.File]::Delete($pendingFile)
+        Clear-UncommittedPublication $pending
         return
     }
     # A merge can have the expected first parent and tree while introducing
@@ -378,8 +383,7 @@ try {
     Invoke-CheckoutGit commit -m "$($pending.title) (#$number)"
 } catch {
     if ((Invoke-CheckoutGit rev-parse HEAD) -eq $parent) {
-        Invoke-CheckoutGit restore --staged '--' @paths
-        [IO.File]::Delete($pendingFile)
+        Clear-UncommittedPublication $pending
     }
     throw
 }

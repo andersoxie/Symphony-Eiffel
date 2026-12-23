@@ -243,6 +243,46 @@ class PublisherTest(unittest.TestCase):
         self.assertTrue(self.journal.exists())
         self.assertEqual(self.git("branch", "--list", BRANCH, cwd=self.origin), "")
 
+    def test_failed_commit_unstages_unchanged_selection(self):
+        note = self.checkout / "note"
+        note.write_bytes(b"selected\n")
+        self.request("note")
+        (self.metadata / "hooks/pre-commit").write_bytes(b"#!/bin/sh\nexit 1\n")
+        self.handoff("Publish", "Git commit failed")
+        self.assertEqual(self.git("diff", "--cached", "--name-only"), "")
+        self.assertEqual(note.read_bytes(), b"selected\n")
+        self.assertFalse(self.journal.exists())
+        self.assertFalse(self.calls.exists())
+
+    def test_failed_commit_keeps_concurrent_staging_and_journal(self):
+        note = self.checkout / "note"
+        note.write_bytes(b"selected\n")
+        self.request("note")
+        # A failed pre-commit hook can leave staged changes that differ from both
+        # the working file and the tree selected by the publisher.
+        hook = self.metadata / "hooks/pre-commit"
+        hook.write_bytes(b"#!/bin/sh\nprintf 'staged only\\n' >note\ngit add note\n"
+                         b"printf 'working only\\n' >note\nexit 1\n")
+        self.handoff("Publish", "staged files changed")
+        self.assertEqual(self.git("show", ":note"), "staged only")
+        self.assertEqual(note.read_bytes(), b"working only\n")
+        journal = self.journal.read_bytes()
+        self.handoff("Prepare", "staged files changed")
+        self.assertEqual(self.journal.read_bytes(), journal)
+        self.assertEqual(self.git("show", ":note"), "staged only")
+        self.assertFalse(self.calls.exists())
+        self.assertFalse((self.metadata / "symphony-attempt").exists())
+        # Explicitly restore the publisher's staged tree, then resume normally.
+        self.git("read-tree", json.loads(journal)["tree"])
+        self.handoff("Prepare")
+        self.assertFalse(self.journal.exists())
+        self.assertEqual(self.git("diff", "--cached", "--name-only"), "")
+        self.assertEqual(note.read_bytes(), b"working only\n")
+        hook.unlink()
+        self.request("note")
+        self.handoff("Publish")
+        self.assertEqual(self.git("show", BRANCH + ":note", cwd=self.origin), "working only")
+
     def test_recovery_rejects_replaced_commit_with_identical_tree(self):
         (self.checkout / "note").write_bytes(b"selected\n")
         self.request("note")
