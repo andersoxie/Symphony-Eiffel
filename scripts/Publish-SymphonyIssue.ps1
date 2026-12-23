@@ -273,12 +273,18 @@ function Clear-UncommittedPublication($Pending, [string] $Journal) {
     [IO.File]::Delete($pendingFile)
 }
 
-function Publish-PendingCommit {
+function Publish-PendingCommit([string] $ExpectedJournal) {
     # The journal is written before commit. Retry only the exact reviewed tree.
     if ((Get-Item -LiteralPath $pendingFile -Force).Attributes -band [IO.FileAttributes]::ReparsePoint) {
         throw 'Unexpected journal link.'
     }
     $journal = Read-PublicationText $pendingFile
+    # Fresh publication must continue the exact handoff selected before
+    # commit, even if a hook edited only the title or body.
+    if ($PSBoundParameters.ContainsKey('ExpectedJournal') -and
+        -not $ExpectedJournal.Equals($journal, [StringComparison]::Ordinal)) {
+        throw 'The pending journal changed during commit.'
+    }
     $pending = ConvertFrom-PublicationJson $journal
     $commit = Invoke-CheckoutGit rev-parse HEAD
     if ($pending.branch -cne $branch) { throw 'The pending branch changed. Inspect it before publishing.' }
@@ -450,6 +456,7 @@ try {
     Invoke-CheckoutGit read-tree -i -m $originalTree $tree
     if ((Invoke-CheckoutGit write-tree) -ne $tree) { throw 'The index changed during publication.' }
     Assert-PublicationCheckout $branch $parent
+    Assert-PendingJournal $journal
     Invoke-CheckoutGit commit -m "$($pending.title) (#$number)"
 } catch {
     if ((Invoke-CheckoutGit branch --show-current) -ceq $branch -and
@@ -458,4 +465,4 @@ try {
     }
     throw
 }
-Publish-PendingCommit
+Publish-PendingCommit -ExpectedJournal $journal

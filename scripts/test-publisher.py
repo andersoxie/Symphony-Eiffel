@@ -574,6 +574,23 @@ class PublisherTest(unittest.TestCase):
         self.assertEqual(self.calls.read_text().splitlines().count("pr create"), 1)
         self.assertFalse(self.journal.exists())
 
+    def test_journal_replaced_by_post_commit_hook(self):
+        (self.checkout / "note").write_bytes(b"selected\n")
+        self.request("note")
+        hook = self.metadata / "hooks/post-commit"
+        hook.write_bytes(b"#!/bin/sh\ncp .git/symphony-pending.json .git/original\n"
+                         b"sed 's/Summary/Replaced/' .git/original >.git/symphony-pending.json\n")
+        self.handoff("Publish", "pending journal changed")
+        self.assertIn("Replaced", json.loads(self.journal.read_bytes())["body"])
+        self.assertFalse(self.calls.exists())
+        self.assertEqual(self.git("branch", "--list", BRANCH, cwd=self.origin), "")
+        commit = self.git("rev-parse", "HEAD")
+        self.journal.write_bytes((self.metadata / "original").read_bytes())
+        self.handoff("Prepare")
+        self.assertEqual(self.git("rev-parse", BRANCH, cwd=self.origin), commit)
+        self.assertEqual(self.calls.read_text().splitlines().count("pr create"), 1)
+        self.assertFalse(self.journal.exists())
+
     def test_journal_replacement_during_pr_creation_is_not_consumed(self):
         (self.checkout / "note").write_bytes(b"selected\n")
         self.request("note")
