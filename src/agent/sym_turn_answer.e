@@ -25,8 +25,8 @@ feature -- Completed items
 			-- omit the phase, so use their last message until an explicit final answer.
 		do
 			if attached json.object (a_notification, "params") as params and then
-				attached json.string (params, "threadId") as thread and then thread_id.same_string (thread) and then
-				attached json.string (params, "turnId") as turn and then turn_id.same_string (turn) and then
+				attached json.protocol_id (params, "threadId") as thread and then thread_id.same_string (thread) and then
+				attached json.protocol_id (params, "turnId") as turn and then turn_id.same_string (turn) and then
 				attached json.object (params, "item") as item and then
 				attached json.string (item, "type") as kind and then kind.same_string ("agentMessage") and then
 				(not item.has_key ("delivery") or else attached {JSON_NULL} item.item ("delivery"))

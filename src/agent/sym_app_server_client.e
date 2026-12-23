@@ -285,7 +285,7 @@ feature {NONE} -- Handshake
 			if attached last_error as failure then
 				report_read_error ("startup_failed", failure)
 			elseif attached response as r and then attached json.object (r, "result") as result_object and then
-				attached json.object (result_object, "thread") as thread and then attached json.string (thread, "id") as id and then not id.is_empty
+				attached json.object (result_object, "thread") as thread and then attached json.protocol_id (thread, "id") as id and then not id.is_empty
 			then
 				thread_id := id
 			else
@@ -298,7 +298,7 @@ feature {NONE} -- Handshake
 			wait_response (3, a_timeout_ms)
 			if last_error = Void then
 				if attached response as r and then attached json.object (r, "result") as result_object and then
-					attached json.object (result_object, "turn") as turn and then attached json.string (turn, "id") as id and then not id.is_empty
+					attached json.object (result_object, "turn") as turn and then attached json.protocol_id (turn, "id") as id and then not id.is_empty
 				then
 					turn_id := id
 					session_id := thread_id + "-" + turn_id
@@ -653,13 +653,13 @@ feature {NONE} -- Message helpers
 			notified_turn_id: detachable STRING_32
 		do
 			if attached json.object (a_message, "params") as params and then
-				attached json.string (params, "threadId") as id and then thread_id.same_string (id)
+				attached json.protocol_id (params, "threadId") as id and then thread_id.same_string (id)
 			then
 				if attached json.object (params, "turn") as turn then
-					notified_turn_id := json.string (turn, "id")
+					notified_turn_id := json.protocol_id (turn, "id")
 				elseif not a_method.same_string ("turn/completed") then
 					-- Failure and cancellation notifications may carry turnId directly.
-					notified_turn_id := json.string (params, "turnId")
+					notified_turn_id := json.protocol_id (params, "turnId")
 				end
 				Result := attached notified_turn_id as reported_id and then turn_id.same_string (reported_id)
 			end

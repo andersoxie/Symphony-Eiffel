@@ -75,6 +75,8 @@ feature {NONE} -- Object keys
 			end
 		end
 
+feature {SYM_JSON} -- Unicode validation
+
 	has_paired_surrogates (a_value: STRING_32): BOOLEAN
 			-- Check decoded characters, so a literal backslash followed by uD800
 			-- is distinct from an escaped UTF-16 code unit.
@@ -93,6 +95,8 @@ feature {NONE} -- Object keys
 				end
 				i := i + 1
 			end
+		ensure
+			instance_free: class
 		end
 
 end

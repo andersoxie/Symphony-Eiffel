@@ -82,6 +82,20 @@ feature -- Typed access
 			instance_free: class
 		end
 
+	protocol_id (a_object: JSON_OBJECT; a_key: READABLE_STRING_8): detachable STRING_32
+			-- A malformed escape must never alias a literal replacement
+			-- character in a thread or turn ID. Keep display text forgiving.
+		local
+			raw: STRING_32
+		do
+			if attached {JSON_STRING} a_object.item (a_key) as v then
+				raw := v.unescaped_string_32
+				if {SYM_JSON_PARSER}.has_paired_surrogates (raw) then
+					Result := {SYM_STRINGS}.unicode_scalars (raw)
+				end
+			end
+		end
+
 	string (a_object: JSON_OBJECT; a_key: READABLE_STRING_8): detachable STRING_32
 		do
 			if attached {JSON_STRING} a_object.item (a_key) as v then

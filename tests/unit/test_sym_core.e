@@ -533,9 +533,29 @@ feature {NONE} -- Timed app-server fixture
 		      if [[ $1 == busy-init ]]; then resume_after_stall; fi
 		      echo '{"id":1,"result":{}}' ;;
 		    *'"method":"thread/start"'*)
+		      if [[ $1 == id-* ]]; then
+		        thread='t\uFFFD'
+		        if [[ $1 == id-bad-thread ]]; then thread='t\uD800'; fi
+		        printf '{"id":2,"result":{"thread":{"id":"%s"}}}\n' "$thread"
+		        continue
+		      fi
 		      if [[ $1 == silent-start ]]; then resume_after_stall; fi
 		      echo '{"id":2,"result":{"thread":{"id":"offline"}}}' ;;
 		    *'"method":"turn/start"'*)
+		      if [[ $1 == id-* ]]; then
+		        turn='r\uFFFD'
+		        if [[ $1 == id-bad-turn ]]; then turn='r\uDC00'; fi
+		        printf '{"id":3,"result":{"turn":{"id":"%s"}}}\n' "$turn"
+		        printf '%s\n' \
+		          '{"method":"turn/failed","params":{"threadId":"t\uFFFD","turnId":"r\uD800"}}' \
+		          '{"method":"turn/completed","params":{"threadId":"t\uD800","turn":{"id":"r\uFFFD","status":"completed"}}}' \
+		          '{"method":"turn/completed","params":{"threadId":"t\uFFFD","turn":{"id":"r\uDC00","status":"completed"}}}' \
+		          '{"method":"item/completed","params":{"threadId":"t\uFFFD","turnId":"r\uFFFD","item":{"type":"agentMessage","text":"ok\uD800\uD83D\uDE80"}}}' \
+		          '{"method":"item/completed","params":{"threadId":"t\uD800","turnId":"r\uFFFD","item":{"type":"agentMessage","text":"wrong thread"}}}' \
+		          '{"method":"item/completed","params":{"threadId":"t\uFFFD","turnId":"r\uDC00","item":{"type":"agentMessage","text":"wrong turn"}}}' \
+		          '{"method":"turn/completed","params":{"threadId":"t\uFFFD","turn":{"id":"r\uFFFD","status":"completed"}}}'
+		        continue
+		      fi
 		      echo '{"id":3,"result":{"turn":{"id":"one"}}}'
 		      if [[ $1 == busy-message ]]; then echo '{"method":"heartbeat","params":{}}'; fi
 		      if [[ $1 == backlog ]]; then
@@ -555,7 +575,23 @@ feature -- Turn answers
 			answer: SYM_TURN_ANSWER
 			notification, params, item, moderation, display: JSON_OBJECT
 			folder, replacement: STRING_8
+			runner: SYM_TEST_TIMED_RUNNER
 		do
+				-- U+FFFD is a valid ID character. A malformed surrogate in an
+				-- unrelated item or terminal event must never resolve to that ID.
+			create runner.make
+			run_test_peer (runner, "id-valid")
+			assert ("only exact IDs match, display text retains replacement fallback",
+				attached runner.outcome as valid and then valid.is_success and then
+				attached valid.final_answer as body_text and then body_text.same_string ({STRING_32} "ok%/65533/%/128640/"))
+			across <<"id-bad-thread", "id-bad-turn">> as mode loop
+				create runner.make
+				run_test_peer (runner, mode.item)
+				assert ("malformed acknowledgement rejected", attached runner.outcome as failed and then
+					failed.is_failure and then failed.turn_count = 0 and then failed.final_answer = Void and then
+					attached failed.error as failure and then failure.code.same_string ("codex_protocol_error"))
+			end
+
 			create answer.make ("main", "second")
 			create notification.make_empty
 			create params.make_empty
