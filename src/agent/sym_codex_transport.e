@@ -188,6 +188,12 @@ feature -- Lifecycle
 
 feature {SYM_APP_SERVER_CLIENT} -- Cancellation
 
+	cancellation_ready: BOOLEAN
+			-- The scheduler can reach the transport during launch and shutdown.
+		do
+			Result := cancellation_lock.is_set
+		end
+
 	has_pending_cleanup: BOOLEAN
 			-- A timeout can leave an empty native group awaiting close.
 		do
@@ -198,6 +204,8 @@ feature {SYM_APP_SERVER_CLIENT} -- Cancellation
 			-- Bound before publishing this attempt's client to other threads.
 		do
 			stop_check := a_check
+		ensure
+			check_bound: stop_check = a_check
 		end
 
 	request_cancel
@@ -268,6 +276,9 @@ feature {NONE} -- Launch ownership
 		end
 
 	attach_group (a_process: PROCESS)
+		require
+			owns_launcher: a_process = process
+			no_previous_guard: process_guard = Void
 		local
 			group: SYM_PROCESS_GROUP_GUARD
 		do
@@ -280,9 +291,14 @@ feature {NONE} -- Launch ownership
 			else
 				create last_error.make ("codex_launch_error", "Failed to establish OS process-group containment")
 			end
+		ensure
+			contained_or_failed: (process_guard /= Void) /= containment_failed
+			failure_reported: containment_failed implies last_error /= Void
 		end
 
 	new_process_group (a_process_id: INTEGER): SYM_PROCESS_GROUP_GUARD
+		require
+			positive_process_id: a_process_id > 0
 		do
 			create Result.make (a_process_id)
 		end
@@ -317,7 +333,8 @@ feature -- Messaging
 				create last_error.make ("codex_process_exit", "App-server is not running")
 			end
 		ensure
-			unavailable_process_reported: not (old is_running) implies last_error /= Void
+				-- Do not sample volatile process liveness again for the contract.
+			write_requires_launcher: last_error = Void implies process /= Void
 		rescue
 			create last_error.make ("codex_write_error", "Unexpected app-server stdin failure")
 		end
@@ -351,6 +368,8 @@ feature {SYM_APP_SERVER_CLIENT} -- Message receipt
 	set_stall_timer (a_timer: SYM_CODEX_STALL_TIMER)
 		do
 			stall_timer := a_timer
+		ensure
+			timer_bound: stall_timer = a_timer
 		end
 
 	begin_activity_window
@@ -379,9 +398,13 @@ feature {NONE} -- Message wait implementation
 				i := i + 1
 			end
 			Result := i <= a_line.count and then a_line [i] = '{'
+		ensure
+			empty_is_noise: a_line.is_empty implies not Result
 		end
 
 	read_next_message (a_timeout_ms: INTEGER_64; a_activity_extends_timeout: BOOLEAN)
+		require
+			positive_timeout: a_timeout_ms > 0
 		local
 			line: detachable TUPLE [text: STRING_8; received_ms: INTEGER_64]
 			started_at, deadline_base, now: INTEGER_64
@@ -445,6 +468,10 @@ feature {NONE} -- Message wait implementation
 					end
 				end
 			end
+		ensure
+			one_result: (last_message /= Void) /= (last_error /= Void)
+			receipt_nonnegative: last_message /= Void implies last_received_ms >= 0
+			error_preserves_receipt: last_error /= Void implies last_received_ms = old last_received_ms
 		end
 
 feature {NONE} -- Child environment
@@ -513,5 +540,9 @@ feature {NONE} -- Collaborators
 	clock: SYM_CLOCK once create Result end
 
 	environment: SYM_PROCESS_ENVIRONMENT once create Result end
+
+invariant
+		-- Cancellation can enter concurrently, while process ownership is changing.
+	cancellation_gate_available: cancellation_ready
 
 end

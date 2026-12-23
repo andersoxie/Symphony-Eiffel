@@ -116,11 +116,15 @@ feature {SYM_AGENT_RUNNER} -- Worker control
 				(create {DEVELOPER_EXCEPTION}).raise
 			end
 			dispatcher := observer
+		ensure
+			observer_available: dispatcher /= Void
 		end
 
 	finish_event_delivery
 			-- The runner has confirmed exit and released its stop lock.
 			-- Drain in order before workspace hooks can use the same observer.
+		require
+			transport_released: not has_pending_cleanup
 		do
 			if attached dispatcher as observer then
 				observer.finish
@@ -134,6 +138,9 @@ feature {SYM_AGENT_RUNNER} -- Worker control
 				pending_read_error := Void
 				deliver (event)
 			end
+		ensure
+			observer_released: dispatcher = Void
+			backlog_released: overflow_event = Void
 		end
 
 feature -- Lifecycle
@@ -190,7 +197,8 @@ feature -- Lifecycle
 			end
 		ensure
 			stopped_or_error: last_error /= Void or else
-				(not has_live_process and thread_id.is_empty and turn_id.is_empty and session_id.is_empty)
+				(not has_pending_cleanup and thread_id.is_empty and turn_id.is_empty and session_id.is_empty)
+			turn_count_preserved: turn_count = old turn_count
 		rescue
 			create last_error.make ("codex_termination_error",
 				"Unexpected failure while stopping app-server session")
@@ -243,7 +251,9 @@ feature -- Turns
 			turn_count_monotonic: turn_count >= old turn_count
 			at_most_one_turn_started: turn_count <= old turn_count + 1
 			started_turn_has_identity: turn_count > old turn_count implies
-				(not turn_id.is_empty and not session_id.is_empty)
+				(not turn_id.is_empty and then session_id.same_string (thread_id + "-" + turn_id))
+			success_acknowledged: last_error = Void implies turn_count = old turn_count + 1
+			no_stale_answer: turn_count = old turn_count implies final_answer = Void
 		end
 
 feature {NONE} -- Handshake
@@ -294,6 +304,9 @@ feature {NONE} -- Handshake
 		end
 
 	wait_turn_start (a_timeout_ms: INTEGER_64)
+		require
+			thread_started: not thread_id.is_empty
+			positive_timeout: a_timeout_ms > 0
 		do
 			wait_response (3, a_timeout_ms)
 			if last_error = Void then
@@ -306,9 +319,15 @@ feature {NONE} -- Handshake
 					create last_error.make ("codex_protocol_error", "turn/start response has no turn.id")
 				end
 			end
+		ensure
+			acknowledged_or_error: last_error /= Void or else
+				(not turn_id.is_empty and then session_id.same_string (thread_id + "-" + turn_id))
 		end
 
 	wait_response (a_id: INTEGER_64; a_timeout_ms: INTEGER_64)
+		require
+			request_id_valid: a_id > 0
+			positive_timeout: a_timeout_ms > 0
 		local
 			done: BOOLEAN
 			started_at_ms, elapsed_ms, remaining_ms: INTEGER_64
@@ -347,11 +366,19 @@ feature {NONE} -- Handshake
 					end
 				end
 			end
+		ensure
+			reply_or_error: (response /= Void) /= (last_error /= Void)
+			reply_matches_request: attached response as reply implies
+				not reply.has_key ("method") and then message_id (reply) = a_id
 		end
 
 feature {NONE} -- Streaming
 
 	stream_turn (a_config: SYM_CONFIG)
+		require
+			thread_acknowledged: not thread_id.is_empty
+			turn_acknowledged: not turn_id.is_empty
+			fresh_answer: final_answer = Void
 		local
 			done, is_notification: BOOLEAN
 			method: detachable STRING_32
@@ -426,6 +453,9 @@ feature {NONE} -- Streaming
 
 	handle_request (a_message: JSON_OBJECT; a_method: STRING_32; a_config: detachable SYM_CONFIG)
 			-- A request always needs a reply, even if its method resembles telemetry.
+		require
+			request_has_id: has_request_id (a_message)
+			method_present: not a_method.is_empty
 		do
 			if is_approval_method (a_method) then
 				handle_approval (a_message, a_method, a_config)
@@ -686,6 +716,8 @@ feature {NONE} -- Message helpers
 					o.put (a, "writableRoots")
 				end
 			end
+		ensure
+			independent_policy: Result /= a_policy
 		end
 
 	fail (a_event: READABLE_STRING_GENERAL; a_error: SYM_ERROR)
@@ -701,5 +733,9 @@ feature {NONE} -- Collaborators
 	json: SYM_JSON once create Result end
 
 	clock: SYM_CLOCK once create Result end
+
+invariant
+		-- Session IDs are worker-owned and may change during request_cancel.
+	interruptible_during_session: transport.cancellation_ready
 
 end

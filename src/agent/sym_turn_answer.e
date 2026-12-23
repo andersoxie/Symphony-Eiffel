@@ -10,9 +10,16 @@ create
 feature {NONE} -- Initialization
 
 	make (a_thread_id, a_turn_id: STRING_32)
+		require
+			thread_acknowledged: not a_thread_id.is_empty
+			turn_acknowledged: not a_turn_id.is_empty
 		do
 			thread_id := a_thread_id.twin
 			turn_id := a_turn_id.twin
+		ensure
+			thread_snapshot: thread_id /= a_thread_id and then thread_id.same_string (a_thread_id)
+			turn_snapshot: turn_id /= a_turn_id and then turn_id.same_string (a_turn_id)
+			no_answer: text = Void and not has_final_answer
 		end
 
 feature -- Completed items
@@ -38,6 +45,8 @@ feature -- Completed items
 					text := visible_text (item)
 				end
 			end
+		ensure
+			explicit_phase_sticky: old has_final_answer implies has_final_answer
 		end
 
 feature {NONE} -- Implementation
@@ -52,6 +61,8 @@ feature {NONE} -- Implementation
 			then
 				Result := json.string (a_item, "text")
 			end
+		ensure
+			requires_text_field: Result /= Void implies attached {JSON_STRING} a_item.item ("text")
 		end
 
 	thread_id, turn_id: STRING_32
@@ -59,5 +70,9 @@ feature {NONE} -- Implementation
 	has_final_answer: BOOLEAN
 
 	json: SYM_JSON once create Result end
+
+invariant
+	thread_bound: not thread_id.is_empty
+	turn_bound: not turn_id.is_empty
 
 end

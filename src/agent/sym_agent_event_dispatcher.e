@@ -22,6 +22,10 @@ feature {NONE} -- Setup
 			create pending.make
 			create mutex.make
 			create ready.make
+		ensure
+			logger_set: logger = a_logger
+			accepting: not closing
+			empty_queue: pending.is_empty
 		end
 
 feature -- Worker
@@ -32,6 +36,8 @@ feature -- Worker
 	try_enqueue (a_handler: PROCEDURE [SYM_AGENT_EVENT]; a_event: SYM_AGENT_EVENT): BOOLEAN
 			-- Capture the handler at emission. On saturation the worker stops
 			-- the child before draining and delivering the rejected event.
+		require
+			observer_launched: thread_id /= default_pointer
 		local
 			locked: BOOLEAN
 		do
@@ -42,6 +48,11 @@ feature -- Worker
 				ready.signal
 				Result := True
 			end
+				-- The consumer can remove this event as soon as the lock is released.
+			check
+				bounded: pending.count <= capacity
+				rejected_only_when_full_or_closing: not Result implies closing or pending.count = capacity
+			end
 			mutex.unlock
 			locked := False
 		rescue
@@ -50,6 +61,9 @@ feature -- Worker
 
 	finish
 			-- Called only by the owner after child exit, never under a stop lock.
+		require
+			observer_launched: thread_id /= default_pointer
+			not_self: current_thread_id /= thread_id
 		local
 			locked: BOOLEAN
 		do
@@ -60,6 +74,9 @@ feature -- Worker
 			mutex.unlock
 			locked := False
 			join
+		ensure
+			observer_joined: terminated
+			drained: closing and pending.is_empty
 		rescue
 			if locked then mutex.unlock end
 		end
@@ -118,5 +135,9 @@ feature {NONE} -- State
 	ready: CONDITION_VARIABLE
 	closing: BOOLEAN
 	logger: SYM_LOGGER
+
+invariant
+	queue_lock_available: mutex.is_set
+	wakeup_available: ready.is_set
 
 end

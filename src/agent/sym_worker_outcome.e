@@ -20,6 +20,8 @@ feature {NONE} -- Initialization
 			-- Successful normal worker exit.
 		require
 			non_negative_turn_count: a_turn_count >= 0
+			answer_has_turn: a_final_answer /= Void implies a_turn_count > 0
+			answer_has_refresh: a_final_answer /= Void implies a_latest_issue /= Void
 		do
 			initialize (True, False, False, Void, a_message, a_session_id,
 				a_turn_count, a_latest_issue)
@@ -28,6 +30,7 @@ feature {NONE} -- Initialization
 			successful: is_success
 			not_retryable: not should_retry
 			not_terminal: not is_terminal
+			answer_set: final_answer = a_final_answer
 			message_set: message.same_string_general (a_message)
 			session_id_set: session_id.same_string_general (a_session_id)
 			turn_count_set: turn_count = a_turn_count
@@ -152,5 +155,7 @@ invariant
 	failure_has_error: not is_success implies error /= Void
 	retry_is_failure: should_retry implies not is_success
 	terminal_is_not_retryable: is_terminal implies not should_retry
+	answer_only_on_success: final_answer /= Void implies is_success and not is_terminal
+	answer_has_turn_and_refresh: final_answer /= Void implies turn_count > 0 and latest_issue /= Void
 
 end

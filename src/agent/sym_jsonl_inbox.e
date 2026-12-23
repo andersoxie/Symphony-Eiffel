@@ -109,6 +109,7 @@ feature -- Consumption
 			mutex.unlock
 			locked := False
 		ensure
+			receipt_nonnegative: attached Result as record implies record.received_ms >= 0
 			line_size_bounded: attached Result as record implies record.text.count <= max_line_size
 			line_terminator_removed: attached Result as record implies not record.text.ends_with ("%N")
 		rescue
@@ -186,5 +187,11 @@ feature {NONE} -- Storage
 	max_diagnostic_size: INTEGER = 65_536
 
 	clock: SYM_CLOCK once create Result end
+
+invariant
+		-- Both listeners can run between calls. Mutable bounds are checked under the mutex.
+	inbox_lock_available: mutex.is_set
+	separate_streams: partial /= diagnostics
+	room_for_split_crlf: max_line_size < {INTEGER}.max_value
 
 end

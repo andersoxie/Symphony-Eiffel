@@ -53,6 +53,8 @@ feature {SYM_AGENT_WORKER} -- Worker controls
 			idle: not is_running
 		do
 			stop_check := a_check
+		ensure
+			check_bound: stop_check = a_check
 		end
 
 	set_stall_timer (a_timer: SYM_CODEX_STALL_TIMER)
@@ -61,6 +63,8 @@ feature {SYM_AGENT_WORKER} -- Worker controls
 			idle: not is_running
 		do
 			stall_timer := a_timer
+		ensure
+			timer_bound: stall_timer = a_timer
 		end
 
 feature -- Events and cancellation
@@ -252,6 +256,10 @@ feature {NONE} -- Turn loop
 		a_tracker: SYM_TRACKER_GATEWAY;
 		a_client: SYM_APP_SERVER_CLIENT
 	): SYM_WORKER_OUTCOME
+		require
+			valid_config: a_config.is_valid
+			valid_issue: a_issue.is_core_valid
+			thread_acknowledged: not a_client.thread_id.is_empty
 		local
 			current_issue: SYM_ISSUE
 			prompt: STRING_32
@@ -323,6 +331,9 @@ feature {NONE} -- Turn loop
 			end
 		ensure
 			turn_limit_observed: Result.turn_count <= a_config.max_turns
+			answer_matches_workspace: Result.final_answer /= Void implies
+				attached Result.latest_issue as refreshed and then refreshed.identifier.same_string (a_issue.identifier)
+			same_tracker_id: attached Result.latest_issue as latest implies latest.id.same_string (a_issue.id)
 		end
 
 	issue_by_id (a_issues: ITERABLE [SYM_ISSUE]; a_id: READABLE_STRING_GENERAL): detachable SYM_ISSUE
@@ -332,6 +343,8 @@ feature {NONE} -- Turn loop
 					Result := cursor.item
 				end
 			end
+		ensure
+			exact_match: attached Result as issue implies issue.id.same_string_general (a_id)
 		end
 
 	is_routable (a_issue: SYM_ISSUE; a_config: SYM_CONFIG): BOOLEAN
@@ -353,6 +366,9 @@ feature {NONE} -- Turn loop
 		end
 
 	continuation_prompt (a_turn_number, a_max_turns: INTEGER): STRING_32
+		require
+			continuation: a_turn_number > 1
+			within_limit: a_turn_number <= a_max_turns
 		do
 			create Result.make (600)
 			Result.append_string_general ("Continuation guidance:%N%N")
@@ -538,6 +554,8 @@ feature {NONE} -- Cleanup
 
 	finish_event_delivery_safely (a_client: SYM_APP_SERVER_CLIENT)
 			-- A failed observer must not prevent hooks or workspace cleanup.
+		require
+			client_released: not a_client.has_pending_cleanup
 		local
 			failed: BOOLEAN
 		do
@@ -765,7 +783,8 @@ invariant
 	workspace_manager_attached: workspace_manager /= Void
 	prompt_renderer_attached: prompt_renderer /= Void
 	last_session_id_attached: last_session_id /= Void
-	control_lock_attached: control_lock /= Void
-	client_stop_lock_attached: client_stop_lock /= Void
+	control_lock_available: control_lock.is_set
+	client_stop_lock_available: client_stop_lock.is_set
+	distinct_locks: control_lock /= client_stop_lock
 
 end
