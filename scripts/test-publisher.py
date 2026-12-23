@@ -274,6 +274,36 @@ class PublisherTest(unittest.TestCase):
         self.assertFalse(self.journal.exists())
         self.assertFalse(self.calls.exists())
 
+    def test_selected_file_staged_during_candidate_build_is_not_overwritten(self):
+        note = self.checkout / "note"
+        note.write_bytes(b"concurrent staging\n")
+        blob = self.git("hash-object", "-w", "note")
+        note.write_bytes(b"requested\n")
+        # A filter runs inside git add on the temporary index. Model another
+        # writer to the real index precisely between candidate selection and use.
+        (self.metadata / "info/attributes").write_bytes(b"note filter=stageother\n")
+        script = ('#!/bin/sh\ncase "$GIT_INDEX_FILE" in\n'
+                  '  ""|*index) ;;\n'
+                  f'  *) GIT_INDEX_FILE=.git/index git update-index --cacheinfo 100644,{blob},note || exit 1 ;;\n'
+                  'esac\ncat\n')
+        (self.metadata / "stage-other.sh").write_bytes(script.encode())
+        self.git("config", "filter.stageother.clean", "sh .git/stage-other.sh")
+        self.git("config", "filter.stageother.required", "true")
+        self.request("note")
+        self.handoff("Publish", "staged files changed")
+        self.assertEqual(self.git("show", ":note"), "concurrent staging")
+        self.assertEqual(note.read_bytes(), b"requested\n")
+        self.assertEqual(self.git("rev-parse", "HEAD"), self.git("rev-parse", "origin/main"))
+        self.assertFalse(self.calls.exists())
+        self.assertTrue(self.journal.exists())
+        self.git("config", "--remove-section", "filter.stageother")
+        self.git("restore", "--staged", "--", "note")
+        self.handoff("Prepare")
+        self.assertFalse(self.journal.exists())
+        self.request("note")
+        self.handoff("Publish")
+        self.assertEqual(self.git("show", BRANCH + ":note", cwd=self.origin), "requested")
+
     def test_failed_commit_keeps_concurrent_staging_and_journal(self):
         note = self.checkout / "note"
         note.write_bytes(b"selected\n")

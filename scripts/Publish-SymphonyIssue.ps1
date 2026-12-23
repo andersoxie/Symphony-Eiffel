@@ -215,8 +215,13 @@ function Clear-UncommittedPublication($Pending) {
     # the journal for inspection, just as on recovery from an interrupted commit.
     $index = Invoke-CheckoutGit write-tree
     if ($index -eq $Pending.tree) {
-        $staged = @($Pending.files)
-        Invoke-CheckoutGit restore --staged '--' @staged
+        Assert-PublicationPaths $Pending
+        # A two-tree merge compares index entries under Git's index lock.
+        # Ignore the working tree and never replace a newly staged version.
+        Invoke-CheckoutGit read-tree -i -m $Pending.tree $Pending.parent
+        if ((Invoke-CheckoutGit write-tree) -ne (Invoke-CheckoutGit rev-parse 'HEAD^{tree}')) {
+            throw 'The staged files changed. Inspect the index before retrying.'
+        }
     } elseif ($index -ne (Invoke-CheckoutGit rev-parse 'HEAD^{tree}')) {
         throw 'The staged files changed. Inspect the index before retrying.'
     }
@@ -382,7 +387,9 @@ Assert-PublicationPaths $pending
 Assert-CurrentWorkflow
 Write-PublicationFile $pendingFile ($pending | ConvertTo-Json)
 try {
-    Invoke-CheckoutGit restore --staged "--source=$tree" '--' @paths
+    # Updating the real index is conditional on the old entries still matching.
+    # A concurrent staging change must not be overwritten by this handoff.
+    Invoke-CheckoutGit read-tree -i -m $originalTree $tree
     if ((Invoke-CheckoutGit write-tree) -ne $tree) { throw 'The index changed during publication.' }
     Invoke-CheckoutGit commit -m "$($pending.title) (#$number)"
 } catch {
