@@ -299,6 +299,10 @@ feature {NONE} -- Turn loop
 							elseif a_config.is_terminal_state (latest.state) then
 								create Result.make_terminal ("Issue reached a terminal state",
 									session_id_for (a_client), a_client.turn_count, latest)
+							elseif not latest.identifier.same_string (a_issue.identifier) then
+									-- A continuation belongs in the newly assigned workspace.
+								create Result.make_success ("Issue workspace identifier changed",
+									session_id_for (a_client), a_client.turn_count, latest, Void)
 							elseif not a_config.is_active_state (latest.state) then
 								create Result.make_success ("Issue is no longer in an active state",
 									session_id_for (a_client), a_client.turn_count, latest, Void)
@@ -507,7 +511,7 @@ feature {NONE} -- Cleanup
 					end
 					finish_event_delivery_safely (active_client)
 				end
-				run_after_run_safely (a_workspace, a_config)
+				run_after_run_safely (a_workspace, a_identifier, a_config)
 				if attached outcome as current_outcome and then current_outcome.is_terminal then
 					workspace_manager.remove_for_issue (a_identifier, a_config)
 					if attached workspace_manager.error as removal_error then
@@ -561,7 +565,7 @@ feature {NONE} -- Cleanup
 			retry
 		end
 
-	run_after_run_safely (a_workspace: SYM_WORKSPACE; a_config: SYM_CONFIG)
+	run_after_run_safely (a_workspace: SYM_WORKSPACE; a_identifier: READABLE_STRING_GENERAL; a_config: SYM_CONFIG)
 		local
 			retried: BOOLEAN
 			permission: detachable FUNCTION [BOOLEAN]
@@ -572,6 +576,7 @@ feature {NONE} -- Cleanup
 				if a_config.after_run_hook /= Void and then
 					attached outcome as result_info and then result_info.is_success and then
 					not result_info.is_terminal and then attached result_info.latest_issue as latest and then
+					latest.identifier.same_string_general (a_identifier) and then
 					a_config.is_active_state (latest.state) and then is_routable (latest, a_config) and then
 					a_config.workflow_is_current and then not is_cancellation_requested
 				then

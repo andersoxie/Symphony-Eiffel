@@ -226,6 +226,16 @@ feature -- App-server messages
 			assert ("cancelled at start callback", hook_cancelled)
 			assert ("only cleanup ran", attached hook_status as denied and then denied.same_string ("0"))
 
+				-- The tracker moved this ID while Codex was in its original
+				-- workspace. Do not start a second turn or authorize publication.
+			create runner.make
+			run_test_peer (runner, "hook-renamed")
+			assert ("renamed workspace denies publication", attached hook_status as refused and then refused.same_string ("0"))
+			assert ("stop at refresh and retain current tracker identity",
+				attached runner.outcome as moved and then moved.is_success and then moved.turn_count = 1 and then
+				moved.final_answer = Void and then attached moved.latest_issue as current_issue and then
+				current_issue.identifier.same_string ("TIME-2"))
+
 				-- The group is already empty but still owned after the first
 				-- close. Retry cleanup without reviving the successful handoff.
 			create peer.make_with_deferred_close
@@ -459,7 +469,7 @@ feature {NONE} -- Timed app-server fixture
 			codex.put_integer (if a_mode.same_string ("turn-timeout") then 900 else 8_000 end, "turn_timeout_ms")
 			root.put (codex, "codex")
 			create settings.make_empty
-			settings.put_integer (1, "max_turns")
+			settings.put_integer (if a_mode.same_string ("hook-renamed") then 2 else 1 end, "max_turns")
 			root.put (settings, "agent")
 			create workflow_file.make_with_path (folder.path.extended ("WORKFLOW.md"))
 			if a_mode.starts_with ("hook-") then
@@ -491,6 +501,9 @@ feature {NONE} -- Timed app-server fixture
 			create issue.make ("test", "TIME-1", "Timed peer", "Todo")
 			create tracker.make
 			tracker.put (issue)
+			if a_mode.same_string ("hook-renamed") then
+				tracker.put (create {SYM_ISSUE}.make ("test", "TIME-2", "Renamed", "Todo"))
+			end
 			if a_mode.same_string ("hook-prepare") then
 				check_revoked_preparation (issue, workflow, config, tracker)
 			end
@@ -557,6 +570,9 @@ feature {NONE} -- Timed app-server fixture
 		        continue
 		      fi
 		      echo '{"id":3,"result":{"turn":{"id":"one"}}}'
+		      if [[ $1 == hook-renamed ]]; then
+		        echo '{"method":"item/completed","params":{"threadId":"offline","turnId":"one","item":{"type":"agentMessage","text":"old workspace"}}}'
+		      fi
 		      if [[ $1 == busy-message ]]; then echo '{"method":"heartbeat","params":{}}'; fi
 		      if [[ $1 == backlog ]]; then
 		        while [[ ! -f observer-ready ]]; do sleep .01; done
