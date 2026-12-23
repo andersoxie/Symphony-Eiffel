@@ -13,6 +13,8 @@ create
 feature -- Access
 
 	make (a_parent: detachable SYM_WORKSPACE_ENTRY; a_path: PATH)
+		require
+			parent_open: attached a_parent as parent implies parent.is_directory
 		local
 			found, status: INTEGER
 		do
@@ -30,6 +32,9 @@ feature -- Access
 			end
 			error_code := status
 			exists := found /= 0
+		ensure
+			ready_for_use: not is_closed
+			failed_open_not_traversable: error_code /= 0 implies not is_directory
 		end
 
 	exists: BOOLEAN
@@ -41,8 +46,13 @@ feature -- Access
 
 	error_code: INTEGER
 
+	is_closed: BOOLEAN
+			-- No further operations are permitted after releasing this entry.
+
 	entries: ARRAYED_LIST [PATH]
 			-- Copy each name before the next readdir overwrites the buffer.
+		require
+			directory_open: is_directory
 		local
 			item: POINTER
 			status: INTEGER
@@ -53,16 +63,31 @@ feature -- Access
 				item := c_next (handle, $status)
 			end
 			error_code := status
+		ensure
+			directory_still_open: is_directory
+			names_only: across Result as child all child.item.is_relative end
 		end
 
 	ensure_marker (a_name: PATH)
+		require
+			directory_open: is_directory
+			single_child: attached a_name.entry as child and then a_name.is_equal (child)
+			not_navigation: not a_name.is_current_symbol and not a_name.is_parent_symbol
 		do
 			error_code := c_marker (handle, a_name.native_string.item)
+		ensure
+			directory_still_open: is_directory
 		end
 
 	delete
+		require
+			still_owned: not is_closed
+			entry_found: exists
+			no_prior_error: error_code = 0
 		do
 			error_code := c_delete (parent_handle, name.native_string.item, handle)
+		ensure
+			ownership_unchanged: handle = old handle
 		end
 
 	close
@@ -71,6 +96,12 @@ feature -- Access
 				c_close (handle)
 				handle := default_pointer
 			end
+			is_closed := True
+		ensure
+			entry_closed: is_closed
+			handle_released: handle = default_pointer
+			no_more_traversal: not is_directory
+			status_preserved: error_code = old error_code
 		end
 
 feature {SYM_WORKSPACE_ENTRY} -- Open directory
@@ -108,5 +139,10 @@ feature {NONE} -- Implementation
 		external "C inline use <sym_workspace_delete.h>"
 		alias "closedir((DIR *)$a_handle);"
 		end
+
+invariant
+	directory_was_found: is_directory implies exists
+	closed_releases_handle: is_closed implies handle = default_pointer
+	borrowed_parent_uses_child_name: parent_handle /= default_pointer and error_code = 0 implies name.is_relative
 
 end
