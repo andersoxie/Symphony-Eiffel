@@ -609,10 +609,35 @@ feature {NONE} -- Timed app-server fixture
 				end
 				workflow_file.delete
 			end
+			assert ("peer stopped before fixture cleanup",
+				not attached a_runner.client as active or else not active.has_live_process)
 			create manager.make
 			manager.remove_for_issue (issue.identifier, config)
-			script.delete
+			assert ("peer workspace removed", manager.error = Void)
+			delete_peer_script (script)
 			folder.delete
+		end
+
+	delete_peer_script (a_script: RAW_FILE)
+			-- A Windows reader can still deny deletion briefly after the peer
+			-- exits. Retry only the unlink, never the run or its assertions.
+		require
+			closed: a_script.is_closed
+		local
+			attempts: INTEGER
+		do
+			if attempts > 0 then execution_environment.sleep (50_000_000) end
+			a_script.delete
+		ensure
+			removed: not a_script.exists
+		rescue
+			if {PLATFORM}.is_windows and then attempts < 10 and then
+				attached {EXCEPTION_MANAGER}.last_exception as failure and then
+				attached {OPERATING_SYSTEM_FAILURE} failure.original
+			then
+				attempts := attempts + 1
+				retry
+			end
 		end
 
 	peer_script: STRING_8 = "[
