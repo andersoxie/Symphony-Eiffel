@@ -479,6 +479,12 @@ feature -- Snapshot lifecycle
 				assert ("process failure cannot publish valid partial output", tracker.last_error /= Void and tracker.last_issues.is_empty)
 				assert ("public error omits captured CLI data", attached tracker.last_error as failure and then not failure.message.has_substring ("secret CLI detail") and then not failure.message.has_substring ("A GitHub task"))
 			end
+			assert ("empty input does not invoke the SDK parser", json.parsed_value ("") = Void and then
+				json.parsed_object ("") = Void and then json.parsed_tracker_value ("") = Void)
+			runner.enqueue_success ("")
+			tracker.fetch_issues_by_states (states)
+			assert ("empty response is a payload error", tracker.last_issues.is_empty and then
+				attached tracker.last_error as empty_error and then empty_error.code.same_string ("tracker_response"))
 			across <<"not JSON", "{}", "[]", "[{}]", "[[1]]", "[[{}]]">> as bad_payload loop
 				runner.enqueue_success (bad_payload.item)
 				tracker.fetch_issues_by_states (states)

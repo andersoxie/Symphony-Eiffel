@@ -217,7 +217,7 @@ feature {NONE} -- Wire encoding
 		local
 			p: SYM_JSON_PARSER
 		do
-			if is_valid_wire_text (a_text) then
+			if not a_text.is_empty and then is_valid_wire_text (a_text) then
 				create p.make_with_string (a_text.to_string_8)
 				if a_tracker then p.require_scalar_values end
 				p.parse_content
