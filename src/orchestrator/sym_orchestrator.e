@@ -325,6 +325,10 @@ feature {NONE} -- Polling and dispatch
 
 	dispatch (a_issue: SYM_ISSUE; a_retry: detachable SYM_RETRY_ENTRY; a_workflow: SYM_WORKFLOW;
 		a_config: SYM_CONFIG; a_tracker: SYM_TRACKER_GATEWAY; a_schedule_retries: BOOLEAN)
+		require
+			identity_present: not a_issue.id.is_empty and not a_issue.identifier.is_empty
+			no_running_owner: not running.has (a_issue.id)
+			retry_for_issue: attached a_retry as previous implies previous.issue_id.same_string (a_issue.id)
 		local
 			worker: detachable SYM_AGENT_WORKER
 			entry: SYM_RUNNING_ENTRY
@@ -361,6 +365,9 @@ feature {NONE} -- Polling and dispatch
 				claimed.remove (a_issue.id)
 				logger.error ("worker_launch_failed", "Failed to spawn agent", context)
 			end
+		ensure
+			exclusive_owner: not (running.has (a_issue.id) and retries.has (a_issue.id))
+			claim_matches_owner: claimed.has (a_issue.id) = (running.has (a_issue.id) or retries.has (a_issue.id))
 		end
 
 	launched_worker (a_issue: SYM_ISSUE; a_attempt: detachable INTEGER_64_REF; a_workflow: SYM_WORKFLOW; a_config: SYM_CONFIG; a_tracker: SYM_TRACKER_GATEWAY): detachable SYM_AGENT_WORKER
@@ -394,6 +401,8 @@ feature {NONE} -- Worker completion
 
 	record_exit (a_id: STRING_32): BOOLEAN
 			-- Linearize finalization with request_stop, even during a blocked poll.
+		require
+			issue_id_present: not a_id.is_empty
 		local
 			locked: BOOLEAN
 		do
@@ -424,6 +433,9 @@ feature {NONE} -- Worker completion
 			end
 			stop_lock.unlock
 			locked := False
+		ensure
+			still_owned: across Result as id all running.has (id.item) end
+			joined_only: attached a_joined as joined implies across Result as id all joined.has (id.item) end
 		rescue
 			if locked then stop_lock.unlock end
 		end
@@ -454,6 +466,9 @@ feature {NONE} -- Worker completion
 		end
 
 	handle_worker_exit (a_issue_id: STRING_32; a_entry: SYM_RUNNING_ENTRY; a_schedule_retries: BOOLEAN)
+		require
+			current_worker: running.item (a_issue_id) = a_entry
+			joined: a_entry.worker.terminated
 		local
 			worker_outcome: detachable SYM_WORKER_OUTCOME
 			context: SYM_LOG_CONTEXT
@@ -519,6 +534,10 @@ feature {NONE} -- Worker completion
 				end
 				logger.error ("worker_outcome_missing", message, context)
 			end
+		ensure
+			reaped: not running.has (a_issue_id)
+			claim_follows_retry: claimed.has (a_issue_id) = retries.has (a_issue_id)
+			retry_permitted: retries.has (a_issue_id) implies a_schedule_retries
 		end
 
 	account_worker (a_worker: SYM_AGENT_WORKER)
@@ -533,6 +552,11 @@ feature {NONE} -- Worker completion
 			if clock.monotonic_milliseconds > a_worker.started_at_ms then
 				ended_runtime_ms := ended_runtime_ms + clock.monotonic_milliseconds - a_worker.started_at_ms
 			end
+		ensure
+			input_accumulates: input_tokens >= old input_tokens
+			output_accumulates: output_tokens >= old output_tokens
+			total_accumulates: total_tokens >= old total_tokens
+			time_accumulates: ended_runtime_ms >= old ended_runtime_ms
 		end
 
 	queue_completion (a_config: SYM_CONFIG; a_issue: SYM_ISSUE;
@@ -573,6 +597,8 @@ feature {NONE} -- Worker completion
 				p.finish
 				publisher := Void
 			end
+		ensure
+			drained: publisher = Void
 		end
 
 feature {NONE} -- Reconciliation
@@ -649,6 +675,10 @@ feature {NONE} -- Retry queue
 
 	schedule_retry (a_issue_id, a_identifier, a_workspace_identifier: STRING_32;
 		a_workspace_config: detachable SYM_CONFIG; a_attempt: INTEGER; a_delay_ms: INTEGER_64; a_error: detachable READABLE_STRING_GENERAL)
+		require
+			no_running_owner: not running.has (a_issue_id)
+			positive_attempt: a_attempt >= 1
+			delay_non_negative: a_delay_ms >= 0
 		local
 			entry: SYM_RETRY_ENTRY
 			context: SYM_LOG_CONTEXT
@@ -659,6 +689,10 @@ feature {NONE} -- Retry queue
 			claimed.force (True, a_issue_id)
 			create context.make_with_values (a_issue_id, a_identifier, Void)
 			logger.info ("retry_scheduled", "Retry attempt " + a_attempt.out + " in " + a_delay_ms.out + " ms", context)
+		ensure
+			owned: claimed.has (a_issue_id)
+			scheduled: attached retries.item (a_issue_id) as scheduled_entry and then
+				scheduled_entry.attempt = a_attempt and then scheduled_entry.workspace_config = a_workspace_config
 		end
 
 	process_due_retries
@@ -861,6 +895,9 @@ feature {NONE} -- Workspace cleanup and shutdown
 				rate_limit_update_ms := update.received_ms
 				rate_limit_sequence := update.sequence
 			end
+		ensure
+			ordered_receipt: rate_limit_update_ms > old rate_limit_update_ms or else
+				(rate_limit_update_ms = old rate_limit_update_ms and then rate_limit_sequence >= old rate_limit_sequence)
 		end
 
 feature {NONE} -- Queries and helpers
@@ -1000,12 +1037,5 @@ feature {NONE} -- State
 		once
 			create Result
 		end
-
-invariant
-	input_tokens_non_negative: input_tokens >= 0
-	output_tokens_non_negative: output_tokens >= 0
-	total_tokens_non_negative: total_tokens >= 0
-	ended_runtime_non_negative: ended_runtime_ms >= 0
-	rate_limit_update_non_negative: rate_limit_update_ms >= 0
 
 end

@@ -24,6 +24,10 @@ feature {NONE} -- Initialization
 			create pending.make (8)
 			create mutex.make
 			create ready.make
+		ensure
+			initially_open: not closing
+			idle: jobs.is_empty and pending.is_empty
+			first_revision: revision = 0
 		end
 
 feature -- Scheduler
@@ -31,6 +35,10 @@ feature -- Scheduler
 	can_dispatch (a_id: STRING_32; a_running, a_limit: INTEGER): BOOLEAN
 			-- Reserve space for every running attempt. Allow one further batch of
 			-- answers behind the active workers. A reduced limit never drops work.
+		require
+			issue_id_present: not a_id.is_empty
+			running_non_negative: a_running >= 0
+			positive_limit: a_limit > 0
 		local
 			locked: BOOLEAN
 		do
@@ -38,8 +46,11 @@ feature -- Scheduler
 			locked := True
 			Result := not closing and then not pending.has (a_id) and then
 				pending.count.to_integer_64 + a_running < 2 * a_limit.to_integer_64
+			check decision: Result implies not closing and not pending.has (a_id) end
 			mutex.unlock
 			locked := False
+		ensure
+			space_for_attempt: Result implies a_running < 2 * a_limit.to_integer_64
 		rescue
 			if locked then mutex.unlock end
 		end
@@ -47,6 +58,9 @@ feature -- Scheduler
 	enqueue (a_dispatch, a_active: SYM_CONFIG; a_issue: SYM_ISSUE; a_answer: STRING_32)
 			-- The scheduler is the only producer. Configs are replaced on reload,
 			-- and the joined worker no longer mutates its final issue or answer.
+		require
+			issue_id_present: not a_issue.id.is_empty
+			answer_present: not a_answer.is_empty
 		local
 			locked: BOOLEAN
 		do
@@ -56,6 +70,10 @@ feature -- Scheduler
 				jobs.extend ([a_dispatch, a_active, a_issue, a_answer, revision])
 				pending.force (True, a_issue.id)
 				ready.signal
+			end
+			check
+				reserved_if_open: not closing implies pending.has (a_issue.id)
+				consistent_queue: reservations_match_queue
 			end
 			mutex.unlock
 			locked := False
@@ -81,6 +99,7 @@ feature -- Scheduler
 				pending.remove (jobs.item.issue.id)
 				jobs.remove
 			end
+			check only_in_flight: pending.count <= 1 end
 			mutex.unlock
 			locked := False
 			across skipped as context loop
@@ -102,6 +121,8 @@ feature -- Scheduler
 			mutex.unlock
 			locked := False
 			join
+		ensure
+			consumer_joined: terminated
 		rescue
 			if locked then mutex.unlock end
 		end
@@ -135,6 +156,10 @@ feature {NONE} -- Consumer
 				locked := True
 				pending.remove (job.issue.id)
 				Result := True
+			end
+			check
+				job_released: pending.count = jobs.count
+				stop_only_when_drained: not Result implies closing and jobs.is_empty
 			end
 			mutex.unlock
 			locked := False
@@ -184,6 +209,14 @@ feature {NONE} -- Consumer
 			locked := False
 		rescue
 			if locked then mutex.unlock end
+		end
+
+feature {NONE} -- Locked assertions
+
+	reservations_match_queue: BOOLEAN
+			-- Only under mutex. The single consumer can own one unqueued job.
+		do
+			Result := jobs.count <= pending.count and then pending.count - jobs.count <= 1
 		end
 
 feature {NONE} -- State

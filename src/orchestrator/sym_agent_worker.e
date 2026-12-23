@@ -75,11 +75,10 @@ feature -- Status snapshots
 				state_lock.lock
 				locked := True
 				Result := session_id.twin
+				check snapshot_not_aliased: Result /= session_id end
 				state_lock.unlock
 				locked := False
 			end
-		ensure
-			snapshot_not_aliased: Result /= session_id
 		rescue
 			if locked then state_lock.unlock end
 			logger.error_last_exception ("worker_read_session_id_failed")
@@ -117,11 +116,10 @@ feature -- Status snapshots
 				state_lock.lock
 				locked := True
 				Result := last_event.twin
+				check snapshot_not_aliased: Result /= last_event end
 				state_lock.unlock
 				locked := False
 			end
-		ensure
-			snapshot_not_aliased: Result /= last_event
 		rescue
 			if locked then state_lock.unlock end
 			logger.error_last_exception ("worker_read_last_event_failed")
@@ -241,6 +239,8 @@ feature {SYM_ORCHESTRATOR} -- Telemetry
 				state_lock.unlock
 				locked := False
 			end
+		ensure
+			ordered_snapshot: attached Result as update implies update.received_ms >= 0 and update.sequence > 0
 		rescue
 			if locked then state_lock.unlock end
 			logger.error_last_exception ("worker_read_rate_limits_failed")
@@ -258,6 +258,9 @@ feature -- Control
 		do
 			stop_check := a_stop_check
 			finish_check := a_finish
+		ensure
+			stop_callback_installed: stop_check = a_stop_check
+			finish_callback_installed: finish_check = a_finish
 		end
 
 	finalization_recorded: BOOLEAN
@@ -281,12 +284,11 @@ feature -- Control
 				locked := True
 				cancel_requested := True
 				active_runner := runner
+				check cancellation_recorded: cancel_requested end
 				state_lock.unlock
 				locked := False
 				if attached active_runner as value then value.cancel end
 			end
-		ensure
-			cancellation_recorded: cancel_requested
 		rescue
 			if locked then state_lock.unlock end
 			logger.error_last_exception ("worker_cancel_failed")
@@ -307,6 +309,9 @@ feature {NONE} -- Thread execution
 				finished_after_stop := finish.item ([])
 				finalization_recorded := True
 			end
+		ensure then
+			acknowledged_if_bound: finalization_recorded = (finish_check /= Void)
+			late_requires_acknowledgement: finished_after_stop implies finalization_recorded
 		end
 
 	run_attempt
@@ -381,6 +386,11 @@ feature {NONE} -- Thread execution
 				current_input := input_token_count
 				current_output := output_token_count
 				current_total := total_token_count
+				check
+					turn_count_non_negative: turn_count >= 0
+					usage_non_negative: current_input >= 0 and current_output >= 0 and current_total >= 0
+					ordered_update: attached rate_limit_value as received implies received.received_ms >= 0 and received.sequence > 0
+				end
 				state_lock.unlock
 				locked := False
 				create context.make_with_values (issue.id, issue.identifier, current_session)
@@ -464,10 +474,6 @@ feature {NONE} -- Attempt snapshot
 
 invariant
 	started_at_non_negative: started_at_ms >= 0
-	turn_count_non_negative: turn_count >= 0
-	input_tokens_non_negative: input_token_count >= 0
-	output_tokens_non_negative: output_token_count >= 0
-	total_tokens_non_negative: total_token_count >= 0
-	rate_limit_update_non_negative: attached rate_limit_value as update implies update.received_ms >= 0
+	positive_attempt: attached attempt as value implies value.item >= 1
 
 end
