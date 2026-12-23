@@ -183,6 +183,11 @@ feature {NONE} -- Reading
 			else
 				create last_error.make ("tracker_request", "Cannot read JSON tracker file: " + source_path.name)
 			end
+		ensure
+				-- The gateway still holds the read mutex here. A completion
+				-- capability query may run concurrently with snapshot assembly.
+			no_partial_snapshot: last_error /= Void implies last_issues.is_empty
+			snapshot_has_source: not last_issues.is_empty implies not source_path.is_empty
 		rescue
 			failed := True
 			retry
@@ -246,7 +251,6 @@ feature {NONE} -- Reading
 	environment: EXECUTION_ENVIRONMENT once create Result end
 
 invariant
-	no_partial_snapshot: last_error /= Void implies last_issues.is_empty
-	snapshot_has_source: not last_issues.is_empty implies not source_path.is_empty
+	resolved_source: source_path.is_empty or else source_path.is_absolute
 
 end
