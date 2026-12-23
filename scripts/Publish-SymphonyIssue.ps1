@@ -280,7 +280,9 @@ function Confirm-PendingHandoff($Pending, [string] $Commit) {
     # commit can finish it. A different tip must not be pinned or rolled back.
     $digest = Get-HandoffDigest $Pending
     $hasGuard = Test-Path -LiteralPath $guardFile
-    $marked = $null -ne $Pending.PSObject.Properties['guarded']
+    # In-memory requests and new journals require their guard even before
+    # the commit ID has been recorded. Only older journals can lack one.
+    $marked = $Pending -is [hashtable] -or $null -ne $Pending.PSObject.Properties['guarded']
     if ($hasGuard) {
         if ((Get-Item -LiteralPath $guardFile -Force).Attributes -band [IO.FileAttributes]::ReparsePoint) {
             throw 'Unexpected publication guard link.'
@@ -290,9 +292,10 @@ function Confirm-PendingHandoff($Pending, [string] $Commit) {
             if (-not $Commit -or -not $guard.Equals("$digest $Commit", [StringComparison]::Ordinal)) {
                 throw 'The pending commit changed. Restore the original tip before retrying.'
             }
-            return
+            return $guard
         }
-        if ($marked -or -not $guard.Equals($digest, [StringComparison]::Ordinal)) {
+        if (($marked -and $null -ne $Pending.PSObject.Properties['commit']) -or
+            -not $guard.Equals($digest, [StringComparison]::Ordinal)) {
             throw 'The pending journal changed. Restore the original handoff before retrying.'
         }
     } elseif ($marked) {
@@ -300,10 +303,13 @@ function Confirm-PendingHandoff($Pending, [string] $Commit) {
     }
     if ($Commit) {
         Write-PublicationFile $guardFile "$digest $Commit" -CreateOnly:(-not $hasGuard)
+        return "$digest $Commit"
     }
+    if ($hasGuard) { return $digest }
+    return ''
 }
 
-function Assert-PendingJournal([string] $Expected) {
+function Assert-PendingJournal([string] $Expected, [string] $Guard) {
     # A slow Git or GitHub request can outlive the journal it started with.
     # Do not publish, roll back or consume a different handoff.
     if (-not [IO.File]::Exists($pendingFile) -or
@@ -311,18 +317,28 @@ function Assert-PendingJournal([string] $Expected) {
         -not $Expected.Equals((Read-PublicationText $pendingFile), [StringComparison]::Ordinal)) {
         throw 'The pending journal changed. Inspect it before publishing.'
     }
+    # Recheck both parts of the handoff after blocking calls. Never create
+    # a missing guard or repin a replacement while verifying ownership.
+    if ($PSBoundParameters.ContainsKey('Guard')) {
+        $exists = Test-Path -LiteralPath $guardFile
+        if ($exists -ne ($Guard.Length -gt 0) -or ($exists -and (
+            ((Get-Item -LiteralPath $guardFile -Force).Attributes -band [IO.FileAttributes]::ReparsePoint) -or
+            -not $Guard.Equals((Read-PublicationText $guardFile), [StringComparison]::Ordinal)))) {
+            throw 'The pending guard changed. Restore the original handoff before retrying.'
+        }
+    }
 }
 
 function Clear-UncommittedPublication($Pending, [string] $Journal) {
     Assert-PendingJournal $Journal
-    Confirm-PendingHandoff $Pending
+    $guard = Confirm-PendingHandoff $Pending
     # A failing commit hook may itself have staged edits. Preserve those and
     # the journal for inspection, just as on recovery from an interrupted commit.
     $index = Invoke-CheckoutGit write-tree
     if ($index -eq $Pending.tree) {
         Assert-PublicationPaths $Pending
         Assert-PublicationCheckout $Pending.branch $Pending.parent
-        Assert-PendingJournal $Journal
+        Assert-PendingJournal $Journal $guard
         # A two-tree merge compares index entries under Git's index lock.
         # Ignore the working tree and never replace a newly staged version.
         Invoke-CheckoutGit read-tree -i -m $Pending.tree $Pending.parent
@@ -333,7 +349,7 @@ function Clear-UncommittedPublication($Pending, [string] $Journal) {
         throw 'The staged files changed. Inspect the index before retrying.'
     }
     Assert-PublicationCheckout $Pending.branch $Pending.parent
-    Assert-PendingJournal $Journal
+    Assert-PendingJournal $Journal $guard
     [IO.File]::Delete($pendingFile)
     [IO.File]::Delete($guardFile)
 }
@@ -372,13 +388,13 @@ function Publish-PendingCommit([string] $ExpectedJournal) {
     Assert-PublicationPaths $pending
     Assert-PublicationTitle $pending.title
     Assert-PendingJournal $journal
-    Confirm-PendingHandoff $pending $commit
+    $guard = Confirm-PendingHandoff $pending $commit
     $needsMarker = $null -eq $pending.PSObject.Properties['guarded']
     if ($null -eq $recorded -or $needsMarker) {
         # Record both fields in one atomic replacement, including on upgrade.
         if ($null -eq $recorded) { $pending | Add-Member -NotePropertyName commit -NotePropertyValue $commit }
         if ($needsMarker) { $pending | Add-Member -NotePropertyName guarded -NotePropertyValue $true }
-        Assert-PendingJournal $journal
+        Assert-PendingJournal $journal $guard
         $journal = $pending | ConvertTo-Json
         Write-PublicationFile $pendingFile $journal
     }
@@ -388,7 +404,7 @@ function Publish-PendingCommit([string] $ExpectedJournal) {
     # each write, including when Prepare resumes a pending publication.
     Assert-PublicationEligible
     Assert-PublicationCheckout $branch $commit
-    Assert-PendingJournal $journal
+    Assert-PendingJournal $journal $guard
     Assert-PublicationOrigin
     Assert-CurrentWorkflow
     Invoke-CheckoutGit push origin "${commit}:refs/heads/$branch"
@@ -405,7 +421,7 @@ function Publish-PendingCommit([string] $ExpectedJournal) {
             # again immediately before requesting the PR.
             Assert-PublicationEligible
             Assert-PublicationCheckout $branch $commit
-            Assert-PendingJournal $journal
+            Assert-PendingJournal $journal $guard
             Assert-CurrentWorkflow
             $url = Invoke-IssueGitHub pr create --repo $repo --base main --head $branch --draft --title $pending.title --body-file $bodyFile
         } finally {
@@ -419,9 +435,9 @@ function Publish-PendingCommit([string] $ExpectedJournal) {
     # consume the journal if the tip moved while the request was in flight.
     Assert-PublishedTip $commit
     Assert-PublicationCheckout $branch $commit
-    Assert-PendingJournal $journal
+    Assert-PendingJournal $journal $guard
     Write-PublicationFile $resultFile $url
-    Assert-PendingJournal $journal
+    Assert-PendingJournal $journal $guard
     [IO.File]::Delete($pendingFile)
     [IO.File]::Delete($guardFile)
     Write-Output $url
@@ -509,6 +525,7 @@ function Invoke-PublicationStage {
     $tree = Get-PublicationTree
     if ($tree -eq $originalTree) { return }
     $pending = @{
+        guarded = $true
         parent = $parent
         branch = $branch
         tree = $tree
@@ -522,16 +539,19 @@ function Invoke-PublicationStage {
     # the symbolic branch and the expected parent before touching the real index.
     Assert-PublicationCheckout $branch $parent
     $journal = $pending | ConvertTo-Json
+    # Under the checkout lease, create the guard first. An interruption
+    # leaves an orphan guard that Prepare can clear, never a legacy journal.
+    if (Test-Path -LiteralPath $pendingFile) { throw 'A publication is already pending.' }
+    $guard = Get-HandoffDigest $pending
+    Write-PublicationFile $guardFile $guard -CreateOnly
     Write-PublicationFile $pendingFile $journal -CreateOnly
-    # Establish the guard before staging or running any commit hooks.
-    Write-PublicationFile $guardFile (Get-HandoffDigest $pending) -CreateOnly
     try {
         # Updating the real index is conditional on the old entries still matching.
         # A concurrent staging change must not be overwritten by this handoff.
         Invoke-CheckoutGit read-tree -i -m $originalTree $tree
         if ((Invoke-CheckoutGit write-tree) -ne $tree) { throw 'The index changed during publication.' }
         Assert-PublicationCheckout $branch $parent
-        Assert-PendingJournal $journal
+        Assert-PendingJournal $journal $guard
         Invoke-CheckoutGit commit -m "$($pending.title) (#$number)"
     } catch {
         if ((Invoke-CheckoutGit branch --show-current) -ceq $branch -and

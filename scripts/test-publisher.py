@@ -24,6 +24,9 @@ function gh {
     Add-Content -LiteralPath calls -Value $operation -Encoding Ascii
     switch ($operation) {
         'pr list' {
+            if ($env:CHANGE -eq 'guard-before-push') {
+                [IO.File]::WriteAllText((Join-Path $PWD 'repository/.git/symphony-pending.guard'), 'replacement')
+            }
             if ($env:CHANGE -eq 'interrupt') {
                 [Console]::Error.WriteLine('Simulated publisher exit')
                 [Environment]::Exit(19)
@@ -63,6 +66,12 @@ function gh {
             }
         }
         'pr create' {
+            if ($env:CHANGE -eq 'guard-after-create') {
+                $guard = 'repository/.git/symphony-pending.guard'
+                Copy-Item -LiteralPath $guard -Destination snapshot
+                Set-Content -LiteralPath $guard -NoNewline -Encoding Ascii -Value 'replacement'
+                Set-Content -LiteralPath opened -Value 999
+            }
             if ($env:CHANGE -eq 'pause-create' -and -not (Test-Path -LiteralPath 'creating')) {
                 Set-Content -LiteralPath creating -Value 1
                 while (-not (Test-Path -LiteralPath 'release')) { Start-Sleep -Milliseconds 25 }
@@ -744,6 +753,55 @@ class PublisherTest(unittest.TestCase):
         # The next attempt can acquire the same checkout immediately.
         self.handoff("Prepare")
         self.assertTrue((self.metadata / "symphony-attempt").exists())
+
+    def test_guard_removed_during_commit_cannot_be_recreated(self):
+        (self.checkout / "note").write_bytes(b"selected\n")
+        self.request("note")
+        hook = self.metadata / "hooks/post-commit"
+        hook.write_bytes(b"#!/bin/sh\nmv .git/symphony-pending.guard .git/original\n")
+        self.handoff("Publish", "Missing publication guard")
+        self.handoff("Prepare", "Missing publication guard")
+        self.assertFalse(self.calls.exists())
+        self.assertFalse(self.guard.exists())
+        self.assertEqual(self.git("branch", "--list", BRANCH, cwd=self.origin), "")
+        (self.metadata / "original").rename(self.guard)
+        self.handoff("Prepare")
+        self.assertFalse(self.guard.exists())
+        self.assertFalse(self.journal.exists())
+        self.assertEqual(self.calls.read_text().splitlines().count("pr create"), 1)
+
+    def test_guard_changed_during_lookup_blocks_push_and_recovers(self):
+        (self.checkout / "note").write_bytes(b"selected\n")
+        self.request("note")
+        self.env["CHANGE"] = "closed"
+        self.handoff("Publish", "no longer eligible")
+        journal, guard = self.journal.read_bytes(), self.guard.read_bytes()
+        self.env["CHANGE"] = "guard-before-push"
+        self.handoff("Prepare", "pending guard changed")
+        self.assertEqual(self.journal.read_bytes(), journal)
+        self.assertEqual(self.guard.read_bytes(), b"replacement")
+        self.assertEqual(self.git("branch", "--list", BRANCH, cwd=self.origin), "")
+        self.guard.write_bytes(guard)
+        del self.env["CHANGE"]
+        self.handoff("Prepare")
+        self.assertEqual(self.calls.read_text().splitlines().count("pr create"), 1)
+        self.assertFalse(self.guard.exists())
+        self.assertFalse(self.journal.exists())
+
+    def test_guard_changed_during_creation_is_preserved(self):
+        (self.checkout / "note").write_bytes(b"selected\n")
+        self.request("note")
+        self.env["CHANGE"] = "guard-after-create"
+        self.handoff("Publish", "pending guard changed")
+        self.assertEqual(self.guard.read_bytes(), b"replacement")
+        self.assertTrue(self.journal.exists())
+        self.assertFalse((self.metadata / "symphony-pr-url").exists())
+        self.guard.write_bytes((self.workspace / "snapshot").read_bytes())
+        del self.env["CHANGE"]
+        self.handoff("Prepare")
+        self.assertEqual(self.calls.read_text().splitlines().count("pr create"), 1)
+        self.assertFalse(self.guard.exists())
+        self.assertFalse(self.journal.exists())
 
     def test_journal_replacement_during_pr_creation_is_not_consumed(self):
         (self.checkout / "note").write_bytes(b"selected\n")
