@@ -69,7 +69,7 @@ feature -- Status
 			now_ms := clock.monotonic_milliseconds
 			across running as entry_cursor loop
 				if now_ms > entry_cursor.item.worker.started_at_ms then
-					elapsed_ms := elapsed_ms + now_ms - entry_cursor.item.worker.started_at_ms
+					elapsed_ms := saturated_sum (elapsed_ms, now_ms - entry_cursor.item.worker.started_at_ms)
 				end
 			end
 			Result := elapsed_ms // 1_000
@@ -544,19 +544,39 @@ feature {NONE} -- Worker completion
 			-- Count each joined attempt exactly once, including cancelled attempts.
 		require
 			worker_finished: a_worker.terminated
+		local
+			now_ms: INTEGER_64
 		do
 			capture_worker_rate_limits (a_worker)
-			input_tokens := input_tokens + a_worker.input_tokens
-			output_tokens := output_tokens + a_worker.output_tokens
-			total_tokens := total_tokens + a_worker.total_tokens
-			if clock.monotonic_milliseconds > a_worker.started_at_ms then
-				ended_runtime_ms := ended_runtime_ms + clock.monotonic_milliseconds - a_worker.started_at_ms
+			input_tokens := saturated_sum (input_tokens, a_worker.input_tokens)
+			output_tokens := saturated_sum (output_tokens, a_worker.output_tokens)
+			total_tokens := saturated_sum (total_tokens, a_worker.total_tokens)
+			now_ms := clock.monotonic_milliseconds
+			if now_ms > a_worker.started_at_ms then
+				ended_runtime_ms := saturated_sum (ended_runtime_ms, now_ms - a_worker.started_at_ms)
 			end
 		ensure
 			input_accumulates: input_tokens >= old input_tokens
 			output_accumulates: output_tokens >= old output_tokens
 			total_accumulates: total_tokens >= old total_tokens
 			time_accumulates: ended_runtime_ms >= old ended_runtime_ms
+		end
+
+	saturated_sum (a_previous, a_increment: INTEGER_64): INTEGER_64
+			-- A valid worker counter can fill the entire range. Aggregating
+			-- another worker must never wrap or interrupt claim release.
+		require
+			nonnegative_total: a_previous >= 0
+			nonnegative_increment: a_increment >= 0
+		do
+			if a_increment > {INTEGER_64}.max_value - a_previous then
+				Result := {INTEGER_64}.max_value
+			else
+				Result := a_previous + a_increment
+			end
+		ensure
+			monotonic: Result >= a_previous
+			exact_or_capped: Result - a_previous = a_increment.min ({INTEGER_64}.max_value - a_previous)
 		end
 
 	queue_completion (a_config: SYM_CONFIG; a_issue: SYM_ISSUE;

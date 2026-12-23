@@ -79,9 +79,12 @@ feature {NONE} -- Worker
 	run_attempt
 		do
 			if attached gate as waiting then waiting.wait end
-			input_token_count := 3
-			output_token_count := 2
-			total_token_count := 5
+				-- Keep an explicit telemetry snapshot supplied before launch.
+			if total_token_count = 0 then
+				input_token_count := 3
+				output_token_count := 2
+				total_token_count := 5
+			end
 			if report_terminal then
 				create outcome.make_terminal ("Workspace removed", "session", 1, issue)
 			else

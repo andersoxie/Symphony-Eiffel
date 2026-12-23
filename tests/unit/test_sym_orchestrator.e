@@ -273,7 +273,7 @@ feature -- Telemetry
 			service: SYM_TEST_ORCHESTRATOR
 			client: SYM_TEST_RATE_CLIENT
 			first, second: SYM_TEST_EXIT_WORKER
-			older, newer: SYM_AGENT_EVENT
+			older, newer, usage: SYM_AGENT_EVENT
 			json: SYM_JSON
 		do
 			create file.make_open_temporary
@@ -308,6 +308,16 @@ feature -- Telemetry
 			assert ("stable order and independent payload", attached service.codex_rate_limits as limits and then
 				not limits.has_key ("extra") and then
 				attached json.integer_64 (limits, "remaining") as remaining and then remaining.item = 4)
+
+				-- Each app-server snapshot fits INTEGER_64. Adding the default
+				-- second worker (3 input, 2 output, 5 total) would overflow.
+			create usage.make ("notification", Void, "thread/tokenUsage/updated")
+			usage.set_usage ({INTEGER_64}.max_value - 2, {INTEGER_64}.max_value - 1, {INTEGER_64}.max_value)
+			first.receive_event (usage)
+			service.reap_telemetry_pair (first, second)
+			assert ("oversized totals saturate", service.input_tokens = {INTEGER_64}.max_value and
+				service.output_tokens = {INTEGER_64}.max_value and service.total_tokens = {INTEGER_64}.max_value)
+			assert ("both workers released after accounting", service.completion_state_released)
 			file.delete
 		end
 

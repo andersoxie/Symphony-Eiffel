@@ -67,6 +67,24 @@ feature -- Fixture
 			end
 		end
 
+	reap_telemetry_pair (a_first, a_second: SYM_TEST_EXIT_WORKER)
+			-- Exercise the ordinary accounting and release path for joined
+			-- workers without a publication callback.
+		local
+			issue: SYM_ISSUE
+		do
+			check configured: attached effective_config as config then
+				across <<a_first, a_second>> as worker loop
+					issue := worker.item.issue
+					running.force (create {SYM_RUNNING_ENTRY}.make (issue, worker.item, 0, config), issue.id)
+					claimed.force (True, issue.id)
+					worker.item.launch
+					worker.item.join
+				end
+				process_worker_exits (False)
+			end
+		end
+
 	install_publisher (a_publisher: SYM_TEST_COMPLETION_PUBLISHER)
 		do
 			publisher := a_publisher
