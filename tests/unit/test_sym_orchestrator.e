@@ -202,7 +202,8 @@ feature -- Publication lifecycle
 				service.reap_reversed (stopping.item)
 				assert ("B then A regardless of dispatch or join order", publisher.delivery_count = 2 and then
 					attached publisher.last_answer as answer and then answer.same_string ("A"))
-				assert ("unreported exit also released", service.claims_released and service.running_count = 0 and service.total_tokens = 15)
+				assert ("accounted for all exits", service.total_tokens = 15)
+				assert ("released completed and unreported IDs after drain", service.completion_state_released)
 			end
 			file.delete
 		end

@@ -18,7 +18,6 @@ feature {NONE} -- Initialization
 			create running.make (10)
 			create claimed.make (10)
 			create retries.make (10)
-			create completed.make (10)
 			create stop_lock.make
 			create finalized.make
 			apply_workflow_candidate
@@ -28,7 +27,6 @@ feature {NONE} -- Initialization
 			no_running_workers: running.is_empty
 			no_claimed_issues: claimed.is_empty
 			no_pending_retries: retries.is_empty
-			no_completed_issues: completed.is_empty
 		end
 
 feature -- Status
@@ -502,7 +500,6 @@ feature {NONE} -- Worker completion
 					then
 						queue_completion (a_entry.config, latest, answer, context)
 					end
-					completed.force (True, a_issue_id)
 					if a_schedule_retries then
 						schedule_continuation_retry (a_issue_id, a_entry.issue.identifier,
 							a_entry.workspace_identifier, a_entry.config)
@@ -960,7 +957,7 @@ feature {NONE} -- State
 
 	running: HASH_TABLE [SYM_RUNNING_ENTRY, STRING_32]
 
-	claimed, completed: HASH_TABLE [BOOLEAN, STRING_32]
+	claimed: HASH_TABLE [BOOLEAN, STRING_32]
 
 	retries: HASH_TABLE [SYM_RETRY_ENTRY, STRING_32]
 

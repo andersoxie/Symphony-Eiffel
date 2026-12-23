@@ -72,6 +72,13 @@ feature -- Fixture
 			publisher := a_publisher
 		end
 
+	completion_state_released: BOOLEAN
+			-- Called after all worker and publisher threads have joined.
+		do
+			Result := running.is_empty and claimed.is_empty and retries.is_empty and
+				finalized.is_empty and publisher = Void
+		end
+
 	claims_released: BOOLEAN
 		do
 			Result := claimed.is_empty
