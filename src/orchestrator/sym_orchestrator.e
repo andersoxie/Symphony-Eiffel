@@ -87,7 +87,7 @@ feature -- Service lifecycle
 			no_active_workers: running_count = 0
 			no_pending_retries: retrying_count = 0
 		local
-			next_poll_ms, now_ms, interval_ms: INTEGER_64
+			next_poll_ms, now_ms: INTEGER_64
 		do
 			if not is_ready then
 				log_current_error ("startup_failed", "Symphony startup validation failed")
@@ -100,8 +100,7 @@ feature -- Service lifecycle
 					now_ms := clock.monotonic_milliseconds
 					if now_ms >= next_poll_ms then
 						poll_tick (True)
-						if attached effective_config as config then interval_ms := config.poll_interval_ms else interval_ms := 30_000 end
-						next_poll_ms := clock.monotonic_milliseconds + interval_ms
+						next_poll_ms := next_poll_deadline (clock.monotonic_milliseconds)
 					end
 					if not is_stop_requested then environment.sleep (100_000_000) end
 				end
@@ -135,7 +134,7 @@ feature -- Service lifecycle
 					now_ms := clock.monotonic_milliseconds
 					if now_ms >= next_reconciliation_ms then
 						reconcile_running (False)
-						next_reconciliation_ms := clock.monotonic_milliseconds + run_once_reconciliation_interval_ms
+						next_reconciliation_ms := saturated_sum (clock.monotonic_milliseconds, run_once_reconciliation_interval_ms)
 					else
 						process_worker_exits (False)
 					end
@@ -236,6 +235,19 @@ feature {NONE} -- Workflow and preflight
 		end
 
 feature {NONE} -- Polling and dispatch
+
+	next_poll_deadline (a_now_ms: INTEGER_64): INTEGER_64
+			-- Use the interval accepted by the most recent poll.
+		require
+			nonnegative_clock: a_now_ms >= 0
+		local
+			interval_ms: INTEGER_64
+		do
+			if attached effective_config as config then interval_ms := config.poll_interval_ms else interval_ms := 30_000 end
+			Result := saturated_sum (a_now_ms, interval_ms)
+		ensure
+			future_or_at_limit: Result > a_now_ms or else a_now_ms = {INTEGER_64}.max_value
+		end
 
 	poll_tick (a_schedule_retries: BOOLEAN)
 			-- A stop can arrive during any blocking stage of the poll.
@@ -563,8 +575,8 @@ feature {NONE} -- Worker completion
 		end
 
 	saturated_sum (a_previous, a_increment: INTEGER_64): INTEGER_64
-			-- A valid worker counter can fill the entire range. Aggregating
-			-- another worker must never wrap or interrupt claim release.
+			-- Worker counters and configured delays can fill the entire range.
+			-- Keep both accumulated totals and future deadlines monotonic.
 		require
 			nonnegative_total: a_previous >= 0
 			nonnegative_increment: a_increment >= 0
@@ -704,7 +716,7 @@ feature {NONE} -- Retry queue
 			context: SYM_LOG_CONTEXT
 		do
 			create entry.make (a_issue_id, a_identifier, a_workspace_identifier, a_workspace_config, a_attempt,
-				clock.monotonic_milliseconds + a_delay_ms, a_error)
+				saturated_sum (clock.monotonic_milliseconds, a_delay_ms), a_error)
 			retries.force (entry, a_issue_id)
 			claimed.force (True, a_issue_id)
 			create context.make_with_values (a_issue_id, a_identifier, Void)
@@ -747,7 +759,7 @@ feature {NONE} -- Retry queue
 							claimed.remove (id_cursor.item)
 						elseif attached read.error as tracker_error then
 							schedule_failure_retry (id_cursor.item, entry.identifier, entry.workspace_identifier,
-								entry.attempt + 1, "retry refresh failed: " + tracker_error.out, entry.workspace_config)
+								next_attempt (entry.attempt), "retry refresh failed: " + tracker_error.out, entry.workspace_config)
 						else
 							issue := issue_by_id (read.issues, id_cursor.item)
 							if not attached issue as current_issue then
@@ -764,7 +776,7 @@ feature {NONE} -- Retry queue
 								workspace_busy (current_issue.identifier, config)
 							then
 								schedule_failure_retry (id_cursor.item, current_issue.identifier,
-									entry.workspace_identifier, entry.attempt + 1,
+									entry.workspace_identifier, next_attempt (entry.attempt),
 									"no available orchestrator slot or workspace", entry.workspace_config)
 							else
 								dispatch (current_issue, entry, workflow, config, gateway, True)
@@ -986,8 +998,14 @@ feature {NONE} -- Queries and helpers
 		end
 
 	next_attempt (a_previous: INTEGER): INTEGER
+		require
+			nonnegative_attempt: a_previous >= 0
 		do
-			if a_previous > 0 then Result := a_previous + 1 else Result := 1 end
+			if a_previous = {INTEGER}.max_value then Result := a_previous else Result := a_previous + 1 end
+		ensure
+			positive: Result >= 1
+			incremented: a_previous < {INTEGER}.max_value implies Result = a_previous + 1
+			at_limit: a_previous = {INTEGER}.max_value implies Result = a_previous
 		end
 
 	log_current_error (a_event, a_fallback: READABLE_STRING_GENERAL)

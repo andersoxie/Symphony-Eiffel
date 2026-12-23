@@ -7,7 +7,7 @@ class
 inherit
 	SYM_ORCHESTRATOR
 		export
-			{TEST_SYM_ORCHESTRATOR} reload_workflow, capture_worker_rate_limits
+			{TEST_SYM_ORCHESTRATOR} reload_workflow, capture_worker_rate_limits, next_poll_deadline, next_attempt, shutdown_workers
 			{TEST_SYM_WINDOWS_LAUNCH} is_stop_requested
 		redefine
 			startup_terminal_cleanup, poll_and_dispatch, handle_worker_exit, cleanup_workspace
@@ -98,6 +98,15 @@ feature -- Fixture
 				schedule_retry ("lost", "X", "X", config, 1, 0, Void)
 				retries.remove ("lost")
 				shutdown_workers (False)
+			end
+		end
+
+	maximum_retry_deadline: INTEGER_64
+			-- A valid upper bound on the retry delay must not make it immediately due.
+		do
+			check configured: attached effective_config as config then
+				schedule_failure_retry ("delayed", "X", "X", next_attempt (63), "refresh failed", config)
+				Result := retries.definite_item ("delayed").due_at_ms
 			end
 		end
 

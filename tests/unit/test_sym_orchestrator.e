@@ -32,6 +32,25 @@ feature -- Publication lifecycle
 			file.delete
 		end
 
+	test_scheduler_limits
+		local
+			file: RAW_FILE
+			service: SYM_TEST_ORCHESTRATOR
+		do
+			create file.make_open_temporary
+			file.put_string ("---%Ntracker: {kind: memory, active_states: [open], terminal_states: [closed]}%N")
+			file.put_string ("polling: {interval_ms: 9223372036854775807}%Nagent: {max_retry_backoff_ms: 9223372036854775807}%N---%NTest")
+			file.close
+			create service.make (create {SYM_WORKFLOW_STORE}.make (file.path), create {SYM_LOGGER}.make_stdout)
+			file.delete
+			assert ("largest delays accepted", service.is_ready)
+			assert ("poll does not immediately repeat", service.next_poll_deadline (1) = {INTEGER_64}.max_value)
+			assert ("deadline stays in future", service.maximum_retry_deadline = {INTEGER_64}.max_value)
+			assert ("retry count does not wrap", service.next_attempt ({INTEGER}.max_value) = {INTEGER}.max_value)
+			service.shutdown_workers (False)
+			assert ("outstanding retry released", service.completion_state_released)
+		end
+
 	test_retry_cleanup_after_workspace_reload
 			-- A closed retry must never delete the same key under a replacement root.
 		local
