@@ -275,7 +275,53 @@ feature {NONE} -- Polling and dispatch
 			Result := policy.is_candidate (a_issue, a_config) and then not running.has (a_issue.id) and then
 				not claimed.has (a_issue.id) and then running.count < a_config.max_concurrent_agents and then
 				running_in_state (a_issue.state) < a_config.state_limit (a_issue.state) and then
-				has_publication_capacity (a_issue.id, a_config)
+				has_publication_capacity (a_issue.id, a_config) and then
+				not workspace_busy (a_issue.identifier, a_config)
+		end
+
+	workspace_busy (a_identifier: STRING_32; a_config: SYM_CONFIG): BOOLEAN
+			-- A fresh tracker snapshot can assign another ID the same directory
+			-- while its previous worker is still running or being cancelled.
+		local
+			target: PATH
+		do
+			if not running.is_empty then
+				target := workspace_location (a_identifier, a_config)
+				across running as entry until Result loop
+					Result := overlaps (target, workspace_location (entry.item.workspace_identifier, entry.item.config))
+				end
+			end
+		end
+
+	transfer_retry_workspaces (a_identifier: STRING_32; a_config: SYM_CONFIG)
+			-- Only successful launches take over an idle workspace. A pending
+			-- retry still owns its issue claim, but may no longer delete this
+			-- directory. This also lets two retries swap names without waiting.
+		local
+			target: PATH
+		do
+			if not retries.is_empty then
+				target := workspace_location (a_identifier, a_config)
+				across retries as entry loop
+					if attached entry.item.workspace_config as previous and then
+						overlaps (target, workspace_location (entry.item.workspace_identifier, previous))
+					then
+						entry.item.release_workspace
+					end
+				end
+			end
+		end
+
+	workspace_location (a_identifier: STRING_32; a_config: SYM_CONFIG): PATH
+		do
+			Result := a_config.workspace_root.canonical_path.extended (safety.workspace_key (a_identifier))
+			if {PLATFORM}.is_mac then create Result.make_from_string (Result.name.as_lower) end
+		end
+
+	overlaps (a_left, a_right: PATH): BOOLEAN
+			-- Reloading a nested workspace root must not bypass reservations.
+		do
+			Result := safety.is_within (a_left, a_right) or else safety.is_within (a_right, a_left)
 		end
 
 	has_publication_capacity (a_id: STRING_32; a_config: SYM_CONFIG): BOOLEAN
@@ -306,6 +352,7 @@ feature {NONE} -- Polling and dispatch
 			if attached worker as active_worker then
 				create entry.make (a_issue, active_worker, attempt, a_config)
 				running.force (entry, a_issue.id)
+				transfer_retry_workspaces (a_issue.identifier, a_config)
 				logger.info ("issue_dispatched", "Started agent worker", context)
 			elseif is_stop_requested then
 				claimed.remove (a_issue.id)
@@ -316,7 +363,7 @@ feature {NONE} -- Polling and dispatch
 						next_attempt (attempt), "failed to spawn agent", previous.workspace_config)
 				else
 					schedule_failure_retry (a_issue.id, a_issue.identifier, a_issue.identifier,
-						1, "failed to spawn agent", a_config)
+						1, "failed to spawn agent", Void)
 				end
 			else
 				claimed.remove (a_issue.id)
@@ -592,7 +639,7 @@ feature {NONE} -- Retry queue
 		end
 
 	schedule_failure_retry (a_issue_id, a_identifier, a_workspace_identifier: STRING_32;
-		a_attempt: INTEGER; a_error: READABLE_STRING_GENERAL; a_workspace_config: SYM_CONFIG)
+		a_attempt: INTEGER; a_error: READABLE_STRING_GENERAL; a_workspace_config: detachable SYM_CONFIG)
 			-- Reloaded policy governs the backoff. The previous dispatch still owns cleanup.
 		do
 			if attached effective_config as config then
@@ -604,7 +651,7 @@ feature {NONE} -- Retry queue
 		end
 
 	schedule_retry (a_issue_id, a_identifier, a_workspace_identifier: STRING_32;
-		a_workspace_config: SYM_CONFIG; a_attempt: INTEGER; a_delay_ms: INTEGER_64; a_error: detachable READABLE_STRING_GENERAL)
+		a_workspace_config: detachable SYM_CONFIG; a_attempt: INTEGER; a_delay_ms: INTEGER_64; a_error: detachable READABLE_STRING_GENERAL)
 		local
 			entry: SYM_RETRY_ENTRY
 			context: SYM_LOG_CONTEXT
@@ -655,14 +702,19 @@ feature {NONE} -- Retry queue
 							if not attached issue as current_issue then
 								claimed.remove (id_cursor.item)
 							elseif config.is_terminal_state (current_issue.state) then
-								cleanup_workspace (entry.workspace_identifier, entry.workspace_config)
+								if attached entry.workspace_config as previous then
+									cleanup_workspace (entry.workspace_identifier, previous)
+								end
 								claimed.remove (id_cursor.item)
 							elseif is_stop_requested or else not config.is_active_state (current_issue.state) or else not policy.is_routable (current_issue, config) then
 								claimed.remove (id_cursor.item)
-							elseif running.count >= config.max_concurrent_agents or else running_in_state (current_issue.state) >= config.state_limit (current_issue.state) then
+							elseif running.count >= config.max_concurrent_agents or else
+								running_in_state (current_issue.state) >= config.state_limit (current_issue.state) or else
+								workspace_busy (current_issue.identifier, config)
+							then
 								schedule_failure_retry (id_cursor.item, current_issue.identifier,
 									entry.workspace_identifier, entry.attempt + 1,
-									"no available orchestrator slots", entry.workspace_config)
+									"no available orchestrator slot or workspace", entry.workspace_config)
 							else
 								dispatch (current_issue, entry, workflow, config, gateway, True)
 							end
@@ -928,6 +980,8 @@ feature {NONE} -- State
 	shutdown_join_timeout_ms: NATURAL_64 = 5_000
 
 	run_once_reconciliation_interval_ms: INTEGER_64 = 1_000
+
+	safety: SYM_PATH_SAFETY once create Result end
 
 	clock: SYM_CLOCK
 		once

@@ -7,7 +7,7 @@ class
 inherit
 	SYM_ORCHESTRATOR
 		export
-			{TEST_SYM_ORCHESTRATOR} reload_workflow, process_worker_exits, process_due_retries
+			{TEST_SYM_ORCHESTRATOR} reload_workflow, process_worker_exits, process_due_retries, poll_and_dispatch
 		redefine
 			startup_terminal_cleanup, launched_worker, schedule_retry
 		end
@@ -20,15 +20,12 @@ feature -- Fixture
 	finish_worker (a_issue: SYM_ISSUE)
 			-- Complete before reload but let the scheduler reap this worker after it.
 		local
-			worker: SYM_TEST_EXIT_WORKER
+			worker: SYM_AGENT_WORKER
 		do
 			check configured: attached effective_workflow as workflow and then
 				attached effective_config as config and then attached tracker as gateway
 			then
-				create worker.make (a_issue, Void, workflow, config, gateway, logger)
-				worker.set_scheduler_checks (agent is_stop_requested, agent record_exit (a_issue.id))
-				worker.launch
-				worker.join
+				worker := finished_worker (a_issue, Void, workflow, config, gateway)
 				running.force (create {SYM_RUNNING_ENTRY}.make (a_issue, worker, 0, config), a_issue.id)
 				claimed.force (True, a_issue.id)
 			end
@@ -43,6 +40,11 @@ feature -- Fixture
 
 	attempted_launch: BOOLEAN
 
+	allow_launch
+		do
+			launch_enabled := True
+		end
+
 	claims_released: BOOLEAN
 		do
 			Result := claimed.is_empty
@@ -51,13 +53,15 @@ feature -- Fixture
 feature {NONE} -- Service callbacks
 
 	schedule_retry (a_issue_id, a_identifier, a_workspace_identifier: STRING_32;
-		a_workspace_config: SYM_CONFIG; a_attempt: INTEGER; a_delay_ms: INTEGER_64; a_error: detachable READABLE_STRING_GENERAL)
+		a_workspace_config: detachable SYM_CONFIG; a_attempt: INTEGER; a_delay_ms: INTEGER_64; a_error: detachable READABLE_STRING_GENERAL)
 			-- Advance the next retry immediately, without sleeping or polling.
 		do
 			Precursor (a_issue_id, a_identifier, a_workspace_identifier, a_workspace_config, a_attempt, 0, a_error)
 		end
 
 	with_retries: BOOLEAN
+
+	launch_enabled: BOOLEAN
 
 	startup_terminal_cleanup
 		local
@@ -77,6 +81,18 @@ feature {NONE} -- Service callbacks
 		a_workflow: SYM_WORKFLOW; a_config: SYM_CONFIG; a_tracker: SYM_TRACKER_GATEWAY): detachable SYM_AGENT_WORKER
 		do
 			attempted_launch := True
+			if launch_enabled then
+				Result := finished_worker (a_issue, a_attempt, a_workflow, a_config, a_tracker)
+			end
+		end
+
+	finished_worker (a_issue: SYM_ISSUE; a_attempt: detachable INTEGER_64_REF;
+		a_workflow: SYM_WORKFLOW; a_config: SYM_CONFIG; a_tracker: SYM_TRACKER_GATEWAY): SYM_TEST_EXIT_WORKER
+		do
+			create Result.make (a_issue, a_attempt, a_workflow, a_config, a_tracker, logger)
+			Result.set_scheduler_checks (agent is_stop_requested, agent record_exit (a_issue.id))
+			Result.launch
+			Result.join
 		end
 
 end

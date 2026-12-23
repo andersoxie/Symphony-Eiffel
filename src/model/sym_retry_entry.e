@@ -10,7 +10,7 @@ create
 feature {NONE} -- Initialization
 
 	make (a_issue_id, a_identifier, a_workspace_identifier: READABLE_STRING_GENERAL;
-		a_workspace_config: SYM_CONFIG; a_attempt: INTEGER; a_due_at_ms: INTEGER_64; a_error: detachable READABLE_STRING_GENERAL)
+		a_workspace_config: detachable SYM_CONFIG; a_attempt: INTEGER; a_due_at_ms: INTEGER_64; a_error: detachable READABLE_STRING_GENERAL)
 		require
 			issue_id_present: not a_issue_id.is_empty
 			identifier_present: not a_identifier.is_empty
@@ -46,13 +46,23 @@ feature -- Access
 	workspace_identifier: STRING_32
 			-- Immutable identifier of the workspace owned by the previous attempt.
 
-	workspace_config: SYM_CONFIG
-			-- The matching dispatch root and cleanup hook survive workflow reloads.
+	workspace_config: detachable SYM_CONFIG
+			-- The dispatch root and cleanup hook, while this retry owns cleanup.
+			-- Void before a successful launch or after another issue took over.
 
 	attempt: INTEGER
 
 	due_at_ms: INTEGER_64
 
 	error: detachable STRING_32
+
+feature {SYM_ORCHESTRATOR} -- Workspace handoff
+
+	release_workspace
+		do
+			workspace_config := Void
+		ensure
+			released: workspace_config = Void
+		end
 
 end

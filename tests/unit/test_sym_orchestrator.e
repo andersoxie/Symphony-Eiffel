@@ -100,6 +100,84 @@ feature -- Publication lifecycle
 			assert ("terminal retry released", service.retrying_count = 0 and service.claims_released)
 		end
 
+	test_workspace_reassignment_across_snapshots
+			-- Each snapshot has distinct IDs and identifiers. The previous owner
+			-- may still be exiting or waiting to retry after an identifier moves.
+		local
+			file, data, sentinel: RAW_FILE
+			root, original: DIRECTORY
+			service: SYM_TEST_STOP_SERVICE
+			first, second: SYM_ISSUE
+			a_x, a_y, b_x: STRING_8
+			preserved: BOOLEAN
+		do
+			create file.make_open_temporary
+			create data.make_open_temporary
+			create root.make_with_path (file.path.absolute_path.appended_with_extension ("root"))
+			root.create_dir
+			create original.make_with_path (root.path.extended ("X"))
+			original.create_dir
+			create sentinel.make_with_path (original.path.extended ("pending"))
+			sentinel.open_write
+			sentinel.close
+			file.put_string ("---%Ntracker:%N  kind: json_file%N  active_states: [open]%N  terminal_states: [closed]%N  provider:%N    path: '")
+			file.put_string ({UTF_CONVERTER}.utf_32_string_to_utf_8_string_8 (data.path.absolute_path.name))
+			file.put_string ("'%Nworkspace:%N  root: '")
+			file.put_string ({UTF_CONVERTER}.utf_32_string_to_utf_8_string_8 (root.path.name) + "'%N---%NTest")
+			file.close
+			create first.make ("A", "X", "Test", "open")
+			create second.make ("B", "Y", "Test", "open")
+			a_x := "{%"id%":%"A%",%"identifier%":%"X%",%"title%":%"Test%",%"dispatchable%":true,%"state%":%"open%"}"
+			a_y := "{%"id%":%"A%",%"identifier%":%"Y%",%"title%":%"Test%",%"dispatchable%":true,%"state%":%"open%"}"
+			b_x := "{%"id%":%"B%",%"identifier%":%"X%",%"title%":%"Test%",%"dispatchable%":true,%"state%":%"open%"}"
+			if {PLATFORM}.is_windows or {PLATFORM}.is_mac then b_x.replace_substring_all ("X", "x") end
+			data.put_string ("[" + a_y + "," + b_x + "]")
+			data.close
+			create service.make (create {SYM_WORKFLOW_STORE}.make (file.path), create {SYM_LOGGER}.make_stdout)
+			service.allow_launch
+			service.finish_worker (first)
+			service.poll_and_dispatch (True)
+			assert ("X reserved until A reaped", not service.attempted_launch)
+			service.process_worker_exits (True)
+			service.poll_and_dispatch (True)
+			assert ("B takes over idle X", service.running_count = 1 and service.retrying_count = 1)
+			data.open_write
+			data.put_string ("[" + a_x + "]")
+			data.close
+			service.process_due_retries
+			assert ("retry cannot race B in X", service.running_count = 1 and service.retrying_count = 1)
+			service.process_worker_exits (False)
+			data.open_write
+			data.close
+			service.process_due_retries
+			assert ("refresh failure retained A", service.retrying_count = 1)
+			a_y.replace_substring_all ("open", "closed")
+			data.open_write
+			data.put_string ("[" + a_y + "," + b_x + "]")
+			data.close
+			service.process_due_retries
+			preserved := sentinel.exists
+			assert ("released A", service.claims_released)
+				-- Both pending retries have changed workspace. Neither may
+				-- wait indefinitely for the other retry to release it.
+			service.finish_worker (first)
+			service.finish_worker (second)
+			service.process_worker_exits (True)
+			a_y.replace_substring_all ("closed", "open")
+			data.open_write
+			data.put_string ("[" + a_y + "," + b_x + "]")
+			data.close
+			service.process_due_retries
+			assert ("swap completed", service.running_count = 2 and service.retrying_count = 0)
+			service.process_worker_exits (False)
+			if sentinel.exists then sentinel.delete end
+			if original.exists then original.delete end
+			root.delete
+			file.delete
+			data.delete
+			assert ("cleanup entitlement never returned to A", preserved and service.claims_released)
+		end
+
 	test_stop_drains_finished_worker_only
 		do
 			exercise_stop (False, False, False, False)
