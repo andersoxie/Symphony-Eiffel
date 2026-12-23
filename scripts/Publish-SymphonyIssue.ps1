@@ -107,7 +107,24 @@ function Write-PublicationFile([string] $Path, [string] $Content) {
     try {
         [IO.File]::WriteAllText($temporary, $Content, $utf8)
         if ([IO.File]::Exists($Path)) {
-            [IO.File]::Replace($temporary, $Path, [NullString]::Value)
+            # A brief reader can deny delete sharing on Windows. Retry only
+            # the atomic rename, never truncate or delete the original.
+            $stamp = [IO.File]::GetLastWriteTimeUtc($Path)
+            for ($retry = 0; ; $retry++) {
+                try {
+                    [IO.File]::Replace($temporary, $Path, [NullString]::Value)
+                    break
+                } catch [IO.IOException] {
+                    $code = $_.Exception.GetBaseException().HResult -band 0xffff
+                    # Sharing/lock violation or ERROR_UNABLE_TO_REMOVE_REPLACED.
+                    if ($code -notin 32, 33, 1175) { throw }
+                    if ($retry -ge 5) { throw 'Publication file is busy. Retry when the reader closes it.' }
+                    Start-Sleep -Milliseconds (50 * ($retry + 1))
+                    if ([IO.File]::GetLastWriteTimeUtc($Path) -ne $stamp) {
+                        throw 'Publication file changed while waiting for replacement.'
+                    }
+                }
+            }
         } else {
             [IO.File]::Move($temporary, $Path)
         }

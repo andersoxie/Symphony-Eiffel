@@ -1,5 +1,6 @@
 """Exercise the Windows publisher directly with local Git and a mock GitHub CLI."""
 
+from concurrent.futures import ThreadPoolExecutor
 import hashlib
 import json
 import os
@@ -7,6 +8,7 @@ from pathlib import Path
 import shutil
 import subprocess
 import tempfile
+import time
 import unittest
 
 
@@ -219,6 +221,48 @@ class PublisherTest(unittest.TestCase):
         self.assertFalse(self.journal.exists())
         self.assertEqual(self.git("rev-parse", "HEAD"), self.git("rev-parse", "origin/main"))
         self.assertEqual(self.git("diff", "--name-only"), "note")
+
+    def test_journal_replacement_while_a_reader_holds_the_file(self):
+        parent = self.git("rev-parse", "HEAD")
+        (self.checkout / "note").write_bytes(b"selected\n")
+        self.git("commit", "-am", "Pending")
+        commit = self.git("rev-parse", "HEAD")
+        pending = dict(branch=BRANCH, parent=parent, tree=self.git("rev-parse", "HEAD^{tree}"),
+                       files=["note"], title="Pending", body="Test")
+        original = json.dumps(pending).encode()
+        self.journal.write_bytes(original)
+
+        # A persistent reader must block network writes without consuming the journal.
+        with self.journal.open("rb"):
+            self.handoff("Prepare", "Publication file is busy")
+        self.assertEqual(self.journal.read_bytes(), original)
+        self.assertFalse(self.calls.exists())
+        self.assertFalse(any(self.metadata.glob("????????.???")))
+
+        # On retry hold the journal until its replacement has been written.
+        # Ignore the smaller temporary file containing the list of paths.
+        def replacement_ready():
+            for candidate in self.metadata.glob("????????.???"):
+                try:
+                    if candidate.stat().st_size >= len(original):
+                        return True
+                except FileNotFoundError:
+                    pass
+            return False
+
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            with self.journal.open("rb"):
+                future = pool.submit(self.handoff, "Prepare")
+                while not future.done() and not replacement_ready():
+                    time.sleep(0.01)
+                time.sleep(0.08)
+                self.assertEqual(self.journal.read_bytes(), original)
+                self.assertFalse(self.calls.exists())
+            future.result()
+        self.assertEqual(self.git("rev-parse", BRANCH, cwd=self.origin), commit)
+        self.assertEqual(self.calls.read_text().splitlines().count("pr create"), 1)
+        self.assertFalse(self.journal.exists())
+        self.assertFalse(any(self.metadata.glob("????????.???")))
 
     def test_recovery_checks_legacy_title_before_pushing(self):
         (self.checkout / "note").write_bytes(b"selected\n")
