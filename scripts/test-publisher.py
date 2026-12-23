@@ -220,6 +220,26 @@ class PublisherTest(unittest.TestCase):
         self.assertEqual(self.git("rev-parse", "HEAD"), self.git("rev-parse", "origin/main"))
         self.assertEqual(self.git("diff", "--name-only"), "note")
 
+    def test_title_uses_unicode_letters_and_single_line_scalars(self):
+        (self.checkout / "note").write_bytes(b"selected\n")
+        path = self.workspace / ".symphony-publish.json"
+
+        def request(title):
+            self.request("note")
+            payload = json.loads(path.read_bytes())
+            payload["title"] = title
+            path.write_text(json.dumps(payload))
+
+        for title in ("Bad\u0085break", "Bad\u2028break", "Bad\u2029break", "\U0001f680 rocket", "X" * 121):
+            request(title)
+            self.handoff("Publish", "Invalid title")
+            self.assertFalse(self.calls.exists())
+            self.handoff("Prepare")
+        title = "\U00010400" + "x" * 119
+        request(title)
+        self.handoff("Publish")
+        self.assertEqual(self.git("log", "-1", "--format=%s", BRANCH, cwd=self.origin), title + " (#37)")
+
     def test_explicit_rename_with_non_ascii_path(self):
         name = "å [1].txt"
         (self.checkout / "note").rename(self.checkout / name)

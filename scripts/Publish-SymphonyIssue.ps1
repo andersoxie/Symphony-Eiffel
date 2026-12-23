@@ -344,7 +344,11 @@ if ($request.attempt -isnot [string] -or
 foreach ($value in $request.title, $request.summary, $request.tests) {
     if ($value -isnot [string] -or [string]::IsNullOrWhiteSpace($value)) { throw 'Missing publication details.' }
 }
-if ($request.title -match '^[^\p{L}]|[\x00-\x1f"]' -or $request.title.Length -gt 120) { throw 'Invalid title.' }
+# Count Unicode scalars, including letters outside the basic multilingual plane.
+$titleLength = $request.title.Length - [regex]::Matches($request.title, '[\uD800-\uDBFF][\uDC00-\uDFFF]').Count
+if (-not [char]::IsLetter($request.title, 0) -or $request.title -match '[\p{Cc}\p{Zl}\p{Zp}"]' -or $titleLength -gt 120) {
+    throw 'Invalid title.'
+}
 if ($request.files -isnot [array]) { throw 'Expected a list of files.' }
 $paths = @($request.files)
 if ($paths.Count -eq 0) { return }
