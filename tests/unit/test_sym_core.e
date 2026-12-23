@@ -200,6 +200,7 @@ feature -- App-server messages
 	test_cancel_before_hook_launch
 		local
 			runner: SYM_TEST_TIMED_RUNNER
+			peer: SYM_TEST_LAUNCH_TRANSPORT
 		do
 			create runner.make
 			run_test_peer (runner, "hook-publish")
@@ -209,6 +210,19 @@ feature -- App-server messages
 			run_test_peer (runner, "hook-cancel")
 			assert ("cancelled at start callback", hook_cancelled)
 			assert ("only cleanup ran", attached hook_status as denied and then denied.same_string ("0"))
+
+				-- The group is already empty but still owned after the first
+				-- close. Retry cleanup without reviving the successful handoff.
+			create peer.make_with_deferred_close
+			create runner.make_with_peer (peer)
+			run_test_peer (runner, "hook-close")
+			assert ("retried and released group", attached peer.guard as group and then
+				group.close_attempts = 2 and then not group.is_attached)
+			assert ("session released", peer.process_id = Void and then attached runner.client as client and then
+				client.session_id.is_empty and then not client.has_live_process)
+			assert ("first cleanup failure retained", attached runner.outcome as info and then info.is_failure and then
+				attached info.error as failure and then failure.code.same_string ("codex_termination_error"))
+			assert ("failed stop denies publication", attached hook_status as status and then status.same_string ("0"))
 		end
 
 	test_cancel_before_pending_recovery

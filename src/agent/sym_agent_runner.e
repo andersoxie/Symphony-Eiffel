@@ -217,7 +217,7 @@ feature -- Execution
 		ensure
 			not_running: not is_running
 			outcome_available: outcome /= Void
-			client_stopped: attached client as last_client implies not last_client.has_live_process
+			client_released: attached client as last_client implies not last_client.has_pending_cleanup
 		rescue
 			-- A tracker, app-server call or hook callback may raise with its input in the description.
 			caught := {EXCEPTION_MANAGER}.last_exception
@@ -499,9 +499,9 @@ feature {NONE} -- Cleanup
 								saved_session_id, active_client.turn_count, Void)
 						end
 					end
-					-- The claim must survive any failed or incomplete termination,
-					-- including exceptions before an error could be recorded.
-					from until not active_client.has_live_process loop
+					-- Exit after a timeout does not release a retained job
+					-- handle. Keep the claim until the owner finishes cleanup.
+					from until not active_client.has_pending_cleanup loop
 						environment.sleep (250_000_000)
 						stop_client_safely (active_client)
 					end

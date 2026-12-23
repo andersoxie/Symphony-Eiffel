@@ -82,6 +82,12 @@ feature -- Session state
 
 feature {SYM_AGENT_RUNNER} -- Worker control
 
+	has_pending_cleanup: BOOLEAN
+			-- The owner must release handles even after the last process exits.
+		do
+			Result := transport.has_pending_cleanup
+		end
+
 	request_cancel
 			-- Do not reset the worker's session state on the cancelling thread.
 		do

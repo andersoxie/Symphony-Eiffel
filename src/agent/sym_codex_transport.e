@@ -162,11 +162,13 @@ feature -- Lifecycle
 				loop
 					environment.sleep (10_000_000)
 				end
-				if remaining_guard.has_live_members then
+					-- The guard checks membership at close. An inconclusive
+					-- query leaves it attached even after a prior empty poll.
+				remaining_guard.close_when_empty
+				if remaining_guard.is_attached then
 					create last_error.make ("codex_termination_error",
-						"App-server process group did not exit after the termination timeout")
+						"App-server process group could not be released after termination")
 				else
-					remaining_guard.close_when_empty
 					process_guard := Void
 				end
 			end
@@ -178,13 +180,19 @@ feature -- Lifecycle
 				containment_failed := False
 			end
 		ensure
-			terminated_or_error: last_error /= Void or else not has_live_processes
+			released_or_error: last_error /= Void or else not has_pending_cleanup
 		rescue
 			create last_error.make ("codex_termination_error",
 				"Unexpected failure while terminating app-server")
 		end
 
 feature {SYM_APP_SERVER_CLIENT} -- Cancellation
+
+	has_pending_cleanup: BOOLEAN
+			-- A timeout can leave an empty native group awaiting close.
+		do
+			Result := process /= Void or else process_guard /= Void
+		end
 
 	set_stop_check (a_check: detachable FUNCTION [BOOLEAN])
 			-- Bound before publishing this attempt's client to other threads.
@@ -264,7 +272,7 @@ feature {NONE} -- Launch ownership
 			group: SYM_PROCESS_GROUP_GUARD
 		do
 			containment_failed := True
-			create group.make (a_process.id)
+			group := new_process_group (a_process.id)
 			if group.is_attached then
 				process_guard := group
 				containment_failed := False
@@ -272,6 +280,11 @@ feature {NONE} -- Launch ownership
 			else
 				create last_error.make ("codex_launch_error", "Failed to establish OS process-group containment")
 			end
+		end
+
+	new_process_group (a_process_id: INTEGER): SYM_PROCESS_GROUP_GUARD
+		do
+			create Result.make (a_process_id)
 		end
 
 	set_interruptible_group (a_group: detachable SYM_PROCESS_GROUP_GUARD)
