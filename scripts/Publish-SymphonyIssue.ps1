@@ -254,7 +254,7 @@ function Assert-PublishedTip([string] $Commit) {
 }
 
 function Assert-PublicationCheckout([string] $ExpectedBranch, [string] $ExpectedCommit) {
-    if ((Invoke-CheckoutGit branch --show-current) -cne $ExpectedBranch -or
+    if (-not $ExpectedBranch.Equals([string](Invoke-CheckoutGit branch --show-current), [StringComparison]::Ordinal) -or
         (Invoke-CheckoutGit rev-parse HEAD) -cne $ExpectedCommit) {
         throw 'The issue checkout changed. Inspect it before publishing.'
     }
@@ -358,6 +358,28 @@ function Clear-UncommittedPublication($Pending, [string] $Journal) {
     [IO.File]::Delete($guardFile)
 }
 
+function Assert-PendingFields($Pending) {
+    # Legacy journals have no guard. Check field types before PowerShell can
+    # coerce an array into text or pass its elements as multiple Git arguments.
+    if ($Pending -isnot [pscustomobject] -or $Pending.branch -isnot [string] -or
+        -not $branch.Equals($Pending.branch, [StringComparison]::Ordinal)) {
+        throw 'Invalid pending branch. Inspect it before publishing.'
+    }
+    foreach ($oid in $Pending.parent, $Pending.tree) {
+        if ($oid -isnot [string] -or $oid -cnotmatch '\A[0-9a-f]{40}(?:[0-9a-f]{24})?\z') {
+            throw 'Invalid pending Git object ID.'
+        }
+    }
+    if ($Pending.files -isnot [array] -or $Pending.files.Count -eq 0 -or
+        $Pending.body -isnot [string] -or [string]::IsNullOrWhiteSpace($Pending.body)) {
+        throw 'Invalid pending publication details.'
+    }
+    foreach ($path in $Pending.files) {
+        if ($path -isnot [string] -or [string]::IsNullOrEmpty($path)) { throw 'Invalid pending path.' }
+    }
+    Assert-PublicationTitle $Pending.title
+}
+
 function Publish-PendingCommit([string] $ExpectedJournal) {
     # The journal is written before commit. Retry only the exact reviewed tree.
     if ((Get-Item -LiteralPath $pendingFile -Force).Attributes -band [IO.FileAttributes]::ReparsePoint) {
@@ -371,8 +393,8 @@ function Publish-PendingCommit([string] $ExpectedJournal) {
         throw 'The pending journal changed during commit.'
     }
     $pending = ConvertFrom-PublicationJson $journal
+    Assert-PendingFields $pending
     $commit = Invoke-CheckoutGit rev-parse HEAD
-    if ($pending.branch -cne $branch) { throw 'The pending branch changed. Inspect it before publishing.' }
     $recorded = $pending.PSObject.Properties['commit']
     if ($null -ne $recorded -and ($recorded.Value -isnot [string] -or
         -not $commit.Equals($recorded.Value, [StringComparison]::Ordinal))) {
@@ -386,11 +408,10 @@ function Publish-PendingCommit([string] $ExpectedJournal) {
     # unrelated history. The host only creates single-parent commits.
     if ((Invoke-CheckoutGit rev-list --parents -n 1 $commit) -cne "$commit $($pending.parent)" -or
         (Invoke-CheckoutGit rev-parse "$commit^{tree}") -ne $pending.tree -or
-        (Invoke-CheckoutGit branch --show-current) -cne $pending.branch) {
+        -not $pending.branch.Equals([string](Invoke-CheckoutGit branch --show-current), [StringComparison]::Ordinal)) {
         throw 'The pending commit changed. Inspect it before publishing.'
     }
     Assert-PublicationPaths $pending
-    Assert-PublicationTitle $pending.title
     Assert-PendingJournal $journal
     $guard = Confirm-PendingHandoff $pending $commit
     $needsMarker = $null -eq $pending.PSObject.Properties['guarded']

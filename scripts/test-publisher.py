@@ -354,6 +354,30 @@ class PublisherTest(unittest.TestCase):
         self.assertEqual(self.git("show", BRANCH + ":examples/a", cwd=self.origin), "examples/a")
         self.assertEqual(self.git("diff", "--name-only"), "examples/a")
 
+    def test_malformed_legacy_journals_are_not_promoted_or_pushed(self):
+        parent = self.git("rev-parse", "HEAD")
+        (self.checkout / "note").write_bytes(b"selected\n")
+        self.git("commit", "-am", "Pending")
+        commit = self.git("rev-parse", "HEAD")
+        pending = dict(branch=BRANCH, parent=parent, tree=self.git("rev-parse", "HEAD^{tree}"),
+                       files=["note"], title="Pending", body="Test")
+        for change in (dict(body=["partial", "details"]), dict(body=""), dict(files="note"),
+                       dict(files=["note", 9]), dict(branch=BRANCH + "\u200d"),
+                       dict(parent=parent + "\u200d"), dict(tree=None)):
+            damaged = json.dumps({**pending, **change}).encode()
+            self.journal.write_bytes(damaged)
+            self.handoff("Prepare", "Invalid pending")
+            self.assertEqual(self.journal.read_bytes(), damaged)
+            self.assertFalse(self.guard.exists())
+            self.assertFalse(self.calls.exists())
+            self.assertEqual(self.git("branch", "--list", BRANCH, cwd=self.origin), "")
+        self.journal.write_bytes(json.dumps(pending).encode())
+        self.handoff("Prepare")
+        self.assertEqual(self.git("rev-parse", BRANCH, cwd=self.origin), commit)
+        self.assertEqual(self.calls.read_text().splitlines().count("pr create"), 1)
+        self.assertFalse(self.guard.exists())
+        self.assertFalse(self.journal.exists())
+
     def test_old_journal_with_unlisted_deletion(self):
         parent = self.git("rev-parse", "HEAD")
         (self.checkout / "note").write_text("requested\n")
