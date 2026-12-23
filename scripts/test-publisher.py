@@ -751,6 +751,38 @@ class PublisherTest(unittest.TestCase):
         self.assertFalse(self.journal.exists())
         self.assertFalse(self.guard.exists())
 
+    def test_locked_attempt_does_not_leave_cancelled_request_for_replay(self):
+        (self.checkout / "note").write_bytes(b"selected\n")
+        self.request("note")
+        parent = self.git("rev-parse", "HEAD")
+        self.env["SYMPHONY_RUN_SUCCEEDED"] = "0"
+        with (self.metadata / "symphony-attempt").open("rb"):
+            self.handoff("Publish", "IOException")
+            self.assertFalse((self.workspace / ".symphony-publish.json").exists())
+        self.env["SYMPHONY_RUN_SUCCEEDED"] = "1"
+        self.handoff("Publish")
+        self.assertEqual(self.git("rev-parse", "HEAD"), parent)
+        self.assertFalse(self.calls.exists())
+        self.assertFalse((self.metadata / "symphony-attempt").exists())
+
+    def test_locked_body_cannot_prevent_revocation_of_cancelled_request(self):
+        (self.checkout / "note").write_bytes(b"selected\n")
+        self.request("note")
+        body = self.metadata / "symphony-pr-body.md"
+        body.write_bytes(b"abandoned")
+        parent = self.git("rev-parse", "HEAD")
+        self.env["SYMPHONY_RUN_SUCCEEDED"] = "0"
+        with body.open("rb"):
+            self.handoff("Publish")
+            self.assertFalse((self.metadata / "symphony-attempt").exists())
+            self.assertFalse((self.workspace / ".symphony-publish.json").exists())
+        self.env["SYMPHONY_RUN_SUCCEEDED"] = "1"
+        self.handoff("Publish")
+        self.assertEqual(self.git("rev-parse", "HEAD"), parent)
+        self.assertFalse(self.calls.exists())
+        self.handoff("Prepare")
+        self.assertFalse(body.exists())
+
     def test_interrupted_creation_releases_body_and_reuses_open_pr(self):
         (self.checkout / "note").write_bytes(b"selected\n")
         self.request("note")

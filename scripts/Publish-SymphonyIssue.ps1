@@ -454,16 +454,21 @@ function Publish-PendingCommit([string] $ExpectedJournal) {
 }
 
 function Invoke-PublicationStage {
-    # Under the exclusive checkout lease, clear a body left by a terminated
-    # publisher even if recovery finds an open PR and skips creation.
-    [IO.File]::Delete($bodyFile)
     if ($Stage -eq 'Prepare' -or $env:SYMPHONY_RUN_SUCCEEDED -cne '1') {
         # after_run also fires after cancellation, failed turns and failed tracker refreshes.
         # A worker may have written its request before the failure became visible.
-        [IO.File]::Delete($attemptFile)
-        [IO.File]::Delete($requestFile)
+        # Revoke both halves independently, before any other cleanup. A
+        # reader blocking one delete must not leave a usable cancelled pair.
+        try {
+            [IO.File]::Delete($attemptFile)
+        } finally {
+            [IO.File]::Delete($requestFile)
+        }
         if ($Stage -eq 'Publish') { return }
     }
+    # Under the exclusive checkout lease, clear a body left by a terminated
+    # publisher even if recovery finds an open PR and skips creation.
+    [IO.File]::Delete($bodyFile)
     Assert-PublicationOrigin
     $current = Invoke-CheckoutGit branch --show-current
     if ($current -cmatch "^codex/issue-$number(-[a-zA-Z0-9._-]+)?$") {
