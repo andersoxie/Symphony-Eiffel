@@ -62,6 +62,7 @@ feature {NONE} -- Initialization
 
 			create yaml
 			yaml.test_generated_workflow_and_reload
+			yaml.test_strict_workflow_utf_8
 			yaml.test_block_hook_line_breaks
 			yaml.test_quoted_hook_line_breaks
 			yaml.test_workflow_shaped_document
@@ -119,7 +120,7 @@ feature {NONE} -- Initialization
 			service.test_terminal_cleanup_during_stop
 			service.test_worker_finishes_while_stopped_poll_is_blocked
 
-			io.put_string ("83 Eiffel tests passed.%N")
+			io.put_string ("84 Eiffel tests passed.%N")
 		end
 
 end

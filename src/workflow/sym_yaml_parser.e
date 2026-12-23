@@ -43,7 +43,7 @@ feature -- Parsing
 			create error_message.make_empty
 			if failed then
 				error_message := "Unexpected error reading YAML front matter"
-			elseif not {UTF_CONVERTER}.is_valid_utf_8_string_8 (a_yaml) then
+			elseif not {SYM_STRINGS}.is_valid_utf_8 (a_yaml) then
 				error_message := "Invalid UTF-8 in YAML front matter"
 			else
 				create reader.make

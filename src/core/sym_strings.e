@@ -70,6 +70,45 @@ feature -- Normalization
 					finite_required.is_empty implies Result
 		end
 
+	is_valid_utf_8 (a_text: READABLE_STRING_8): BOOLEAN
+			-- UTF-8 encoding of Unicode scalars. EiffelStudio 25.02's
+			-- UTF_CONVERTER accepts overlong sequences and non-scalar code points.
+		local
+			i, n, remaining: INTEGER
+			lead, second: NATURAL_32
+		do
+			n := a_text.count
+			Result := True
+			from i := 1 until i > n or else not Result loop
+				lead := a_text.code (i)
+				i := i + 1
+				if lead > 0x7F then
+					inspect lead
+					when 0xC2 .. 0xDF then remaining := 1
+					when 0xE0 .. 0xEF then remaining := 2
+					when 0xF0 .. 0xF4 then remaining := 3
+					else Result := False
+					end
+					if Result and then n - i + 1 >= remaining then
+						second := a_text.code (i)
+						Result := (lead /= 0xE0 or second >= 0xA0) and
+							(lead /= 0xED or second < 0xA0) and
+							(lead /= 0xF0 or second >= 0x90) and
+							(lead /= 0xF4 or second < 0x90)
+						from until remaining = 0 or else not Result loop
+							Result := (a_text.code (i) & 0xC0) = 0x80
+							i := i + 1
+							remaining := remaining - 1
+						end
+					else
+						Result := False
+					end
+				end
+			end
+		ensure
+			instance_free: class
+		end
+
 	unicode_scalars (a_value: READABLE_STRING_GENERAL): STRING_32
 			-- The JSON reader leaves escaped UTF-16 pairs as separate code units.
 			-- Combine those pairs and replace isolated surrogates before UTF-8 encoding.

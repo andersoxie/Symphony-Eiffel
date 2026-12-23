@@ -34,7 +34,7 @@ feature -- Loading
 	load (a_path: PATH)
 		local
 			yaml_text, prompt_8: STRING_8
-			config: JSON_OBJECT
+			config: detachable JSON_OBJECT
 			yaml_start, closing_start, body_start: INTEGER
 			prompt_32: STRING_32
 		do
@@ -60,19 +60,22 @@ feature -- Loading
 						else
 							config := r
 							body_start := line_end_after (content, closing_start)
-							if body_start <= content.count then prompt_8 := content.substring (body_start, content.count) else create prompt_8.make_empty end
-							prompt_32 := decoded_utf_8 (prompt_8)
-							prompt_32.left_adjust
-							prompt_32.right_adjust
-							create workflow.make (config, prompt_32, a_path, hash.sha_256_bytes (content))
 						end
 					end
 				else
 					create config.make_empty
-					prompt_32 := decoded_utf_8 (content)
-					prompt_32.left_adjust
-					prompt_32.right_adjust
-					create workflow.make (config, prompt_32, a_path, hash.sha_256_bytes (content))
+					body_start := 1
+				end
+				if attached config as parsed then
+					prompt_8 := content.substring (body_start, content.count)
+					if {SYM_STRINGS}.is_valid_utf_8 (prompt_8) then
+						prompt_32 := {UTF_CONVERTER}.utf_8_string_8_to_string_32 (prompt_8)
+						prompt_32.left_adjust
+						prompt_32.right_adjust
+						create workflow.make (parsed, prompt_32, a_path, hash.sha_256_bytes (content))
+					else
+						set_error ("workflow_parse_error", "Invalid UTF-8 in workflow prompt")
+					end
 				end
 			end
 		ensure
@@ -133,18 +136,6 @@ feature {NONE} -- Front matter splitting
 			end
 			if Result <= s.count and then s [Result] = '%R' then Result := Result + 1 end
 			if Result <= s.count and then s [Result] = '%N' then Result := Result + 1 end
-		end
-
-	decoded_utf_8 (s: STRING_8): STRING_32
-		local
-			u: UTF_CONVERTER
-		do
-			create u
-			if u.is_valid_utf_8_string_8 (s) then
-				Result := u.utf_8_string_8_to_string_32 (s)
-			else
-				Result := s.to_string_32
-			end
 		end
 
 	set_error (a_code, a_message: READABLE_STRING_GENERAL)

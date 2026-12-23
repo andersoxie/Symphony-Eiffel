@@ -213,46 +213,20 @@ feature -- Construction
 feature {NONE} -- Wire encoding
 
 	is_valid_wire_text (a_text: READABLE_STRING_8): BOOLEAN
-			-- Reject the entire input before JSON_STRING can skip or reinterpret
-			-- invalid bytes in a key, label or protocol value. EiffelStudio 25.02's
-			-- UTF_CONVERTER accepts overlong sequences and non-scalar code points.
+			-- Reject invalid bytes before JSON_STRING can reinterpret a field.
 		local
-			i, n, remaining: INTEGER
-			lead, second: NATURAL_32
+			i: INTEGER
 		do
-			n := a_text.count
-			Result := True
-			from i := 1 until i > n or else not Result loop
-				lead := a_text.code (i)
-				i := i + 1
-				if lead > 0x7F then
-					inspect lead
-					when 0xC2 .. 0xDF then remaining := 1
-					when 0xE0 .. 0xEF then remaining := 2
-					when 0xF0 .. 0xF4 then remaining := 3
-					else Result := False
-					end
-					if Result and then n - i + 1 >= remaining then
-						second := a_text.code (i)
-						Result := (lead /= 0xE0 or second >= 0xA0) and
-							(lead /= 0xED or second < 0xA0) and
-							(lead /= 0xF0 or second >= 0x90) and
-							(lead /= 0xF4 or second < 0x90)
-						from until remaining = 0 or else not Result loop
-							Result := (a_text.code (i) & 0xC0) = 0x80
-							i := i + 1
-							remaining := remaining - 1
-						end
-					else
-						Result := False
-					end
-				elseif lead < 0x20 then
+			Result := {SYM_STRINGS}.is_valid_utf_8 (a_text)
+			from i := 1 until i > a_text.count or else not Result loop
+				if a_text.code (i) < 0x20 then
 						-- Only TAB, LF and CR can occur as raw JSON whitespace.
 						-- The parser rejects them inside strings, except after a
 						-- backslash where it accepts a nonstandard escape.
-					Result := (lead = 9 or lead = 10 or lead = 13) and then
-						(i = 2 or else a_text [i - 2] /= '\')
+					Result := (a_text [i] = '%T' or a_text [i] = '%N' or a_text [i] = '%R') and then
+						(i = 1 or else a_text [i - 1] /= '\')
 				end
+				i := i + 1
 			end
 		end
 
