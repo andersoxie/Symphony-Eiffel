@@ -164,6 +164,15 @@ function Assert-CurrentWorkflow {
     }
 }
 
+function Assert-PublicationTitle($Title) {
+    if ($Title -isnot [string] -or [string]::IsNullOrWhiteSpace($Title)) { throw 'Invalid title.' }
+    # Count Unicode scalars, including letters outside the basic multilingual plane.
+    $titleLength = $Title.Length - [regex]::Matches($Title, '[\uD800-\uDBFF][\uDC00-\uDFFF]').Count
+    if (-not [char]::IsLetter($Title, 0) -or $Title -match '[\p{Cc}\p{Zl}\p{Zp}"]' -or $titleLength -gt 120) {
+        throw 'Invalid title.'
+    }
+}
+
 function Assert-PublicationEligible {
     $issue = ConvertFrom-PublicationJson (Invoke-IssueGitHub issue view $number --repo $repo --json 'number,state,labels')
     # Keep the array as an object property across PowerShell versions.
@@ -253,6 +262,7 @@ function Publish-PendingCommit {
         throw 'The pending commit changed. Inspect it before publishing.'
     }
     Assert-PublicationPaths $pending
+    Assert-PublicationTitle $pending.title
     if ($null -eq $recorded) {
         # The pre-commit journal also covers a crash before this write. Bind
         # the validated commit before the first network call, including on upgrade.
@@ -349,11 +359,7 @@ if ($request.attempt -isnot [string] -or
 foreach ($value in $request.title, $request.summary, $request.tests) {
     if ($value -isnot [string] -or [string]::IsNullOrWhiteSpace($value)) { throw 'Missing publication details.' }
 }
-# Count Unicode scalars, including letters outside the basic multilingual plane.
-$titleLength = $request.title.Length - [regex]::Matches($request.title, '[\uD800-\uDBFF][\uDC00-\uDFFF]').Count
-if (-not [char]::IsLetter($request.title, 0) -or $request.title -match '[\p{Cc}\p{Zl}\p{Zp}"]' -or $titleLength -gt 120) {
-    throw 'Invalid title.'
-}
+Assert-PublicationTitle $request.title
 if ($request.files -isnot [array]) { throw 'Expected a list of files.' }
 $paths = @($request.files)
 if ($paths.Count -eq 0) { return }

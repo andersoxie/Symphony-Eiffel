@@ -220,6 +220,28 @@ class PublisherTest(unittest.TestCase):
         self.assertEqual(self.git("rev-parse", "HEAD"), self.git("rev-parse", "origin/main"))
         self.assertEqual(self.git("diff", "--name-only"), "note")
 
+    def test_recovery_checks_legacy_title_before_pushing(self):
+        (self.checkout / "note").write_bytes(b"selected\n")
+        self.request("note")
+        self.env["CHANGE"] = "closed"
+        self.handoff("Publish", "no longer eligible")
+        del self.env["CHANGE"]
+        commit = self.git("rev-parse", "HEAD")
+        journal, calls = self.journal.read_bytes(), self.calls.read_bytes()
+        legacy = json.loads(journal)
+        del legacy["commit"]
+        legacy["title"] = "Bad\u2028break"
+        damaged = json.dumps(legacy).encode()
+        self.journal.write_bytes(damaged)
+        self.handoff("Prepare", "Invalid title")
+        self.assertEqual(self.journal.read_bytes(), damaged)
+        self.assertEqual(self.calls.read_bytes(), calls)
+        self.assertEqual(self.git("branch", "--list", BRANCH, cwd=self.origin), "")
+        self.journal.write_bytes(journal)
+        self.handoff("Prepare")
+        self.assertEqual(self.git("rev-parse", BRANCH, cwd=self.origin), commit)
+        self.assertFalse(self.journal.exists())
+
     def test_title_uses_unicode_letters_and_single_line_scalars(self):
         (self.checkout / "note").write_bytes(b"selected\n")
         path = self.workspace / ".symphony-publish.json"
