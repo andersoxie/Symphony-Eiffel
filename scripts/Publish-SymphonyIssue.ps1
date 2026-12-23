@@ -195,7 +195,11 @@ function Assert-PublicationEligible {
     $issue = ConvertFrom-PublicationJson (Invoke-IssueGitHub issue view $number --repo $repo --json 'number,state,labels')
     # Keep the array as an object property across PowerShell versions.
     $routing = ConvertFrom-PublicationJson ('{"required":' + $env:SYMPHONY_REQUIRED_LABELS + '}')
-    if ([string]$issue.number -cne $number -or $issue.state -isnot [string] -or $issue.state -cne 'OPEN' -or
+    # Converting arbitrary JSON values to text can round fractional IDs.
+    # Require the CLI's integer token and compare protocol strings literally.
+    if (($issue.number -isnot [int] -and $issue.number -isnot [long]) -or
+        -not $number.Equals([string]$issue.number, [StringComparison]::Ordinal) -or
+        $issue.state -isnot [string] -or -not $issue.state.Equals('OPEN', [StringComparison]::Ordinal) -or
         $issue.labels -isnot [array] -or $routing.required -isnot [array]) {
         throw 'The issue is no longer eligible for publication.'
     }

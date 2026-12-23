@@ -59,6 +59,8 @@ function gh {
                 '{"number":38,"state":"OPEN","labels":[{"name":"symphony"}]}'
             } elseif ($env:CHANGE -eq 'unlabel' -and (git -C "$PSScriptRoot/origin" branch --list codex/issue-37)) {
                 '{"number":37,"state":"OPEN","labels":[]}'
+            } elseif ($env:ISSUE_RESPONSE) {
+                $env:ISSUE_RESPONSE
             } elseif ($env:ISSUE_LABELS) {
                 '{"number":37,"state":"OPEN","labels":' + $env:ISSUE_LABELS + '}'
             } else {
@@ -613,6 +615,25 @@ class PublisherTest(unittest.TestCase):
         self.assertTrue(self.journal.exists())
         self.assertFalse(self.calls.exists())
         self.assertEqual(self.git("branch", "--list", BRANCH, cwd=self.origin), "")
+
+    def test_issue_identity_requires_an_integer_and_exact_open_state(self):
+        (self.checkout / "note").write_bytes(b"selected\n")
+        self.request("note")
+        issue = '{"number":37,"state":"OPEN","labels":[{"name":"symphony"}]}'
+        for stage, response in (("Publish", issue.replace("37", "37.000000000000000000001")),
+                                ("Prepare", issue.replace("37", '"37"')),
+                                ("Prepare", issue.replace("OPEN", "O\\u200dPEN"))):
+            self.env["ISSUE_RESPONSE"] = response
+            self.handoff(stage, "no longer eligible")
+            self.assertTrue(self.journal.exists())
+            self.assertTrue(self.guard.exists())
+            self.assertEqual(self.git("branch", "--list", BRANCH, cwd=self.origin), "")
+            self.assertNotIn("pr create", self.calls.read_text())
+        self.env["ISSUE_RESPONSE"] = issue
+        self.handoff("Prepare")
+        self.assertEqual(self.calls.read_text().splitlines().count("pr create"), 1)
+        self.assertFalse(self.journal.exists())
+        self.assertFalse(self.guard.exists())
 
     def test_closed_during_pr_lookup_then_redirected_on_retry(self):
         (self.checkout / "note").write_bytes(b"requested\n")
