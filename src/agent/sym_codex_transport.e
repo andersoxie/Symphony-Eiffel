@@ -367,6 +367,20 @@ feature {SYM_APP_SERVER_CLIENT} -- Message receipt
 
 feature {NONE} -- Message wait implementation
 
+	starts_json_object (a_line: READABLE_STRING_8): BOOLEAN
+			-- Classify the original bytes before parsing. A malformed record can
+			-- be rejected before the SDK has trimmed its leading JSON whitespace.
+		local
+			i: INTEGER
+		do
+			from i := 1 until i > a_line.count or else
+				(a_line [i] /= ' ' and a_line [i] /= '%T' and a_line [i] /= '%R' and a_line [i] /= '%N')
+			loop
+				i := i + 1
+			end
+			Result := i <= a_line.count and then a_line [i] = '{'
+		end
+
 	read_next_message (a_timeout_ms: INTEGER_64; a_activity_extends_timeout: BOOLEAN)
 		local
 			line: detachable TUPLE [text: STRING_8; received_ms: INTEGER_64]
@@ -403,12 +417,13 @@ feature {NONE} -- Message wait implementation
 				else
 					if attached line as l then
 						if a_activity_extends_timeout then deadline_base := inbox.activity_milliseconds end
-						if attached json.parsed_object (l.text) as m then
-							last_received_ms := l.received_ms
-							last_message := m
-							done := True
-						elseif not l.text.is_empty and then l.text [1] = '{' then
-							create last_error.make ("codex_malformed_message", "Malformed JSON object from app-server")
+						if starts_json_object (l.text) then
+							if attached json.parsed_object (l.text) as m then
+								last_received_ms := l.received_ms
+								last_message := m
+							else
+								create last_error.make ("codex_malformed_message", "Malformed JSON object from app-server")
+							end
 							done := True
 						end
 					elseif inbox.has_overflowed then

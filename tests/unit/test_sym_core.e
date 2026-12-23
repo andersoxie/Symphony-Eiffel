@@ -100,6 +100,21 @@ feature -- App-server messages
 			transport.next_message (5_000)
 			assert ("cancellation still takes precedence", attached transport.last_error as cancelled and then
 				cancelled.code.same_string ("agent_cancelled") and then transport.last_message = Void)
+
+				-- Indented protocol failures must not be skipped like plain log
+				-- lines, allowing a later completion to hide the malformed event.
+			across <<" %T{%"item%":%"truncated", "%T %R{%"item%":%"bad%/255/%"}">> as invalid loop
+				create transport.make
+				transport.set_exit_output ("%N %T%N trace: {not a record}%N" + invalid.item +
+					"%N %T{%"method%":%"turn/completed%"} %T%N")
+				transport.next_message (5_000)
+				assert ("malformed object after padding", transport.last_message = Void and then
+					attached transport.last_error as malformed and then malformed.code.same_string ("codex_malformed_message"))
+				transport.next_message_with_absolute_timeout (5_000)
+				assert ("padded valid object still queued", transport.last_error = Void and then
+					attached transport.last_message as following and then attached json.string (following, "method") as method and then
+					method.same_string ("turn/completed"))
+			end
 		end
 
 	test_reply_during_live_poll
