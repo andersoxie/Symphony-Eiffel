@@ -219,6 +219,13 @@ function Assert-PublishedTip([string] $Commit) {
     Assert-CurrentWorkflow
 }
 
+function Assert-PublicationCheckout([string] $ExpectedBranch, [string] $ExpectedCommit) {
+    if ((Invoke-CheckoutGit branch --show-current) -cne $ExpectedBranch -or
+        (Invoke-CheckoutGit rev-parse HEAD) -cne $ExpectedCommit) {
+        throw 'The issue checkout changed. Inspect it before publishing.'
+    }
+}
+
 function Clear-UncommittedPublication($Pending) {
     # A failing commit hook may itself have staged edits. Preserve those and
     # the journal for inspection, just as on recovery from an interrupted commit.
@@ -331,7 +338,7 @@ if ($current -cmatch "^codex/issue-$number(-[a-zA-Z0-9._-]+)?$") {
 Invoke-CheckoutGit status --short
 if ($Stage -eq 'Prepare') {
     if (Test-Path -LiteralPath $pendingFile) { Publish-PendingCommit }
-    $attempt = [guid]::NewGuid().ToString('N') + '-' + (Invoke-CheckoutGit rev-parse HEAD)
+    $attempt = [guid]::NewGuid().ToString('N') + "-$branch-" + (Invoke-CheckoutGit rev-parse HEAD)
     Write-PublicationFile $attemptFile $attempt
     return
 }
@@ -353,7 +360,7 @@ $parent = Invoke-CheckoutGit rev-parse HEAD
 # Attempt IDs are opaque. Linguistic comparison ignores some Unicode characters.
 if ($request.attempt -isnot [string] -or
     -not $attempt.Equals($request.attempt, [StringComparison]::Ordinal) -or
-    -not $attempt.EndsWith("-$parent", [StringComparison]::Ordinal)) {
+    -not $attempt.EndsWith("-$branch-$parent", [StringComparison]::Ordinal)) {
     throw 'Stale publication request.'
 }
 foreach ($value in $request.title, $request.summary, $request.tests) {
@@ -391,15 +398,20 @@ $pending = @{
 }
 Assert-PublicationPaths $pending
 Assert-CurrentWorkflow
+# Filters can run for the duration of candidate construction. Verify both
+# the symbolic branch and the expected parent before touching the real index.
+Assert-PublicationCheckout $branch $parent
 Write-PublicationFile $pendingFile ($pending | ConvertTo-Json)
 try {
     # Updating the real index is conditional on the old entries still matching.
     # A concurrent staging change must not be overwritten by this handoff.
     Invoke-CheckoutGit read-tree -i -m $originalTree $tree
     if ((Invoke-CheckoutGit write-tree) -ne $tree) { throw 'The index changed during publication.' }
+    Assert-PublicationCheckout $branch $parent
     Invoke-CheckoutGit commit -m "$($pending.title) (#$number)"
 } catch {
-    if ((Invoke-CheckoutGit rev-parse HEAD) -eq $parent) {
+    if ((Invoke-CheckoutGit branch --show-current) -ceq $branch -and
+        (Invoke-CheckoutGit rev-parse HEAD) -ceq $parent) {
         Clear-UncommittedPublication $pending
     }
     throw

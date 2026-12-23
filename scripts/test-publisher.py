@@ -296,21 +296,63 @@ class PublisherTest(unittest.TestCase):
         self.assertFalse(self.journal.exists())
         self.assertFalse(self.calls.exists())
 
+    def set_candidate_filter(self, command):
+        # A filter runs inside git add on the temporary index. Model another
+        # writer precisely between candidate selection and use.
+        (self.metadata / "info/attributes").write_bytes(b"note filter=stageother\n")
+        script = ('#!/bin/sh\ncase "$GIT_INDEX_FILE" in\n'
+                  '  ""|*index) ;;\n'
+                  f'  *) {command} || exit 1 ;;\n'
+                  'esac\ncat\n')
+        (self.metadata / "stage-other.sh").write_bytes(script.encode())
+        self.git("config", "filter.stageother.clean", "sh .git/stage-other.sh")
+        self.git("config", "filter.stageother.required", "true")
+
+    def test_attempt_cannot_move_to_another_issue_branch_at_same_parent(self):
+        (self.checkout / "note").write_bytes(b"selected\n")
+        self.request("note")
+        other = BRANCH + "-other"
+        self.git("switch", "-c", other)
+        self.handoff("Publish", "Stale publication request")
+        self.assertEqual(self.git("rev-parse", other), self.git("rev-parse", BRANCH))
+        self.assertFalse(self.calls.exists())
+        self.assertFalse(self.journal.exists())
+        self.handoff("Prepare")
+        self.request("note")
+        self.handoff("Publish")
+        self.assertEqual(self.git("show", other + ":note", cwd=self.origin), "selected")
+
+    def test_branch_or_parent_changed_during_candidate_build(self):
+        note = self.checkout / "note"
+        parent = self.git("rev-parse", "HEAD")
+        replacement = self.git("commit-tree", "HEAD^{tree}", "-p", parent, "-m", "Other work")
+        note.write_bytes(b"selected\n")
+        for command, expected in (("git symbolic-ref HEAD refs/heads/main", parent),
+                                  (f"git update-ref HEAD {replacement}", replacement)):
+            self.set_candidate_filter(command)
+            self.request("note")
+            self.handoff("Publish", "checkout changed")
+            self.assertEqual(self.git("rev-parse", "main"), parent)
+            self.assertEqual(self.git("rev-parse", BRANCH), expected)
+            self.assertEqual(self.git("diff", "--cached", "--name-only"), "")
+            self.assertEqual(note.read_bytes(), b"selected\n")
+            self.assertFalse(self.calls.exists())
+            self.assertFalse(self.journal.exists())
+            self.git("config", "--remove-section", "filter.stageother")
+            self.git("symbolic-ref", "HEAD", "refs/heads/" + BRANCH)
+            self.git("update-ref", "HEAD", parent, expected)
+            self.handoff("Prepare")
+        self.request("note")
+        self.handoff("Publish")
+        self.assertEqual(self.git("show", BRANCH + ":note", cwd=self.origin), "selected")
+        self.assertEqual(self.git("rev-parse", "main"), parent)
+
     def test_selected_file_staged_during_candidate_build_is_not_overwritten(self):
         note = self.checkout / "note"
         note.write_bytes(b"concurrent staging\n")
         blob = self.git("hash-object", "-w", "note")
         note.write_bytes(b"requested\n")
-        # A filter runs inside git add on the temporary index. Model another
-        # writer to the real index precisely between candidate selection and use.
-        (self.metadata / "info/attributes").write_bytes(b"note filter=stageother\n")
-        script = ('#!/bin/sh\ncase "$GIT_INDEX_FILE" in\n'
-                  '  ""|*index) ;;\n'
-                  f'  *) GIT_INDEX_FILE=.git/index git update-index --cacheinfo 100644,{blob},note || exit 1 ;;\n'
-                  'esac\ncat\n')
-        (self.metadata / "stage-other.sh").write_bytes(script.encode())
-        self.git("config", "filter.stageother.clean", "sh .git/stage-other.sh")
-        self.git("config", "filter.stageother.required", "true")
+        self.set_candidate_filter(f"GIT_INDEX_FILE=.git/index git update-index --cacheinfo 100644,{blob},note")
         self.request("note")
         self.handoff("Publish", "staged files changed")
         self.assertEqual(self.git("show", ":note"), "concurrent staging")
