@@ -154,6 +154,59 @@ class PublisherTest(unittest.TestCase):
         self.assert_rejected()
         self.assertEqual((note / "file").read_text(), "note\n")
 
+    def test_malformed_request_cannot_publish_a_different_path(self):
+        # A permissive decoder would map the invalid byte to this unrelated file.
+        name = "other-\ufffd"
+        (self.checkout / name).write_bytes(b"unrelated\n")
+        self.request(name)
+        path = self.workspace / ".symphony-publish.json"
+        path.write_bytes(path.read_bytes().replace(b"\\ufffd", b"\xff"))
+        self.handoff("Publish", "Invalid UTF-8")
+        self.assertFalse(self.calls.exists())
+        self.assertFalse(self.journal.exists())
+        self.assertFalse(path.exists())
+        self.assertEqual(self.git("rev-parse", "HEAD"), self.git("rev-parse", "origin/main"))
+        self.assertEqual(self.git("diff", "--cached", "--name-only"), "")
+
+    def test_unpaired_json_escapes_do_not_alias_a_real_path(self):
+        name = "other-\ufffd"
+        (self.checkout / name).write_bytes(b"selected\n")
+        path = self.workspace / ".symphony-publish.json"
+        for escape in (b"\\ud801", b"\\udc01"):
+            self.request(name)
+            path.write_bytes(path.read_bytes().replace(b"\\ufffd", escape))
+            self.handoff("Publish", "Unpaired surrogate")
+            self.assertFalse(self.calls.exists())
+            self.assertFalse(self.journal.exists())
+            self.handoff("Prepare")
+        self.request(name)
+        request = json.loads(path.read_bytes())
+        request["summary"] = "Valid \U0001f680 and literal \\ud801"
+        path.write_text(json.dumps(request))
+        self.handoff("Publish")
+        self.assertEqual(self.git("show", BRANCH + ":" + name, cwd=self.origin), "selected")
+
+    def test_malformed_journal_blocks_recovery_until_restored(self):
+        (self.checkout / "note").write_bytes(b"selected\n")
+        self.request("note")
+        self.env["CHANGE"] = "closed"
+        self.handoff("Publish", "no longer eligible")
+        del self.env["CHANGE"]
+        commit = self.git("rev-parse", "HEAD")
+        journal, calls = self.journal.read_bytes(), self.calls.read_bytes()
+        damaged = journal.replace(b"Summary", b"Summ\xed\xa0\x80ary")
+        self.assertNotEqual(damaged, journal)
+        self.journal.write_bytes(damaged)
+        self.handoff("Prepare", "Invalid UTF-8")
+        self.assertEqual(self.journal.read_bytes(), damaged)
+        self.assertEqual(self.calls.read_bytes(), calls)
+        self.assertFalse((self.metadata / "symphony-attempt").exists())
+        self.assertEqual(self.git("branch", "--list", BRANCH, cwd=self.origin), "")
+        self.journal.write_bytes(b"\xef\xbb\xbf" + journal)
+        self.handoff("Prepare")
+        self.assertEqual(self.git("rev-parse", BRANCH, cwd=self.origin), commit)
+        self.assertFalse(self.journal.exists())
+
     def test_attempt_token_requires_exact_characters(self):
         (self.checkout / "note").write_bytes(b"selected\n")
         self.request("note")

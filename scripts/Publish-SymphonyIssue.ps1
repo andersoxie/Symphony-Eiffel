@@ -79,6 +79,28 @@ function Invoke-IssueGitHub {
     ($output -join "`n").Trim()
 }
 
+function ConvertFrom-PublicationJson([string] $Json) {
+    # ConvertFrom-Json silently maps unpaired surrogate escapes to U+FFFD.
+    # Consume escaped backslashes and complete pairs before looking for a lone half.
+    $escapes = '\\(?:\\|uD[89AB][0-9A-F]{2}\\uD[C-F][0-9A-F]{2}|(?<lone>uD[89A-F][0-9A-F]{2}))'
+    foreach ($escape in [regex]::Matches($Json, $escapes, 'IgnoreCase')) {
+        if ($escape.Groups['lone'].Success) { throw 'Unpaired surrogate in publication JSON.' }
+    }
+    ConvertFrom-Json -InputObject $Json
+}
+
+function Read-PublicationJson([string] $Path) {
+    # Never substitute a replacement character for a filename or pending PR text.
+    $bytes = [IO.File]::ReadAllBytes($Path)
+    try {
+        $json = [Text.UTF8Encoding]::new($false, $true).GetString($bytes)
+    } catch [Text.DecoderFallbackException] {
+        throw 'Invalid UTF-8 in publication file.'
+    }
+    if ($json.Length -gt 0 -and $json[0] -eq [char]0xfeff) { $json = $json.Substring(1) }
+    ConvertFrom-PublicationJson $json
+}
+
 function Write-PublicationFile([string] $Path, [string] $Content) {
     # Do not truncate an existing link or expose a half-written retry journal.
     $temporary = Join-Path $metadata ([IO.Path]::GetRandomFileName())
@@ -143,9 +165,9 @@ function Assert-CurrentWorkflow {
 }
 
 function Assert-PublicationEligible {
-    $issue = Invoke-IssueGitHub issue view $number --repo $repo --json 'number,state,labels' | ConvertFrom-Json
+    $issue = ConvertFrom-PublicationJson (Invoke-IssueGitHub issue view $number --repo $repo --json 'number,state,labels')
     # Keep the array as an object property across PowerShell versions.
-    $routing = ConvertFrom-Json -InputObject ('{"required":' + $env:SYMPHONY_REQUIRED_LABELS + '}')
+    $routing = ConvertFrom-PublicationJson ('{"required":' + $env:SYMPHONY_REQUIRED_LABELS + '}')
     if ([string]$issue.number -cne $number -or $issue.state -isnot [string] -or $issue.state -cne 'OPEN' -or
         $issue.labels -isnot [array] -or $routing.required -isnot [array]) {
         throw 'The issue is no longer eligible for publication.'
@@ -193,7 +215,7 @@ function Publish-PendingCommit {
     if ((Get-Item -LiteralPath $pendingFile -Force).Attributes -band [IO.FileAttributes]::ReparsePoint) {
         throw 'Unexpected journal link.'
     }
-    $pending = Get-Content -LiteralPath $pendingFile -Raw -Encoding UTF8 | ConvertFrom-Json
+    $pending = Read-PublicationJson $pendingFile
     $commit = Invoke-CheckoutGit rev-parse HEAD
     if ($pending.branch -cne $branch) { throw 'The pending branch changed. Inspect it before publishing.' }
     $recorded = $pending.PSObject.Properties['commit']
@@ -303,7 +325,7 @@ if ((Get-Item -LiteralPath $requestFile -Force).Attributes -band [IO.FileAttribu
     throw 'Unexpected publication request link.'
 }
 try {
-    $request = Get-Content -LiteralPath $requestFile -Raw -Encoding UTF8 | ConvertFrom-Json
+    $request = Read-PublicationJson $requestFile
 } finally {
     [IO.File]::Delete($requestFile)
 }
