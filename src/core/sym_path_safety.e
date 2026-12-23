@@ -91,6 +91,9 @@ feature -- Workspace keys
 	workspace_paths_overlap (a_left, a_right: PATH): BOOLEAN
 			-- A reload may choose a second name for the same root. Resolve
 			-- only roots, never a link at the issue directory itself.
+		require
+			left_has_key: a_left.entry /= Void
+			right_has_key: a_right.entry /= Void
 		local
 			left, right: PATH
 		do
@@ -102,6 +105,8 @@ feature -- Workspace keys
 				right := resolved_root (a_right.parent).extended_path (right_key)
 				Result := is_within (left, right) or else is_within (right, left)
 			end
+		ensure
+			equal_paths_overlap: a_left.is_equal (a_right) implies Result
 		end
 
 	is_existing_workspace_directory (a_root, a_child: PATH): BOOLEAN
@@ -145,6 +150,7 @@ feature -- Workspace keys
 				Result := p
 			end
 		ensure
+			direct_child: attached Result as child implies child.parent.is_equal (a_root.canonical_path)
 			attached_path_is_contained:
 				attached Result as path implies is_within (a_root, path)
 			attached_path_is_not_root:
@@ -170,6 +176,10 @@ feature {NONE} -- Implementation
 
 	c_resolve_directory (a_path, a_buffer: POINTER; a_size: INTEGER): BOOLEAN
 			-- PATH.is_same_file_as does not open Windows directory handles.
+		require
+			path_present: a_path /= default_pointer
+			buffer_present: a_buffer /= default_pointer
+			room_for_terminator: a_size >= 2
 		external "C inline use <eif_eiffel.h>, <stdlib.h>, <string.h>"
 		alias "[
 			#ifdef EIF_WINDOWS

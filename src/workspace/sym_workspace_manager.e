@@ -71,6 +71,8 @@ feature -- Lifecycle
 		ensure
 			complete_result: (workspace /= Void) = (error = Void)
 			warning_cleared: warning = Void
+			correct_key: attached workspace as active implies active.workspace_key.same_string (safety.workspace_key (a_identifier))
+			under_dispatch_root: attached workspace as active implies active.path.parent.is_equal (a_config.workspace_root.canonical_path)
 		rescue
 			workspace := Void
 			set_error ("workspace_error", "Unexpected workspace creation failure")
@@ -222,6 +224,8 @@ feature -- Hooks
 			end
 		ensure
 			fatal_error_unchanged: error = old error
+			workspace_preserved: workspace = old workspace
+			warning_requires_hook: warning /= Void implies a_config.after_run_hook /= Void
 		end
 
 	remove_for_issue (a_identifier: READABLE_STRING_GENERAL; a_config: SYM_CONFIG)
@@ -311,6 +315,8 @@ feature {NONE} -- Errors
 	incomplete_marker (a_path: PATH): PATH
 		do
 			Result := a_path.extended ({SYM_WORKSPACE}.incomplete_marker_name)
+		ensure
+			inside_workspace: Result.parent.is_equal (a_path)
 		end
 
 	has_incomplete_marker (a_path: PATH): BOOLEAN
@@ -394,8 +400,13 @@ feature {NONE} -- Errors
 		end
 
 	set_error (a_code, a_message: READABLE_STRING_GENERAL)
+		require
+			code_present: not a_code.is_empty
 		do
 			if error = Void then create error.make (a_code, a_message) end
+		ensure
+			failure_recorded: error /= Void
+			preserve_first_failure: old error /= Void implies error = old error
 		end
 
 	shell: SYM_SHELL_RUNNER
@@ -405,5 +416,10 @@ feature {NONE} -- Errors
 	safety: SYM_PATH_SAFETY once create Result end
 
 	strings: SYM_STRINGS once create Result end
+
+invariant
+	warning_kind: attached warning as notice implies
+		notice.code.same_string ("workspace_hook_error") or else notice.code.same_string ("workspace_path_escape")
+	failure_distinct_from_warning: error /= Void implies error /= warning
 
 end

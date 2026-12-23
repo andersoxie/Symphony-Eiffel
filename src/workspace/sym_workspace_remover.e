@@ -9,6 +9,9 @@ feature {SYM_WORKSPACE_MANAGER} -- Cleanup
 	error: detachable SYM_ERROR
 
 	remove (a_workspace: PATH)
+		require
+			absolute_path: a_workspace.is_absolute
+			not_root: a_workspace.entry /= Void
 		local
 			directory: DIRECTORY
 		do
@@ -18,6 +21,9 @@ feature {SYM_WORKSPACE_MANAGER} -- Cleanup
 			if error = Void and then directory.exists then
 				create error.make ("workspace_remove_error", "Workspace still exists after cleanup: " + a_workspace.name)
 			end
+		ensure
+			cleanup_error: attached error as failure implies failure.code.same_string ("workspace_remove_error") or else
+				failure.code.same_string ("workspace_path_escape")
 		end
 
 feature {NONE} -- Postorder deletion
@@ -61,6 +67,9 @@ feature {NONE} -- Postorder deletion
 		end
 
 	remove_children (a_path: PATH; a_entry: SYM_WORKSPACE_ENTRY; is_workspace: BOOLEAN)
+		require
+			directory_opened: a_entry.is_directory
+			no_prior_failure: error = Void
 		local
 			names: ARRAYED_LIST [PATH]
 			marker_checked: BOOLEAN
@@ -93,8 +102,12 @@ feature {NONE} -- Postorder deletion
 		end
 
 	record_os_error (a_path: PATH; a_code: INTEGER)
+		require
+			os_failure: a_code /= 0
 		do
 			create error.make ("workspace_remove_error", "Could not remove " + a_path.name + " (OS error " + a_code.out + ")")
+		ensure
+			failure_recorded: attached error as failure and then failure.code.same_string ("workspace_remove_error")
 		end
 
 end
