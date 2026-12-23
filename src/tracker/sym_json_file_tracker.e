@@ -94,6 +94,8 @@ feature {NONE} -- Reading
 
 	read_snapshot: detachable STRING_8
 			-- A short read during a rewrite cannot safely indicate a missing issue.
+		require
+			source_set: not source_path.is_empty
 		local
 			f: RAW_FILE
 			size: INTEGER
@@ -116,6 +118,9 @@ feature {NONE} -- Reading
 		end
 
 	read_and_filter (a_states, a_ids: detachable LIST [STRING_32])
+		require
+			one_filter: (a_states /= Void) /= (a_ids /= Void)
+			fresh_read: last_error = Void and last_issues.is_empty
 		local
 			failed: BOOLEAN
 			v: detachable JSON_VALUE
@@ -239,5 +244,9 @@ feature {NONE} -- Reading
 	safety: SYM_PATH_SAFETY once create Result end
 
 	environment: EXECUTION_ENVIRONMENT once create Result end
+
+invariant
+	no_partial_snapshot: last_error /= Void implies last_issues.is_empty
+	snapshot_has_source: not last_issues.is_empty implies not source_path.is_empty
 
 end

@@ -41,6 +41,9 @@ feature {NONE} -- Initialization
 			create request_directory.make_empty
 			create last_issues.make (0)
 			create codec.make
+		ensure
+			unconfigured: not is_configured and completion_config = Void
+			idle: last_issues.is_empty and last_error = Void
 		end
 
 feature -- Access
@@ -124,7 +127,9 @@ feature -- Configuration
 				end
 			end
 		ensure then
-			configured_on_success: last_error = Void implies is_configured
+			configured_iff_success: (last_error = Void) = is_configured
+			current_opt_in_only: attached completion_config as selected implies
+				selected = a_config and then json.boolean (a_config.tracker_provider, "comment_on_completion", False)
 			no_stale_issues: last_issues.is_empty
 		end
 
@@ -195,6 +200,9 @@ feature {NONE} -- Requests and atomic snapshots
 
 	refreshed_issue (a_number: INTEGER_64): detachable SYM_ISSUE
 			-- Read the intended issue directly so pagination cannot delay the final check.
+		require
+			configured: is_configured
+			positive_issue_number: a_number > 0
 		do
 			runner.run_for_completion ("gh", request_arguments (a_number), request_directory, request_timeout_ms, Void, Void)
 			if runner.last_result.is_success and then not runner.last_output_truncated and then
@@ -208,6 +216,9 @@ feature {NONE} -- Requests and atomic snapshots
 	post_comment (a_number: INTEGER_64; a_text: STRING_32; a_context: SYM_LOG_CONTEXT;
 		a_workflow_is_current, a_revision_is_current: FUNCTION [BOOLEAN])
 			-- Keep the answer out of command lines and the agent's reusable checkout.
+		require
+			positive_issue_number: a_number > 0
+			answer_present: not a_text.is_empty
 		local
 			body: RAW_FILE
 			args: ARRAYED_LIST [READABLE_STRING_GENERAL]
@@ -268,6 +279,9 @@ feature {NONE} -- Requests and atomic snapshots
 		end
 
 	read_and_filter (a_states, a_ids: detachable LIST [STRING_32])
+		require
+			one_filter: (a_states /= Void) /= (a_ids /= Void)
+			fresh_read: last_error = Void and last_issues.is_empty
 		local
 			failed: BOOLEAN
 		do
@@ -299,6 +313,9 @@ feature {NONE} -- Requests and atomic snapshots
 
 	request_arguments (a_number: INTEGER_64): ARRAYED_LIST [READABLE_STRING_GENERAL]
 			-- A positive issue number selects one record. Zero requests the complete snapshot.
+		require
+			configured: is_configured
+			number_or_snapshot: a_number >= 0
 		do
 			create Result.make (13)
 			Result.extend ("api")
@@ -317,6 +334,9 @@ feature {NONE} -- Requests and atomic snapshots
 			Result.extend ("Accept: application/vnd.github+json")
 			Result.extend ("--header")
 			Result.extend ("X-GitHub-Api-Version: 2022-11-28")
+		ensure
+			paginate_only_snapshots: (a_number = 0) =
+				(across Result as arg some arg.item.as_string_32.same_string ("--paginate") end)
 		end
 
 	decode_snapshot (a_text: READABLE_STRING_8; a_states, a_ids: detachable LIST [STRING_32])
@@ -466,5 +486,10 @@ feature {NONE} -- Storage
 	strings: SYM_STRINGS once create Result end
 
 	safety: SYM_PATH_SAFETY once create Result end
+
+invariant
+	bounded_timeout: request_timeout_ms > 0 and request_timeout_ms <= {INTEGER}.max_value
+	completion_requires_configuration: completion_config /= Void implies is_configured
+	configured_destination: is_configured implies not repository.is_empty and not hostname.is_empty
 
 end

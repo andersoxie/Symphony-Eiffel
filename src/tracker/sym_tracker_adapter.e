@@ -54,6 +54,8 @@ feature -- Contract
 			-- Do both the dispatch configuration and this adapter allow reporting?
 		do
 			Result := False
+		ensure
+			configured_kind_only: Result implies a_config.tracker_kind.is_case_insensitive_equal (kind)
 		end
 
 	report_completion (a_config: SYM_CONFIG; a_issue: SYM_ISSUE; a_text: STRING_32;
