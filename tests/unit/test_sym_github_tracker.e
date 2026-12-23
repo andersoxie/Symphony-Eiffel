@@ -172,6 +172,11 @@ feature -- Completion comments
 			assert ("literal backslash and real replacement character preserved",
 				attached {JSON_OBJECT} json.parsed_tracker_value ("{%"label%":%"\\uD800|\uFFFD|\ud83d\ude80%"}") as valid_object and then
 				attached json.string (valid_object, "label") as label and then label.same_string ({STRING_32} "\uD800|%/65533/|%/128640/"))
+			across <<"{%"label", "{%"label%":%"ready", "[%"value\", "[%"value\%"", "[%"value\\", "[%"\u1234">> as incomplete loop
+				assert ("truncated strings rejected before SDK decoding", json.parsed_value (incomplete.item) = Void)
+			end
+			assert ("closing quotes distinguished from escaped quotes and backslashes",
+				json.parsed_value ("[%"\%"%",%"\\%",%"\\\%"%"]") /= Void)
 			across <<"%/194/%/128/", "%/223/%/191/", "%/224/%/160/%/128/", "%/237/%/159/%/191/",
 				"%/238/%/128/%/128/", "%/240/%/144/%/128/%/128/", "%/244/%/143/%/191/%/191/">> as valid loop
 				assert ("valid scalar boundary accepted", json.parsed_value ("[%"" + valid.item + "%"]") /= Void)

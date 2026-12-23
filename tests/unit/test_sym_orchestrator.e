@@ -69,7 +69,7 @@ feature -- Publication lifecycle
 			service.process_worker_exits (True)
 			assert ("continuation scheduled", service.is_ready and service.retrying_count = 1)
 			entry := "[{%"id%":%"37%",%"identifier%":%"ISSUE-37%",%"title%":%"Test%",%"dispatchable%":true,%"state%":%""
-			across <<"", entry + "closed%"}", "{}">> as invalid loop
+			across <<"", entry + "clo", entry + "closed%"}", "{}">> as invalid loop
 				data.open_write
 				data.put_string (invalid.item)
 				data.close

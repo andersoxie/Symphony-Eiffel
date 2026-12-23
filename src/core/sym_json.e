@@ -228,21 +228,29 @@ feature {NONE} -- Wire encoding
 		end
 
 	is_valid_wire_text (a_text: READABLE_STRING_8): BOOLEAN
-			-- Reject invalid bytes before JSON_STRING can reinterpret a field.
+			-- The SDK's string reader treats EOF like an embedded NUL. For an
+			-- unterminated string it can continue appending until out of memory
+			-- when assertions are off. Check boundaries before handing it bytes.
 		local
 			i: INTEGER
+			c: CHARACTER_8
+			quoted, escaped: BOOLEAN
 		do
 			Result := {SYM_STRINGS}.is_valid_utf_8 (a_text)
 			from i := 1 until i > a_text.count or else not Result loop
-				if a_text.code (i) < 0x20 then
-						-- Only TAB, LF and CR can occur as raw JSON whitespace.
-						-- The parser rejects them inside strings, except after a
-						-- backslash where it accepts a nonstandard escape.
-					Result := (a_text [i] = '%T' or a_text [i] = '%N' or a_text [i] = '%R') and then
-						(i = 1 or else a_text [i - 1] /= '\')
+				c := a_text [i]
+				if c.code < 0x20 then
+					Result := not quoted and then (c = '%T' or c = '%N' or c = '%R')
+				elseif escaped then
+					escaped := False
+				elseif c = '"' then
+					quoted := not quoted
+				elseif c = '\' and then quoted then
+					escaped := True
 				end
 				i := i + 1
 			end
+			Result := Result and then not quoted
 		end
 
 feature {NONE} -- Contract support
