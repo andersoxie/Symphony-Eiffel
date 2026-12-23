@@ -705,6 +705,9 @@ operator or an unimplemented tool.
   duplicate IDs, duplicate identifiers, identifiers that differ only by case on Windows or macOS,
   and workspace-key collisions (also compared case-insensitively on those hosts). Windows-ambiguous
   keys such as trailing-dot and reserved device names receive a stable hash suffix.
+  If a device name still precedes the first dot after hashing, Windows also prefixes the key
+  with an underscore. For example, the workspace for `CON.txt` uses `_CON.txt-<hash>`.
+  Existing usable keys and Unix names are unchanged.
   Creation, reuse, hook execution, Codex launch, cleanup, and recursive deletion require the issue
   path to be a real, non-link directory directly below the configured root. Symbolic-link and
   reparse-link workspaces are rejected. Paths are rechecked after `after_create` and

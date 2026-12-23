@@ -38,10 +38,16 @@ feature -- Workspace keys
 			if changed then
 				Result.extend ('-')
 				Result.append_string_general (hash.sha_256_64 (a_identifier))
+					-- A suffix fixes CON, but CON.txt-<hash> still has a
+					-- reserved stem. Keep every already usable key stable.
+				if {PLATFORM}.is_windows and then is_windows_ambiguous_name (Result) then
+					Result.prepend_character ('_')
+				end
 			end
 		ensure
 			not_empty: not Result.is_empty
 			allowed: is_safe_key (Result)
+			windows_unambiguous: {PLATFORM}.is_windows implies not is_windows_ambiguous_name (Result)
 			unchanged_when_already_portable:
 				(is_safe_key (a_identifier) and then
 					(not {PLATFORM}.is_windows or else not is_windows_ambiguous_name (a_identifier))) implies

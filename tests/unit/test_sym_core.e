@@ -20,7 +20,8 @@ feature -- Hash/path tests
 	test_workspace_key_collision_resistance
 		local
 			p: SYM_PATH_SAFETY
-			first, second, dot_key: STRING_32
+			first, second, dot_key, expected: STRING_32
+			hash: SYM_HASH
 		do
 			create p
 			assert ("safe unchanged", p.workspace_key ("EIFFEL-42").same_string ("EIFFEL-42"))
@@ -31,10 +32,22 @@ feature -- Hash/path tests
 			assert ("safe", p.is_safe_key (first) and p.is_safe_key (second))
 			dot_key := p.workspace_key ("..")
 			assert ("parent component disambiguated", not dot_key.same_string ("..") and p.is_safe_key (dot_key))
-			if {PLATFORM}.is_windows then
-				assert ("trailing dot disambiguated", not p.workspace_key ("EIFFEL-42.").same_string ("EIFFEL-42."))
-				assert ("device name disambiguated", not p.workspace_key ("CON.txt").same_string ("CON.txt"))
+			create hash
+			across <<"CON.txt", "NUL.suffix", "Com1..", "lPt9.file", "aux.data", "PRN.">> as name loop
+				expected := name.item.to_string_32
+				if {PLATFORM}.is_windows then
+					expected := "_" + expected + "-" + hash.sha_256_64 (name.item).to_string_32
+				end
+				assert ("device stem with extension", p.workspace_key (name.item).same_string (expected))
 			end
+			across <<"CON", "EIFFEL-42.">> as name loop
+				expected := name.item.to_string_32
+				if {PLATFORM}.is_windows then
+					expected := expected + "-" + hash.sha_256_64 (name.item).to_string_32
+				end
+				assert ("existing keys unchanged", p.workspace_key (name.item).same_string (expected))
+			end
+			assert ("ordinary stem unchanged", p.workspace_key ("COM10.txt").same_string ("COM10.txt"))
 		end
 
 feature -- App-server messages
