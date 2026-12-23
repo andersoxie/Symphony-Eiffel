@@ -7,7 +7,7 @@ class
 inherit
 	SYM_ORCHESTRATOR
 		export
-			{TEST_SYM_ORCHESTRATOR} reload_workflow, process_worker_exits, process_due_retries, poll_and_dispatch
+			{TEST_SYM_ORCHESTRATOR} reload_workflow, process_worker_exits, process_due_retries, poll_and_dispatch, reconcile_running
 		redefine
 			startup_terminal_cleanup, launched_worker, schedule_retry
 		end
@@ -16,6 +16,26 @@ create
 	make
 
 feature -- Fixture
+
+	hold_worker (a_issue: SYM_ISSUE): SYM_TEST_EXIT_WORKER
+			-- Keep the worker alive across two distinct tracker reads.
+		do
+			check configured: attached effective_workflow as workflow and then
+				attached effective_config as config and then attached tracker as gateway
+			then
+				create Result.make (a_issue, Void, workflow, config, gateway, logger)
+				Result.hold_through_reconciliation (False)
+				Result.set_scheduler_checks (agent is_stop_requested, agent record_exit (a_issue.id))
+				Result.launch
+				running.force (create {SYM_RUNNING_ENTRY}.make (a_issue, Result, 0, config), a_issue.id)
+				claimed.force (True, a_issue.id)
+			end
+		end
+
+	retry_requested (a_id: STRING_32): BOOLEAN
+		do
+			Result := attached running.item (a_id) as entry and then entry.forced_retry
+		end
 
 	finish_worker (a_issue: SYM_ISSUE)
 			-- Complete before reload but let the scheduler reap this worker after it.

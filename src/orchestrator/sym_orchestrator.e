@@ -602,6 +602,12 @@ feature {NONE} -- Reconciliation
 								entry.worker.cancel
 							elseif config.is_active_state (issue_cursor.item.state) and then policy.is_routable (issue_cursor.item, config) then
 								entry.set_issue (issue_cursor.item)
+								if not entry.workspace_identifier.same_string (issue_cursor.item.identifier) then
+										-- A later refresh may see the name restored. Never let
+										-- that revive a result from the reassigned workspace.
+									entry.mark_forced_stop ("issue identifier changed", True, False)
+									entry.worker.cancel
+								end
 							else
 								entry.set_issue (issue_cursor.item)
 								entry.mark_forced_stop ("issue is no longer active and routable", False, False)

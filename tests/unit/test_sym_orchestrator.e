@@ -109,8 +109,9 @@ feature -- Publication lifecycle
 			shell: SYM_SHELL_RUNNER
 			service: SYM_TEST_STOP_SERVICE
 			first, second: SYM_ISSUE
+			held: SYM_TEST_EXIT_WORKER
 			a_x, a_y, b_x, prefix: STRING_8
-			preserved: BOOLEAN
+			preserved, rename_cancelled: BOOLEAN
 		do
 			create file.make_open_temporary
 			create data.make_open_temporary
@@ -146,7 +147,8 @@ feature -- Publication lifecycle
 			data.close
 			create service.make (create {SYM_WORKFLOW_STORE}.make (file.path), create {SYM_LOGGER}.make_stdout)
 			service.allow_launch
-			service.finish_worker (first)
+			held := service.hold_worker (first)
+			service.reconcile_running (True)
 			service.poll_and_dispatch (True)
 			assert ("X reserved until A reaped", not service.attempted_launch)
 			file.open_write
@@ -155,7 +157,18 @@ feature -- Publication lifecycle
 			service.reload_workflow
 			service.poll_and_dispatch (True)
 			assert ("X remains reserved through root alias", service.is_ready and not service.attempted_launch)
+				-- Reverting the identifier cannot make a late success publishable.
+			data.open_write
+			data.put_string ("[" + a_x + "]")
+			data.close
+			service.reconcile_running (True)
+			held.release_worker
+			held.join
+			rename_cancelled := held.cancellation_sent and service.retry_requested ("A")
 			service.process_worker_exits (True)
+			data.open_write
+			data.put_string ("[" + a_y + "," + b_x + "]")
+			data.close
 			service.poll_and_dispatch (True)
 			assert ("B takes over idle X", service.running_count = 1 and service.retrying_count = 1)
 			data.open_write
@@ -200,6 +213,7 @@ feature -- Publication lifecycle
 			base.delete
 			file.delete
 			data.delete
+			assert ("rename cancelled and retained retry after revert", rename_cancelled)
 			assert ("cleanup entitlement never returned to A", preserved and service.claims_released)
 		end
 
