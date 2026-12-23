@@ -427,116 +427,140 @@ function Publish-PendingCommit([string] $ExpectedJournal) {
     Write-Output $url
 }
 
-if ($Stage -eq 'Prepare' -or $env:SYMPHONY_RUN_SUCCEEDED -cne '1') {
-    # after_run also fires after cancellation, failed turns and failed tracker refreshes.
-    # A worker may have written its request before the failure became visible.
+function Invoke-PublicationStage {
+    if ($Stage -eq 'Prepare' -or $env:SYMPHONY_RUN_SUCCEEDED -cne '1') {
+        # after_run also fires after cancellation, failed turns and failed tracker refreshes.
+        # A worker may have written its request before the failure became visible.
+        [IO.File]::Delete($attemptFile)
+        [IO.File]::Delete($requestFile)
+        if ($Stage -eq 'Publish') { return }
+    }
+    Assert-PublicationOrigin
+    $current = Invoke-CheckoutGit branch --show-current
+    if ($current -cmatch "^codex/issue-$number(-[a-zA-Z0-9._-]+)?$") {
+        $branch = $current
+    } elseif ($Stage -eq 'Prepare' -and $current -eq 'main') {
+        if (Invoke-CheckoutGit branch --list $branch) {
+            Invoke-CheckoutGit switch $branch
+        } elseif (Invoke-CheckoutGit branch --remotes --list "origin/$branch") {
+            Invoke-CheckoutGit switch --track "origin/$branch"
+        } else {
+            Invoke-CheckoutGit switch -c $branch
+        }
+    } else {
+        throw 'Expected the issue branch.'
+    }
+    Invoke-CheckoutGit status --short
+    if ($Stage -eq 'Prepare') {
+        if (Test-Path -LiteralPath $pendingFile) {
+            Publish-PendingCommit
+        } else {
+            # Recovery may have stopped between deleting the two files.
+            [IO.File]::Delete($guardFile)
+        }
+        $attempt = [guid]::NewGuid().ToString('N') + "-$branch-" + (Invoke-CheckoutGit rev-parse HEAD)
+        Write-PublicationFile $attemptFile $attempt
+        return
+    }
+
+    # Consume the handoff once. A failed push or PR creation resumes from the journal.
+    if (-not (Test-Path -LiteralPath $attemptFile)) { return }
+    $attempt = [IO.File]::ReadAllText($attemptFile)
     [IO.File]::Delete($attemptFile)
-    [IO.File]::Delete($requestFile)
-    if ($Stage -eq 'Publish') { return }
-}
-Assert-PublicationOrigin
-$current = Invoke-CheckoutGit branch --show-current
-if ($current -cmatch "^codex/issue-$number(-[a-zA-Z0-9._-]+)?$") {
-    $branch = $current
-} elseif ($Stage -eq 'Prepare' -and $current -eq 'main') {
-    if (Invoke-CheckoutGit branch --list $branch) {
-        Invoke-CheckoutGit switch $branch
-    } elseif (Invoke-CheckoutGit branch --remotes --list "origin/$branch") {
-        Invoke-CheckoutGit switch --track "origin/$branch"
-    } else {
-        Invoke-CheckoutGit switch -c $branch
+    if (-not (Test-Path -LiteralPath $requestFile)) { return }
+    if ((Get-Item -LiteralPath $requestFile -Force).Attributes -band [IO.FileAttributes]::ReparsePoint) {
+        throw 'Unexpected publication request link.'
     }
-} else {
-    throw 'Expected the issue branch.'
-}
-Invoke-CheckoutGit status --short
-if ($Stage -eq 'Prepare') {
-    if (Test-Path -LiteralPath $pendingFile) {
-        Publish-PendingCommit
-    } else {
-        # Recovery may have stopped between deleting the two files.
-        [IO.File]::Delete($guardFile)
+    try {
+        $request = ConvertFrom-PublicationJson (Read-PublicationText $requestFile)
+    } finally {
+        [IO.File]::Delete($requestFile)
     }
-    $attempt = [guid]::NewGuid().ToString('N') + "-$branch-" + (Invoke-CheckoutGit rev-parse HEAD)
-    Write-PublicationFile $attemptFile $attempt
-    return
+    $parent = Invoke-CheckoutGit rev-parse HEAD
+    # Attempt IDs are opaque. Linguistic comparison ignores some Unicode characters.
+    if ($request.attempt -isnot [string] -or
+        -not $attempt.Equals($request.attempt, [StringComparison]::Ordinal) -or
+        -not $attempt.EndsWith("-$branch-$parent", [StringComparison]::Ordinal)) {
+        throw 'Stale publication request.'
+    }
+    foreach ($value in $request.title, $request.summary, $request.tests) {
+        if ($value -isnot [string] -or [string]::IsNullOrWhiteSpace($value)) { throw 'Missing publication details.' }
+    }
+    Assert-PublicationTitle $request.title
+    if ($request.files -isnot [array]) { throw 'Expected a list of files.' }
+    $paths = @($request.files)
+    if ($paths.Count -eq 0) { return }
+    foreach ($path in $paths) {
+        if ($path -isnot [string] -or $path -match '[:\\\x00-\x1f"]|(^|/)(\.{1,2}|\.git|)(/|$)' -or
+            (Test-Path -LiteralPath (Join-Path $checkout $path) -PathType Container)) {
+            throw 'Expected explicit repository-relative file paths.'
+        }
+        # A missing directory would otherwise stage every deletion below it.
+        if (-not (Test-Path -LiteralPath (Join-Path $checkout $path)) -and
+            (Invoke-CheckoutGit cat-file -t "HEAD:$path") -ne 'blob') {
+            throw 'A deletion must name one tracked file.'
+        }
+    }
+    $originalTree = Invoke-CheckoutGit rev-parse 'HEAD^{tree}'
+    if ((Invoke-CheckoutGit write-tree) -ne $originalTree) { throw 'Review pre-existing staged changes first.' }
+    $base = 'origin/main'
+    if (Invoke-CheckoutGit branch --remotes --list "origin/$branch") { $base = "origin/$branch" }
+    if ((Invoke-CheckoutGit rev-parse $base) -ne $parent) { throw 'Review local-only commits before publishing.' }
+    $tree = Get-PublicationTree
+    if ($tree -eq $originalTree) { return }
+    $pending = @{
+        parent = $parent
+        branch = $branch
+        tree = $tree
+        files = $paths
+        title = $request.title
+        body = "Closes #$number.`n`n$($request.summary)`n`n## Verification`n`n$($request.tests)`n"
+    }
+    Assert-PublicationPaths $pending
+    Assert-CurrentWorkflow
+    # Filters can run for the duration of candidate construction. Verify both
+    # the symbolic branch and the expected parent before touching the real index.
+    Assert-PublicationCheckout $branch $parent
+    $journal = $pending | ConvertTo-Json
+    Write-PublicationFile $pendingFile $journal -CreateOnly
+    # Establish the guard before staging or running any commit hooks.
+    Write-PublicationFile $guardFile (Get-HandoffDigest $pending) -CreateOnly
+    try {
+        # Updating the real index is conditional on the old entries still matching.
+        # A concurrent staging change must not be overwritten by this handoff.
+        Invoke-CheckoutGit read-tree -i -m $originalTree $tree
+        if ((Invoke-CheckoutGit write-tree) -ne $tree) { throw 'The index changed during publication.' }
+        Assert-PublicationCheckout $branch $parent
+        Assert-PendingJournal $journal
+        Invoke-CheckoutGit commit -m "$($pending.title) (#$number)"
+    } catch {
+        if ((Invoke-CheckoutGit branch --show-current) -ceq $branch -and
+            (Invoke-CheckoutGit rev-parse HEAD) -ceq $parent) {
+            Clear-UncommittedPublication $pending $journal
+        }
+        throw
+    }
+    Publish-PendingCommit -ExpectedJournal $journal
 }
 
-# Consume the handoff once. A failed push or PR creation resumes from the journal.
-if (-not (Test-Path -LiteralPath $attemptFile)) { return }
-$attempt = [IO.File]::ReadAllText($attemptFile)
-[IO.File]::Delete($attemptFile)
-if (-not (Test-Path -LiteralPath $requestFile)) { return }
-if ((Get-Item -LiteralPath $requestFile -Force).Attributes -band [IO.FileAttributes]::ReparsePoint) {
-    throw 'Unexpected publication request link.'
+# The scheduler owns a workspace in one process. A separate runner or a
+# manual retry must not consume its handoff while GitHub is still responding.
+# Ownership follows the open handle, so a failed process leaves no stale lock.
+$lockPath = Join-Path $metadata 'symphony-publication.lock'
+if ((Test-Path -LiteralPath $lockPath) -and
+    ((Get-Item -LiteralPath $lockPath -Force).Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+    throw 'Unexpected publication lock link.'
 }
 try {
-    $request = ConvertFrom-PublicationJson (Read-PublicationText $requestFile)
-} finally {
-    [IO.File]::Delete($requestFile)
-}
-$parent = Invoke-CheckoutGit rev-parse HEAD
-# Attempt IDs are opaque. Linguistic comparison ignores some Unicode characters.
-if ($request.attempt -isnot [string] -or
-    -not $attempt.Equals($request.attempt, [StringComparison]::Ordinal) -or
-    -not $attempt.EndsWith("-$branch-$parent", [StringComparison]::Ordinal)) {
-    throw 'Stale publication request.'
-}
-foreach ($value in $request.title, $request.summary, $request.tests) {
-    if ($value -isnot [string] -or [string]::IsNullOrWhiteSpace($value)) { throw 'Missing publication details.' }
-}
-Assert-PublicationTitle $request.title
-if ($request.files -isnot [array]) { throw 'Expected a list of files.' }
-$paths = @($request.files)
-if ($paths.Count -eq 0) { return }
-foreach ($path in $paths) {
-    if ($path -isnot [string] -or $path -match '[:\\\x00-\x1f"]|(^|/)(\.{1,2}|\.git|)(/|$)' -or
-        (Test-Path -LiteralPath (Join-Path $checkout $path) -PathType Container)) {
-        throw 'Expected explicit repository-relative file paths.'
-    }
-    # A missing directory would otherwise stage every deletion below it.
-    if (-not (Test-Path -LiteralPath (Join-Path $checkout $path)) -and
-        (Invoke-CheckoutGit cat-file -t "HEAD:$path") -ne 'blob') {
-        throw 'A deletion must name one tracked file.'
-    }
-}
-$originalTree = Invoke-CheckoutGit rev-parse 'HEAD^{tree}'
-if ((Invoke-CheckoutGit write-tree) -ne $originalTree) { throw 'Review pre-existing staged changes first.' }
-$base = 'origin/main'
-if (Invoke-CheckoutGit branch --remotes --list "origin/$branch") { $base = "origin/$branch" }
-if ((Invoke-CheckoutGit rev-parse $base) -ne $parent) { throw 'Review local-only commits before publishing.' }
-$tree = Get-PublicationTree
-if ($tree -eq $originalTree) { return }
-$pending = @{
-    parent = $parent
-    branch = $branch
-    tree = $tree
-    files = $paths
-    title = $request.title
-    body = "Closes #$number.`n`n$($request.summary)`n`n## Verification`n`n$($request.tests)`n"
-}
-Assert-PublicationPaths $pending
-Assert-CurrentWorkflow
-# Filters can run for the duration of candidate construction. Verify both
-# the symbolic branch and the expected parent before touching the real index.
-Assert-PublicationCheckout $branch $parent
-$journal = $pending | ConvertTo-Json
-Write-PublicationFile $pendingFile $journal -CreateOnly
-# Establish the guard before staging or running any commit hooks.
-Write-PublicationFile $guardFile (Get-HandoffDigest $pending) -CreateOnly
-try {
-    # Updating the real index is conditional on the old entries still matching.
-    # A concurrent staging change must not be overwritten by this handoff.
-    Invoke-CheckoutGit read-tree -i -m $originalTree $tree
-    if ((Invoke-CheckoutGit write-tree) -ne $tree) { throw 'The index changed during publication.' }
-    Assert-PublicationCheckout $branch $parent
-    Assert-PendingJournal $journal
-    Invoke-CheckoutGit commit -m "$($pending.title) (#$number)"
-} catch {
-    if ((Invoke-CheckoutGit branch --show-current) -ceq $branch -and
-        (Invoke-CheckoutGit rev-parse HEAD) -ceq $parent) {
-        Clear-UncommittedPublication $pending $journal
+    $lease = [IO.File]::Open($lockPath, [IO.FileMode]::OpenOrCreate, [IO.FileAccess]::ReadWrite, [IO.FileShare]::None)
+} catch [IO.IOException] {
+    if (($_.Exception.GetBaseException().HResult -band 0xffff) -in 32, 33) {
+        throw 'Publication already in progress. Retry when the other hook exits.'
     }
     throw
 }
-Publish-PendingCommit -ExpectedJournal $journal
+try {
+    Invoke-PublicationStage
+} finally {
+    $lease.Dispose()
+}

@@ -262,6 +262,10 @@ $workspace = "$env:TEMP\symphony_workspaces\github.com_andersoxie_symphony-eiffe
 Get-Content -Path "$workspace\repository\.git\symphony-pr-url"
 ```
 
+Each publication hook holds an exclusive handle on `repository\.git\symphony-publication.lock`
+while it runs. If another hook is active in that checkout, wait for it to finish before
+retrying. The empty file remains in place. Windows releases the handle on process exit.
+
 If a push or PR creation fails, inspect `repository\.git\symphony-pending.json` and the
 checkout before retrying. Keep the adjacent `symphony-pending.guard` file with the journal.
 It lets a later run detect changes to the selected paths, branch, parent, tree, title or body.

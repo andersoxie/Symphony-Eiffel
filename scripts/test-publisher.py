@@ -24,6 +24,10 @@ function gh {
     Add-Content -LiteralPath calls -Value $operation -Encoding Ascii
     switch ($operation) {
         'pr list' {
+            if ($env:CHANGE -eq 'interrupt') {
+                [Console]::Error.WriteLine('Simulated publisher exit')
+                [Environment]::Exit(19)
+            }
             if ($env:CHANGE -eq 'amend-during-read') {
                 $null = git -C repository commit --amend -m "Concurrent update"
                 $env:CHANGE = ''
@@ -59,6 +63,10 @@ function gh {
             }
         }
         'pr create' {
+            if ($env:CHANGE -eq 'pause-create' -and -not (Test-Path -LiteralPath 'creating')) {
+                Set-Content -LiteralPath creating -Value 1
+                while (-not (Test-Path -LiteralPath 'release')) { Start-Sleep -Milliseconds 25 }
+            }
             if ($env:CHANGE -eq 'replace-journal') {
                 $journal = 'repository/.git/symphony-pending.json'
                 Copy-Item -LiteralPath $journal -Destination snapshot
@@ -691,6 +699,51 @@ class PublisherTest(unittest.TestCase):
         self.assertEqual(self.calls.read_text().splitlines().count("pr create"), 1)
         self.assertFalse(self.journal.exists())
         self.assertFalse(self.guard.exists())
+
+    def test_process_exit_releases_the_checkout_for_recovery(self):
+        (self.checkout / "note").write_bytes(b"selected\n")
+        self.request("note")
+        self.env["CHANGE"] = "interrupt"
+        self.handoff("Publish", "Simulated publisher exit")
+        commit = self.git("rev-parse", "HEAD")
+        self.assertEqual(json.loads(self.journal.read_bytes())["commit"], commit)
+        self.assertTrue(self.guard.exists())
+        self.assertEqual(self.git("branch", "--list", BRANCH, cwd=self.origin), "")
+        del self.env["CHANGE"]
+        self.handoff("Prepare")
+        self.assertEqual(self.git("rev-parse", BRANCH, cwd=self.origin), commit)
+        self.assertEqual(self.calls.read_text().splitlines().count("pr create"), 1)
+        self.assertFalse(self.journal.exists())
+        self.assertFalse(self.guard.exists())
+
+    def test_prepare_cannot_replay_an_inflight_pr_creation(self):
+        (self.checkout / "note").write_bytes(b"selected\n")
+        self.request("note")
+        self.env["CHANGE"] = "pause-create"
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            publishing = pool.submit(self.handoff, "Publish")
+            try:
+                deadline = time.monotonic() + 15
+                while not (self.workspace / "creating").exists():
+                    if publishing.done():
+                        publishing.result()
+                        self.fail("Publisher did not reach PR creation")
+                    self.assertLess(time.monotonic(), deadline)
+                    time.sleep(0.02)
+                journal, guard = self.journal.read_bytes(), self.guard.read_bytes()
+                self.handoff("Prepare", "Publication already in progress")
+                self.assertEqual(self.journal.read_bytes(), journal)
+                self.assertEqual(self.guard.read_bytes(), guard)
+                self.assertFalse((self.metadata / "symphony-attempt").exists())
+            finally:
+                (self.workspace / "release").touch()
+            publishing.result()
+        self.assertEqual(self.calls.read_text().splitlines().count("pr create"), 1)
+        self.assertFalse(self.journal.exists())
+        self.assertFalse(self.guard.exists())
+        # The next attempt can acquire the same checkout immediately.
+        self.handoff("Prepare")
+        self.assertTrue((self.metadata / "symphony-attempt").exists())
 
     def test_journal_replacement_during_pr_creation_is_not_consumed(self):
         (self.checkout / "note").write_bytes(b"selected\n")
