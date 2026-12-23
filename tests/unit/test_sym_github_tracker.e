@@ -227,6 +227,14 @@ feature -- Completion comments
 			malformed := source.representation
 			malformed.replace_substring_all ("ready", "ready%/255/")
 			runner.enqueue_success (malformed)
+				-- Floating-point conversion can round a fractional ID or number
+				-- into exactly the dispatched integer. Neither authorizes a post.
+			malformed := source.representation
+			malformed.replace_substring_all ("101", "101.00000000000000000001")
+			runner.enqueue_success (malformed)
+			malformed := source.representation
+			malformed.replace_substring_all ("42", "42.00000000000000000001")
+			runner.enqueue_success (malformed)
 			runner.enqueue_success ("{}")
 			runner.enqueue_success ("{%"pull_request%":{}}")
 			runner.enqueue_truncated_success (source.representation)

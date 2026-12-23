@@ -124,7 +124,9 @@ feature -- Typed access
 		local
 			s: STRING_8
 		do
-			if attached {JSON_NUMBER} a_object.item (a_key) as v then
+				-- REAL_64.out can round a fractional wire value to integer text.
+				-- Never let such a value impersonate an issue or request ID.
+			if attached {JSON_NUMBER} a_object.item (a_key) as v and then (v.is_integer or v.is_natural) then
 				s := v.item
 				if s.is_integer_64 then
 					create Result
@@ -135,6 +137,7 @@ feature -- Typed access
 			attached_result_matches_source:
 				attached Result as value implies
 					attached {JSON_NUMBER} a_object.item (a_key) as number and then
+					(number.is_integer or number.is_natural) and then
 					number.item.is_integer_64 and then value.item = number.item.to_integer_64
 		end
 
