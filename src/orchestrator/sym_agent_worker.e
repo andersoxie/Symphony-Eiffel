@@ -38,7 +38,7 @@ feature {NONE} -- Initialization
 			create session_id.make_empty
 			create last_event.make_empty
 			started_at_ms := clock.monotonic_milliseconds
-			last_activity_ms := started_at_ms
+			create stall_timer.make (a_config.stall_timeout_ms)
 		ensure
 			issue_set: issue = a_issue
 			attempt_copied:
@@ -49,7 +49,7 @@ feature {NONE} -- Initialization
 			config_set: config = a_config
 			tracker_set: tracker = a_tracker
 			logger_set: logger = a_logger
-			clock_initialized: started_at_ms >= 0 and last_activity_ms = started_at_ms
+			clock_initialized: started_at_ms >= 0
 			empty_session: session_id.is_empty
 		end
 
@@ -57,24 +57,12 @@ feature -- Status snapshots
 
 	started_at_ms: INTEGER_64
 
-	last_activity_milliseconds: INTEGER_64
-		local
-			locked, retried: BOOLEAN
+	stall_detected: BOOLEAN
+			-- Inspect only after joining this attempt.
+		require
+			worker_finished: terminated
 		do
-			if not retried then
-				state_lock.lock
-				locked := True
-				Result := last_activity_ms
-				state_lock.unlock
-				locked := False
-			end
-		ensure
-			non_negative: Result >= 0
-		rescue
-			if locked then state_lock.unlock end
-			logger.error_last_exception ("worker_read_last_activity_failed")
-			retried := True
-			retry
+			Result := stall_timer.detected
 		end
 
 	current_session_id: STRING_32
@@ -87,11 +75,10 @@ feature -- Status snapshots
 				state_lock.lock
 				locked := True
 				Result := session_id.twin
+				check snapshot_not_aliased: Result /= session_id end
 				state_lock.unlock
 				locked := False
 			end
-		ensure
-			snapshot_not_aliased: Result /= session_id
 		rescue
 			if locked then state_lock.unlock end
 			logger.error_last_exception ("worker_read_session_id_failed")
@@ -129,11 +116,10 @@ feature -- Status snapshots
 				state_lock.lock
 				locked := True
 				Result := last_event.twin
+				check snapshot_not_aliased: Result /= last_event end
 				state_lock.unlock
 				locked := False
 			end
-		ensure
-			snapshot_not_aliased: Result /= last_event
 		rescue
 			if locked then state_lock.unlock end
 			logger.error_last_exception ("worker_read_last_event_failed")
@@ -202,45 +188,20 @@ feature -- Status snapshots
 		end
 
 	current_rate_limits: detachable JSON_OBJECT
-			-- Most recent rate-limit payload observed by this worker.
-		local
-			locked, retried: BOOLEAN
+			-- Independent copy of the most recent rate-limit payload.
 		do
-			if not retried then
-				state_lock.lock
-				locked := True
-				Result := rate_limit_value
-				state_lock.unlock
-				locked := False
+			if attached rate_limit_snapshot as snapshot and then
+				attached {JSON_OBJECT} json.cloned (snapshot.limits) as limits
+			then
+				Result := limits
 			end
-		ensure
-			attached_snapshot_is_json_object:
-				attached Result as value implies not value.representation.is_empty
-		rescue
-			if locked then state_lock.unlock end
-			logger.error_last_exception ("worker_read_rate_limits_failed")
-			retried := True
-			retry
 		end
 
 	rate_limit_update_milliseconds: INTEGER_64
-		local
-			locked, retried: BOOLEAN
 		do
-			if not retried then
-				state_lock.lock
-				locked := True
-				Result := rate_limit_update_ms
-				state_lock.unlock
-				locked := False
-			end
+			if attached rate_limit_snapshot as snapshot then Result := snapshot.received_ms end
 		ensure
 			non_negative: Result >= 0
-		rescue
-			if locked then state_lock.unlock end
-			logger.error_last_exception ("worker_read_rate_limit_update_time_failed")
-			retried := True
-			retry
 		end
 
 	outcome_snapshot: detachable SYM_WORKER_OUTCOME
@@ -264,7 +225,54 @@ feature -- Status snapshots
 			retry
 		end
 
+feature {SYM_ORCHESTRATOR} -- Telemetry
+
+	rate_limit_snapshot: detachable TUPLE [received_ms, sequence: INTEGER_64; limits: JSON_OBJECT]
+			-- Borrow one immutable snapshot. The observer replaces it as a unit.
+		local
+			locked, retried: BOOLEAN
+		do
+			if not retried then
+				state_lock.lock
+				locked := True
+				Result := rate_limit_value
+				state_lock.unlock
+				locked := False
+			end
+		ensure
+			ordered_snapshot: attached Result as update implies update.received_ms >= 0 and update.sequence > 0
+		rescue
+			if locked then state_lock.unlock end
+			logger.error_last_exception ("worker_read_rate_limits_failed")
+			retried := True
+			retry
+		end
+
 feature -- Control
+
+	set_scheduler_checks (a_stop_check, a_finish: FUNCTION [BOOLEAN])
+			-- The stop query can run many times. The final callback records this
+			-- attempt exactly once and returns whether shutdown preceded it.
+		require
+			before_launch: is_launchable
+		do
+			stop_check := a_stop_check
+			finish_check := a_finish
+		ensure
+			stop_callback_installed: stop_check = a_stop_check
+			finish_callback_installed: finish_check = a_finish
+		end
+
+	finalization_recorded: BOOLEAN
+			-- False if the thread died before the scheduler acknowledged its result.
+
+	finished_after_stop: BOOLEAN
+			-- Read only after join. A later poll must not admit a late answer.
+
+	set_stall_timeout (a_timeout_ms: INTEGER_64)
+		do
+			stall_timer.set_timeout (a_timeout_ms)
+		end
 
 	cancel
 		local
@@ -276,12 +284,11 @@ feature -- Control
 				locked := True
 				cancel_requested := True
 				active_runner := runner
+				check cancellation_recorded: cancel_requested end
 				state_lock.unlock
 				locked := False
 				if attached active_runner as value then value.cancel end
 			end
-		ensure
-			cancellation_recorded: cancel_requested
 		rescue
 			if locked then state_lock.unlock end
 			logger.error_last_exception ("worker_cancel_failed")
@@ -291,7 +298,23 @@ feature -- Control
 
 feature {NONE} -- Thread execution
 
+	stop_check, finish_check: detachable FUNCTION [BOOLEAN]
+
 	execute
+		do
+			run_attempt
+				-- Order the final outcome with request_stop using the same
+				-- mutex as admission. No clock comparison or polling delay.
+			if attached finish_check as finish then
+				finished_after_stop := finish.item ([])
+				finalization_recorded := True
+			end
+		ensure then
+			acknowledged_if_bound: finalization_recorded = (finish_check /= Void)
+			late_requires_acknowledgement: finished_after_stop implies finalization_recorded
+		end
+
+	run_attempt
 		local
 			new_runner: SYM_AGENT_RUNNER
 			caught: detachable EXCEPTION
@@ -306,6 +329,8 @@ feature {NONE} -- Thread execution
 				state_lock.unlock
 				locked := False
 				new_runner.set_event_handler (agent receive_event)
+				new_runner.set_stall_timer (stall_timer)
+				new_runner.set_stop_check (stop_check)
 				if cancel_now then new_runner.cancel end
 				new_runner.run (issue, attempt, workflow, config, tracker)
 				state_lock.lock
@@ -338,12 +363,16 @@ feature {NONE} -- Thread execution
 			message: STRING_32
 			current_session: STRING_32
 			current_input, current_output, current_total: INTEGER_64
+			update: like rate_limit_snapshot
 			locked, retried: BOOLEAN
 		do
 			if not retried then
+				if attached a_event.rate_limits as limits and then attached {JSON_OBJECT} json.cloned (limits) as copied_limits then
+					update := [a_event.rate_limit_received_ms, a_event.rate_limit_sequence, copied_limits]
+				end
 				state_lock.lock
 				locked := True
-				last_activity_ms := clock.monotonic_milliseconds
+				if update /= Void then rate_limit_value := update end
 				last_event := a_event.event.twin
 				if a_event.event.same_string ("session_started") and attached a_event.message as value then
 					session_id := value.twin
@@ -353,14 +382,15 @@ feature {NONE} -- Thread execution
 					output_token_count := a_event.output_tokens
 					total_token_count := a_event.total_tokens
 				end
-				if attached a_event.rate_limits as limits and then attached {JSON_OBJECT} json.cloned (limits) as copied_limits then
-					rate_limit_value := copied_limits
-					rate_limit_update_ms := last_activity_ms
-				end
 				current_session := session_id.twin
 				current_input := input_token_count
 				current_output := output_token_count
 				current_total := total_token_count
+				check
+					turn_count_non_negative: turn_count >= 0
+					usage_non_negative: current_input >= 0 and current_output >= 0 and current_total >= 0
+					ordered_update: attached rate_limit_value as received implies received.received_ms >= 0 and received.sequence > 0
+				end
 				state_lock.unlock
 				locked := False
 				create context.make_with_values (issue.id, issue.identifier, current_session)
@@ -425,7 +455,7 @@ feature {NONE} -- Attempt snapshot
 
 	cancel_requested: BOOLEAN
 
-	last_activity_ms: INTEGER_64
+	stall_timer: SYM_CODEX_STALL_TIMER
 
 	session_id, last_event: STRING_32
 
@@ -433,9 +463,7 @@ feature {NONE} -- Attempt snapshot
 
 	input_token_count, output_token_count, total_token_count: INTEGER_64
 
-	rate_limit_value: detachable JSON_OBJECT
-
-	rate_limit_update_ms: INTEGER_64
+	rate_limit_value: like rate_limit_snapshot
 
 	json: SYM_JSON once create Result end
 
@@ -446,11 +474,6 @@ feature {NONE} -- Attempt snapshot
 
 invariant
 	started_at_non_negative: started_at_ms >= 0
-	last_activity_non_negative: last_activity_ms >= 0
-	turn_count_non_negative: turn_count >= 0
-	input_tokens_non_negative: input_token_count >= 0
-	output_tokens_non_negative: output_token_count >= 0
-	total_tokens_non_negative: total_token_count >= 0
-	rate_limit_update_non_negative: rate_limit_update_ms >= 0
+	positive_attempt: attached attempt as value implies value.item >= 1
 
 end

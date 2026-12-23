@@ -62,7 +62,7 @@ feature -- Decoding
 						if attached json.array (a_object, "labels") as source_labels then
 							across source_labels as cursor loop
 								if attached {JSON_STRING} cursor.item as label then
-									labels.extend (label.unescaped_string_32)
+									labels.extend (json.decoded_string (label))
 								elseif attached {JSON_OBJECT} cursor.item as label_object and then
 									attached json.string (label_object, "name") as name
 								then
@@ -94,6 +94,7 @@ feature -- Decoding
 		ensure
 			pull_request_ignored: is_pull_request implies issue = Void and error = Void
 			complete_issue_result: not is_pull_request implies (issue /= Void) /= (error /= Void)
+			decoded_identity: attached issue as decoded implies decoded.native_ref /= Void
 			decoded_issue_valid: attached issue as decoded_issue implies decoded_issue.is_core_valid
 		end
 
@@ -104,5 +105,9 @@ feature {NONE} -- Helpers
 	strings: SYM_STRINGS once create Result end
 
 	dates: SYM_RFC3339 once create Result end
+
+invariant
+	no_partial_issue: error /= Void implies issue = Void
+	pull_request_excluded: is_pull_request implies issue = Void and error = Void
 
 end

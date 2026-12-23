@@ -416,7 +416,7 @@ feature {NONE} -- Expression evaluation
 			expression.right_adjust
 			if is_quoted (expression) then
 				content := unquoted (expression)
-				create {JSON_STRING} Result.make_from_string_32 (content)
+				Result := {SYM_JSON}.encoded_string (content)
 			elseif expression.same_string ("true") then
 				create {JSON_BOOLEAN} Result.make_true
 			elseif expression.same_string ("false") then
@@ -476,9 +476,8 @@ feature {NONE} -- Expression evaluation
 					else
 						name := a_path.substring (start, position - 1)
 						if attached {JSON_OBJECT} current_value as object_value then
-							if object_value.has_key (name) then
-								current_value := object_value.item (name)
-							else
+							current_value := member_named (object_value, name)
+							if current_value = Void then
 								set_error ("template_render_error", "Unknown variable: " + a_path.substring (1, position - 1))
 							end
 						else
@@ -516,6 +515,20 @@ feature {NONE} -- Expression evaluation
 			end
 		end
 
+	member_named (a_object: JSON_OBJECT; a_name: STRING_32): detachable JSON_VALUE
+			-- JSON_STRING hashes the encoded bytes. Try literal UTF-8 first,
+			-- then compare escaped keys by scalar value without rewriting native_ref.
+		do
+			Result := a_object.item ({SYM_JSON}.encoded_string (a_name))
+			if Result = Void then
+				across a_object as field until Result /= Void loop
+					if field.key.item.has ('\') and then {SYM_JSON}.decoded_string (field.key).same_string (a_name) then
+						Result := field.item
+					end
+				end
+			end
+		end
+
 	filtered_value (
 		a_value: JSON_VALUE;
 		a_filter_name, a_argument: STRING_32;
@@ -534,16 +547,16 @@ feature {NONE} -- Expression evaluation
 				text := display_string (a_value)
 				text.left_adjust
 				text.right_adjust
-				create {JSON_STRING} Result.make_from_string_32 (text)
+				Result := {SYM_JSON}.encoded_string (text)
 			elseif a_filter_name.same_string ("downcase") then
 				text := display_string (a_value).as_lower
-				create {JSON_STRING} Result.make_from_string_32 (text)
+				Result := {SYM_JSON}.encoded_string (text)
 			elseif a_filter_name.same_string ("upcase") then
 				text := display_string (a_value).as_upper
-				create {JSON_STRING} Result.make_from_string_32 (text)
+				Result := {SYM_JSON}.encoded_string (text)
 			elseif a_filter_name.same_string ("json") then
 				text := decoded_utf_8 (a_value.representation)
-				create {JSON_STRING} Result.make_from_string_32 (text)
+				Result := {SYM_JSON}.encoded_string (text)
 			else
 				set_error ("template_render_error", "Unknown filter: " + a_filter_name)
 			end
@@ -554,7 +567,7 @@ feature {NONE} -- Value semantics
 	display_string (a_value: JSON_VALUE): STRING_32
 		do
 			if attached {JSON_STRING} a_value as s then
-				Result := s.unescaped_string_32
+				Result := {SYM_JSON}.decoded_string (s)
 			elseif attached {JSON_NULL} a_value then
 				create Result.make_empty
 			else
@@ -623,6 +636,9 @@ feature {NONE} -- Lexical helpers
 			if is_identifier (variable_name) and then separator.same_string ("in") and then not source.is_empty then
 				Result := [variable_name, source]
 			end
+		ensure
+			valid_binding: attached Result as header implies
+				is_identifier (header.variable_name) and not header.source.is_empty
 		end
 
 	first_word (a_text: STRING_32): STRING_32
@@ -773,6 +789,8 @@ feature {NONE} -- Lexical helpers
 
 	unquoted (a_text: STRING_32): STRING_32
 			-- Remove matching quotes and the common backslash escapes.
+		require
+			matching_quotes: is_quoted (a_text)
 		local
 			position: INTEGER
 			escaped: BOOLEAN
@@ -894,6 +912,9 @@ feature {NONE} -- Lexical helpers
 			across a_environment as c loop
 				Result.force (c.item, c.key)
 			end
+		ensure
+			separate_scope: Result /= a_environment
+			kept_bindings: Result.count = a_environment.count
 		end
 
 	decoded_utf_8 (a_text: READABLE_STRING_8): STRING_32

@@ -4,6 +4,9 @@ note
 class
 	SYM_PATH_SAFETY
 
+inherit
+	NATIVE_STRING_HANDLER
+
 feature -- Workspace keys
 
 	workspace_key (a_identifier: READABLE_STRING_GENERAL): STRING_32
@@ -35,10 +38,16 @@ feature -- Workspace keys
 			if changed then
 				Result.extend ('-')
 				Result.append_string_general (hash.sha_256_64 (a_identifier))
+					-- A suffix fixes CON, but CON.txt-<hash> still has a
+					-- reserved stem. Keep every already usable key stable.
+				if {PLATFORM}.is_windows and then is_windows_ambiguous_name (Result) then
+					Result.prepend_character ('_')
+				end
 			end
 		ensure
 			not_empty: not Result.is_empty
 			allowed: is_safe_key (Result)
+			windows_unambiguous: {PLATFORM}.is_windows implies not is_windows_ambiguous_name (Result)
 			unchanged_when_already_portable:
 				(is_safe_key (a_identifier) and then
 					(not {PLATFORM}.is_windows or else not is_windows_ambiguous_name (a_identifier))) implies
@@ -85,6 +94,27 @@ feature -- Workspace keys
 				a_child.canonical_path.is_equal (a_root.canonical_path) implies Result
 		end
 
+	workspace_paths_overlap (a_left, a_right: PATH): BOOLEAN
+			-- A reload may choose a second name for the same root. Resolve
+			-- only roots, never a link at the issue directory itself.
+		require
+			left_has_key: a_left.entry /= Void
+			right_has_key: a_right.entry /= Void
+		local
+			left, right: PATH
+		do
+			Result := is_within (a_left, a_right) or else is_within (a_right, a_left)
+			if not Result and then not a_left.parent.is_equal (a_right.parent) and then
+				attached a_left.entry as left_key and then attached a_right.entry as right_key
+			then
+				left := resolved_root (a_left.parent).extended_path (left_key)
+				right := resolved_root (a_right.parent).extended_path (right_key)
+				Result := is_within (left, right) or else is_within (right, left)
+			end
+		ensure
+			equal_paths_overlap: a_left.is_equal (a_right) implies Result
+		end
+
 	is_existing_workspace_directory (a_root, a_child: PATH): BOOLEAN
 			-- Is `a_child' an existing, non-link directory directly below the
 			-- configured root at both the lexical and filesystem-identity levels?
@@ -126,6 +156,7 @@ feature -- Workspace keys
 				Result := p
 			end
 		ensure
+			direct_child: attached Result as child implies child.parent.is_equal (a_root.canonical_path)
 			attached_path_is_contained:
 				attached Result as path implies is_within (a_root, path)
 			attached_path_is_not_root:
@@ -133,6 +164,55 @@ feature -- Workspace keys
 		end
 
 feature {NONE} -- Implementation
+
+	resolved_root (a_root: PATH): PATH
+			-- Preserve any not-yet-created components after the linked parent.
+		local
+			buffer: MANAGED_POINTER
+		do
+			create buffer.make (65_536)
+			if c_resolve_directory (a_root.native_string.item, buffer.item, buffer.count) then
+				create Result.make_from_pointer (buffer.item)
+			elseif attached a_root.entry as component and then not a_root.parent.is_equal (a_root) then
+				Result := resolved_root (a_root.parent).extended_path (component)
+			else
+				Result := a_root
+			end
+		end
+
+	c_resolve_directory (a_path, a_buffer: POINTER; a_size: INTEGER): BOOLEAN
+			-- PATH.is_same_file_as does not open Windows directory handles.
+		require
+			path_present: a_path /= default_pointer
+			buffer_present: a_buffer /= default_pointer
+			room_for_terminator: a_size >= 2
+		external "C inline use <eif_eiffel.h>, <stdlib.h>, <string.h>"
+		alias "[
+			#ifdef EIF_WINDOWS
+				typedef DWORD (WINAPI *final_path_fn)(HANDLE, LPWSTR, DWORD, DWORD);
+				final_path_fn final_path = (final_path_fn)GetProcAddress(
+					GetModuleHandleW(L"kernel32.dll"), "GetFinalPathNameByHandleW");
+				DWORD size = (DWORD)$a_size / sizeof(WCHAR);
+				DWORD length;
+				HANDLE handle;
+				if (!final_path) return EIF_FALSE;
+				handle = CreateFileW((LPCWSTR)$a_path, 0,
+					FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL,
+					OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, NULL);
+				if (handle == INVALID_HANDLE_VALUE) return EIF_FALSE;
+				length = final_path(handle, (LPWSTR)$a_buffer, size, 0);
+				CloseHandle(handle);
+				return length > 0 && length < size;
+			#else
+				char *path = realpath((const char *)$a_path, NULL);
+				if (!path) return EIF_FALSE;
+				size_t length = strlen(path);
+				if (length < (size_t)$a_size) memcpy($a_buffer, path, length + 1);
+				free(path);
+				return length < (size_t)$a_size;
+			#endif
+		]"
+		end
 
 	is_windows_ambiguous_name (a_name: READABLE_STRING_GENERAL): BOOLEAN
 		local

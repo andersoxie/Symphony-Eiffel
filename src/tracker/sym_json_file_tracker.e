@@ -40,10 +40,13 @@ feature -- Contract
 			p: PATH
 			resolved: detachable STRING_32
 		do
+				-- Discard both the old location and its snapshot before validation.
+			create source_path.make_empty
+			last_issues.wipe_out
 			last_error := Void
 			if not a_config.tracker_kind.is_case_insensitive_equal (kind) then
 				create last_error.make ("unsupported_tracker_kind", "Expected tracker.kind=json_file")
-			elseif attached json.string (a_config.tracker_provider, "path") as s and then not strings.is_blank (s) then
+			elseif attached json.string (a_config.tracker_provider, "path") as s and then not strings.is_blank (s) and then not s.has ('%U') then
 				resolved := expanded_local_path (s)
 				if attached resolved as path_text then
 					create p.make_from_string (path_text)
@@ -52,10 +55,11 @@ feature -- Contract
 					create last_error.make ("invalid_tracker_config", "json_file provider.path references a missing environment variable")
 				end
 			else
-				create last_error.make ("invalid_tracker_config", "json_file provider requires a non-empty path")
+				create last_error.make ("invalid_tracker_config", "json_file provider requires a non-empty path without NUL")
 			end
 		ensure then
-			success_has_source: last_error = Void implies not source_path.is_empty
+			source_only_on_success: (last_error = Void) = not source_path.is_empty
+			no_previous_snapshot: last_issues.is_empty
 		end
 
 	fetch_issues_by_states (a_states: LIST [STRING_32])
@@ -88,22 +92,49 @@ feature -- Contract
 
 feature {NONE} -- Reading
 
-	read_and_filter (a_states, a_ids: detachable LIST [STRING_32])
+	read_snapshot: detachable STRING_8
+			-- A short read during a rewrite cannot safely indicate a missing issue.
+		require
+			source_set: not source_path.is_empty
 		local
 			f: RAW_FILE
+			size: INTEGER
+		do
+			create f.make_with_path (source_path)
+			if f.exists and then f.is_plain and then f.is_readable then
+				f.open_read
+				size := f.count
+				if size = 0 then
+					create Result.make_empty
+				elseif size > 0 then
+					f.read_stream (size)
+					if f.last_string.count = size and then f.count = size then Result := f.last_string end
+				end
+				f.close
+			end
+		rescue
+				-- Let read_and_filter turn file exceptions into recoverable failures.
+			if attached f as open_file and then open_file.is_open_read then open_file.close end
+		end
+
+	read_and_filter (a_states, a_ids: detachable LIST [STRING_32])
+		require
+			one_filter: (a_states /= Void) /= (a_ids /= Void)
+			fresh_read: last_error = Void and last_issues.is_empty
+		local
+			failed: BOOLEAN
 			v: detachable JSON_VALUE
 			a: detachable JSON_ARRAY
 			seen_ids, seen_identifiers, seen_workspace_keys: HASH_TABLE [BOOLEAN, STRING_32]
 			identifier_key, workspace_key: STRING_32
 		do
-			create f.make_with_path (source_path)
-			if not f.exists or else not f.is_plain or else not f.is_readable then
-				create last_error.make ("tracker_request", "Cannot read JSON tracker file: " + source_path.name)
-			else
-				f.open_read
-				f.read_stream (f.count)
-				v := json.parsed_value (f.last_string)
-				f.close
+			if failed then
+				last_issues.wipe_out
+				create last_error.make ("tracker_request", "Unexpected error while reading JSON tracker file")
+			elseif source_path.is_empty then
+				create last_error.make ("invalid_tracker_config", "JSON tracker must be validated before reading")
+			elseif attached read_snapshot as data then
+				v := json.parsed_tracker_value (data)
 				if attached {JSON_ARRAY} v as root_array then
 					a := root_array
 				elseif attached {JSON_OBJECT} v as root_object then
@@ -149,11 +180,17 @@ feature {NONE} -- Reading
 				else
 					create last_error.make ("tracker_response", "JSON tracker root must be an array or an object with an issues array")
 				end
+			else
+				create last_error.make ("tracker_request", "Cannot read JSON tracker file: " + source_path.name)
 			end
+		ensure
+				-- The gateway still holds the read mutex here. A completion
+				-- capability query may run concurrently with snapshot assembly.
+			no_partial_snapshot: last_error /= Void implies last_issues.is_empty
+			snapshot_has_source: not last_issues.is_empty implies not source_path.is_empty
 		rescue
-			if attached f as open_file and then open_file.is_open_read then open_file.close end
-			last_issues.wipe_out
-			create last_error.make ("tracker_request", "Unexpected error while reading JSON tracker file")
+			failed := True
+			retry
 		end
 
 	normalized_has (a_values: LIST [STRING_32]; a_value: READABLE_STRING_GENERAL): BOOLEAN
@@ -212,5 +249,8 @@ feature {NONE} -- Reading
 	safety: SYM_PATH_SAFETY once create Result end
 
 	environment: EXECUTION_ENVIRONMENT once create Result end
+
+invariant
+	resolved_source: source_path.is_empty or else source_path.is_absolute
 
 end

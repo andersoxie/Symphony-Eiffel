@@ -188,16 +188,16 @@ feature -- Conversion
 			a: JSON_ARRAY
 		do
 			create Result.make_empty
-			Result.put_string (id, "id")
+			Result.put (json.encoded_string (id), "id")
 			if attached native_ref as n then Result.put (json.cloned (n), "native_ref") else Result.put (Void, "native_ref") end
-			Result.put_string (identifier, "identifier")
-			Result.put_string (title, "title")
-			if attached description as v then Result.put_string (v, "description") else Result.put (Void, "description") end
+			Result.put (json.encoded_string (identifier), "identifier")
+			Result.put (json.encoded_string (title), "title")
+			if attached description as v then Result.put (json.encoded_string (v), "description") else Result.put (Void, "description") end
 			if attached priority as v then Result.put_integer (v.item, "priority") else Result.put (Void, "priority") end
-			Result.put_string (state, "state")
-			if attached branch_name as v then Result.put_string (v, "branch_name") else Result.put (Void, "branch_name") end
-			if attached url as v then Result.put_string (v, "url") else Result.put (Void, "url") end
-			if attached assignee_id as v then Result.put_string (v, "assignee_id") else Result.put (Void, "assignee_id") end
+			Result.put (json.encoded_string (state), "state")
+			if attached branch_name as v then Result.put (json.encoded_string (v), "branch_name") else Result.put (Void, "branch_name") end
+			if attached url as v then Result.put (json.encoded_string (v), "url") else Result.put (Void, "url") end
+			if attached assignee_id as v then Result.put (json.encoded_string (v), "assignee_id") else Result.put (Void, "assignee_id") end
 			Result.put (json.string_array (labels), "labels")
 			create a.make_empty
 			across blocked_by as c loop a.extend (c.item.to_json) end
@@ -207,6 +207,10 @@ feature -- Conversion
 			if attached updated_at as v then Result.put_string (clock.iso_8601 (v), "updated_at") else Result.put (Void, "updated_at") end
 		ensure
 			stable_shape: Result.count = 15
+			label_count: attached json.array (Result, "labels") as values and then values.count = labels.count
+			blocker_count: attached json.array (Result, "blocked_by") as blockers and then blockers.count = blocked_by.count
+			native_snapshot: attached native_ref as source implies
+				attached json.object (Result, "native_ref") as snapshot and then snapshot /= source
 		end
 
 feature {NONE} -- Shared helpers
@@ -221,7 +225,7 @@ feature {NONE} -- Shared helpers
 		once create Result end
 
 invariant
-	labels_attached: labels /= Void
-	blocked_by_attached: blocked_by /= Void
+	labels_compared_by_value: not labels.is_empty implies labels.object_comparison
+	independent_identity: id /= identifier
 
 end

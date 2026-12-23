@@ -11,6 +11,50 @@ inherit
 
 feature -- Tests
 
+	test_strict_workflow_utf_8
+			-- Invalid UTF-8 cannot turn into a different routing rule or prompt.
+		local
+			file: RAW_FILE
+			store: SYM_WORKFLOW_STORE
+			previous: detachable SYM_WORKFLOW
+			config: detachable SYM_CONFIG
+			header, rocket: STRING_8
+			parser: SYM_YAML_PARSER
+		do
+			header := "---%Ntracker: {kind: memory, active_states: [Todo], terminal_states: [Done]}%N---%N"
+			create file.make_open_temporary
+			file.put_string (header + "Original")
+			file.close
+			create store.make (file.path)
+			previous := store.workflow
+			config := store.config
+			assert ("valid starting pair", store.is_ready)
+
+			create parser.make
+			across <<"%/193/%/173/", "%/224/%/129/%/173/", "%/240/%/128/%/129/%/173/",
+				"%/237/%/160/%/128/", "%/244/%/144/%/128/%/128/", "%/255/", "%/240/%/159/%/154/">> as invalid loop
+				parser.parse ("required_labels: [%"ready" + invalid.item + "%"]")
+				assert ("malformed YAML scalar rejected", not parser.is_valid)
+				across <<"---%Ntracker: {kind: " + invalid.item + "emory, active_states: [Todo], terminal_states: [Done]}%N---%NChanged",
+					header + "Changed" + invalid.item, "Plain prompt" + invalid.item>> as content loop
+					file.open_write
+					file.put_string (content.item)
+					file.close
+					store.reload
+					assert ("malformed workflow rejected", attached store.last_error as err and then err.code.same_string ("workflow_parse_error"))
+					assert ("last good pair retained", not store.changed and store.workflow = previous and store.config = config)
+				end
+			end
+			rocket := "%/240/%/159/%/154/%/128/"
+			file.open_write
+			file.put_string (header + "Fixed " + rocket)
+			file.close
+			store.reload
+			file.delete
+			assert ("valid UTF-8 after malformed input", store.changed and then store.last_error = Void and then
+				attached store.workflow as current_workflow and then current_workflow.prompt_template.same_string ({STRING_32} "Fixed %/128640/"))
+		end
+
 	test_generated_workflow_and_reload
 		local
 			root, tracker, hooks: YAML_MAPPING
@@ -71,6 +115,15 @@ feature -- Tests
 				assert ("NUL in native command", attached store.last_error as nul and then nul.code.same_string ("invalid_config"))
 				assert ("NUL keeps prior pair", not store.changed and store.workflow = original_workflow and store.config = original_config)
 			end
+
+			workflow_file.open_write
+			workflow_file.put_string ("---%Ntracker: {kind: memory, active_states: [Todo], terminal_states: [Done]}%N")
+			workflow_file.put_string ("workspace: {root: %"safe\u0000suffix%"}%N---%N")
+			workflow_file.close
+			store.reload
+			assert ("reject NUL before native workspace path conversion",
+				attached store.last_error as path_error and then path_error.code.same_string ("invalid_workspace_root"))
+			assert ("invalid path keeps prior pair", not store.changed and store.workflow = original_workflow and store.config = original_config)
 
 			workflow_file.open_write
 			workflow_file.put_string ("---%N- memory%N---%N")

@@ -22,6 +22,9 @@ feature {NONE} -- Initialization
 	make_with_logger (a_logger: SYM_LOGGER)
 		do
 			make_with_output_limit_and_logger (65_536, a_logger)
+		ensure
+			logger_set: logger = a_logger
+			default_limit: output_limit = 65_536
 		end
 
 	make_with_output_limit (a_limit: INTEGER)
@@ -62,10 +65,94 @@ feature -- Access
 	last_output_truncated: BOOLEAN
 			-- Was stdout or stderr truncated in the last run?
 
+	last_launch_skipped: BOOLEAN
+			-- Did the final permission check suppress the last launch?
+
 feature -- Execution
 
 	run_hook (a_script: READABLE_STRING_GENERAL; a_cwd: PATH; a_timeout_ms: INTEGER_64)
 			-- Run hook in the host-appropriate noninteractive shell.
+		require
+			positive_timeout: a_timeout_ms > 0
+		do
+			run_hook_with_environment (a_script, a_cwd, a_timeout_ms, Void, Void, Void)
+		ensure
+			result_recorded: last_result /= old last_result
+		end
+
+	run_workflow_hook (a_script: READABLE_STRING_GENERAL; a_cwd: PATH; a_config: SYM_CONFIG; a_can_publish: detachable FUNCTION [BOOLEAN])
+			-- Keep the trusted workflow directory and this attempt's status local to the hook process.
+		require
+			positive_timeout: a_config.hook_timeout_ms > 0
+		local
+			variables: HASH_TABLE [READABLE_STRING_GENERAL, READABLE_STRING_GENERAL]
+		do
+			variables := workflow_environment (a_config)
+			if attached a_can_publish as allowed then
+				variables.force ("1", "SYMPHONY_RUN_SUCCEEDED")
+				run_hook_with_environment (a_script, a_cwd, a_config.hook_timeout_ms, variables,
+					agent a_config.workflow_is_current, allowed)
+			end
+				-- A revoked handoff still needs cleanup. Retry only when the
+				-- permission check suppressed creation, never after a launch.
+			if a_can_publish = Void or else last_launch_skipped then
+				variables.force ("0", "SYMPHONY_RUN_SUCCEEDED")
+				run_hook_with_environment (a_script, a_cwd, a_config.hook_timeout_ms, variables, Void, Void)
+			end
+		ensure
+			result_recorded: last_result /= old last_result
+		end
+
+	run_preparation_hook (a_script: READABLE_STRING_GENERAL; a_cwd: PATH; a_config: SYM_CONFIG; a_permitted: detachable FUNCTION [BOOLEAN])
+			-- Preparation can resume an earlier commit even with RUN_SUCCEEDED=0.
+			-- Deny the launch outright on cancellation, without a cleanup retry.
+		require
+			positive_timeout: a_config.hook_timeout_ms > 0
+		local
+			variables: HASH_TABLE [READABLE_STRING_GENERAL, READABLE_STRING_GENERAL]
+		do
+			variables := workflow_environment (a_config)
+			variables.force ("0", "SYMPHONY_RUN_SUCCEEDED")
+			run_hook_with_environment (a_script, a_cwd, a_config.hook_timeout_ms, variables, Void, a_permitted)
+		ensure
+			result_recorded: last_result /= old last_result
+		end
+
+feature {NONE} -- Hook launch
+
+	workflow_environment (a_config: SYM_CONFIG): HASH_TABLE [READABLE_STRING_GENERAL, READABLE_STRING_GENERAL]
+		local
+			json: SYM_JSON
+			utf: UTF_CONVERTER
+		do
+			create Result.make (environment.starting_environment.count + 5)
+			across environment.starting_environment as entry loop
+				if not entry.key.is_case_insensitive_equal_general ("SYMPHONY_WORKFLOW_DIR") and then
+					not entry.key.is_case_insensitive_equal_general ("SYMPHONY_WORKFLOW_PATH") and then
+					not entry.key.is_case_insensitive_equal_general ("SYMPHONY_WORKFLOW_SHA256") and then
+					not entry.key.is_case_insensitive_equal_general ("SYMPHONY_REQUIRED_LABELS") and then
+					not entry.key.is_case_insensitive_equal_general ("SYMPHONY_RUN_SUCCEEDED")
+				then
+					Result.force (entry.item, entry.key)
+				end
+			end
+			Result.force (a_config.workflow_path.absolute_path.parent.name, "SYMPHONY_WORKFLOW_DIR")
+			Result.force (a_config.workflow_path.absolute_path.name, "SYMPHONY_WORKFLOW_PATH")
+			Result.force (a_config.workflow_signature, "SYMPHONY_WORKFLOW_SHA256")
+			create json
+			create utf
+			Result.force (utf.utf_8_string_8_to_string_32 (json.string_array (a_config.required_labels).representation),
+				"SYMPHONY_REQUIRED_LABELS")
+		ensure
+			dispatch_signature: attached Result.item ("SYMPHONY_WORKFLOW_SHA256") as signature and then
+				signature.to_string_32.same_string_general (a_config.workflow_signature)
+			labels_set: Result.has ("SYMPHONY_REQUIRED_LABELS")
+			no_inherited_success: not Result.has ("SYMPHONY_RUN_SUCCEEDED")
+		end
+
+	run_hook_with_environment (a_script: READABLE_STRING_GENERAL; a_cwd: PATH; a_timeout_ms: INTEGER_64;
+		a_variables: detachable HASH_TABLE [READABLE_STRING_GENERAL, READABLE_STRING_GENERAL];
+		a_preflight, a_permission: detachable FUNCTION [BOOLEAN])
 		require
 			positive_timeout: a_timeout_ms > 0
 		local
@@ -79,15 +166,17 @@ feature -- Execution
 				args.extend ("Bypass")
 				args.extend ("-Command")
 				args.extend (a_script)
-				run (powershell_executable, args, a_cwd, a_timeout_ms)
+				run_with_environment (powershell_executable, args, a_cwd, a_timeout_ms, a_variables, a_variables /= Void, a_preflight, a_permission)
 			else
 				args.extend ("-lc")
 				args.extend (a_script)
-				run ("sh", args, a_cwd, a_timeout_ms)
+				run_with_environment ("sh", args, a_cwd, a_timeout_ms, a_variables, a_variables /= Void, a_preflight, a_permission)
 			end
 		ensure
 			result_recorded: last_result /= old last_result
 		end
+
+feature -- Execution
 
 	run_bash (a_command: READABLE_STRING_GENERAL; a_cwd: PATH; a_timeout_ms: INTEGER_64)
 			-- Run the Codex launch command exactly through bash -lc.
@@ -109,6 +198,34 @@ feature -- Execution
 		require
 			executable_present: not a_executable.is_empty
 			positive_timeout: a_timeout_ms > 0
+		do
+			run_with_environment (a_executable, a_arguments, a_cwd, a_timeout_ms, Void, False, Void, Void)
+		ensure
+			result_recorded: last_result /= old last_result
+		end
+
+	run_for_completion (a_executable: READABLE_STRING_GENERAL; a_arguments: ITERABLE [READABLE_STRING_GENERAL];
+		a_cwd: PATH; a_timeout_ms: INTEGER_64; a_preflight, a_permission: detachable FUNCTION [BOOLEAN])
+			-- Like workflow hooks, wait through failed termination. The caller owns
+			-- the issue reservation and any comment body until the CLI exits.
+		require
+			executable_present: not a_executable.is_empty
+			positive_timeout: a_timeout_ms > 0
+		do
+			run_with_environment (a_executable, a_arguments, a_cwd, a_timeout_ms, Void, True, a_preflight, a_permission)
+		ensure
+			result_recorded: last_result /= old last_result
+		end
+
+feature {NONE} -- Process execution
+
+	run_with_environment (a_executable: READABLE_STRING_GENERAL; a_arguments: ITERABLE [READABLE_STRING_GENERAL];
+		a_cwd: PATH; a_timeout_ms: INTEGER_64; a_variables: detachable HASH_TABLE [READABLE_STRING_GENERAL, READABLE_STRING_GENERAL];
+		a_confirm_exit: BOOLEAN; a_preflight, a_permission: detachable FUNCTION [BOOLEAN])
+		require
+			executable_present: not a_executable.is_empty
+			positive_timeout: a_timeout_ms > 0
+			hook_owns_exit: a_variables /= Void implies a_confirm_exit
 		local
 			process: PROCESS
 			capture: SYM_PROCESS_OUTPUT
@@ -118,18 +235,31 @@ feature -- Execution
 		do
 			if not retried then
 				last_output_truncated := False
+				last_launch_skipped := False
 				process := process_launcher (a_executable, a_arguments, a_cwd)
+				if attached a_variables as variables then process.set_environment_variable_table (variables) end
 				create capture.make_with_limit (output_limit)
 				process.redirect_output_to_agent (agent capture.append_output)
 				process.redirect_error_to_agent (agent capture.append_error)
-				process.launch
+				if a_preflight /= Void or else a_permission /= Void then
+					if attached {SYM_GUARDED_PROCESS} process as guarded then
+						if attached a_preflight as check_file then guarded.set_launch_preflight (check_file) end
+						if attached a_permission as allowed then guarded.set_launch_guard (allowed) end
+						guarded.launch
+						last_launch_skipped := guarded.launch_skipped
+					else
+							-- A replacement launcher must not bypass the guard.
+						last_launch_skipped := True
+					end
+				else
+					process.launch
+				end
 				if process.launched then
 					timeout := a_timeout_ms.max (1).min ({INTEGER}.max_value).to_integer_32
 					process.wait_for_exit_with_timeout (timeout)
 					if not process.has_exited then
 						timed_out := True
-						process.terminate_tree
-						process.wait_for_exit_with_timeout (5_000)
+						stop_process (process, a_confirm_exit, a_variables /= Void)
 					end
 					if process.has_exited then
 						create last_result.make (True, timed_out, process.exit_code, capture.output_snapshot, capture.error_snapshot)
@@ -137,15 +267,20 @@ feature -- Execution
 						create last_result.make (True, True, -1, capture.output_snapshot, capture.error_snapshot)
 					end
 					last_output_truncated := capture.has_overflowed
+				elseif last_launch_skipped then
+					create last_result.make (False, False, -1, "", "")
 				else
 					create last_result.make (False, False, -1, "", "process launch failed")
 				end
 			end
 		ensure
 			result_recorded: last_result /= old last_result
+			guarded_skip: last_launch_skipped implies a_preflight /= Void or a_permission /= Void
+			no_child_on_skip: last_launch_skipped implies not last_result.launched
+			output_bounded: last_result.output.count <= output_limit
 		rescue
 			caught := {EXCEPTION_MANAGER}.last_exception
-			if attached process as owned_process then terminate_after_exception (owned_process) end
+			if attached process as owned_process then stop_process (owned_process, a_confirm_exit, a_variables /= Void) end
 			last_output_truncated := False
 			create last_result.make (False, False, -1, "", "unexpected process launch failure")
 			logger.error_captured_exception_type ("shell_run_failed", caught)
@@ -185,20 +320,52 @@ feature {SYM_CODEX_TRANSPORT} -- Process creation
 			Result.enable_launch_in_new_process_group
 		end
 
-feature {NONE} -- Exceptional process cleanup
+feature {NONE} -- Process cleanup
 
-	terminate_after_exception (a_process: PROCESS)
-			-- Attempt bounded cleanup even if launch/wait/capture raised.
+	stop_process (a_process: PROCESS; a_confirm_exit, a_workflow_hook: BOOLEAN)
+			-- A successful termination request is asynchronous. Once accepted,
+			-- only wait for the process and its output listeners to finish.
+		do
+			attempt_termination (a_process, True)
+			if a_confirm_exit and then a_process.is_running then
+				if a_workflow_hook then
+					logger.warning ("hook_cleanup_pending", "Waiting for the workflow hook to exit after termination", Void)
+				else
+					logger.warning ("completion_cleanup_pending", "Waiting for the GitHub CLI to exit after termination", Void)
+				end
+				from until not a_process.is_running loop
+						-- Native failures may return immediately or raise repeatedly.
+					environment.sleep (250_000_000)
+					attempt_termination (a_process, False)
+				end
+			end
+		ensure
+			ownership_released: a_confirm_exit implies not a_process.is_running
+		end
+
+	attempt_termination (a_process: PROCESS; a_log_error: BOOLEAN)
 		local
 			retried: BOOLEAN
 		do
-			if not retried and then a_process.launched and then not a_process.has_exited then
-				if not a_process.force_terminated then a_process.terminate_tree end
+			if not retried and then a_process.is_running then
+				request_termination (a_process, a_log_error)
 				a_process.wait_for_exit_with_timeout (5_000)
 			end
 		rescue
-			-- Preserve the caller's generic error even if native cleanup raises.
-			logger.error_last_exception_type ("shell_termination_failed")
+			if a_log_error then logger.error_last_exception_type ("shell_termination_failed") end
+			retried := True
+			retry
+		end
+
+	request_termination (a_process: PROCESS; a_log_error: BOOLEAN)
+			-- A failed kill can race a natural exit. Poll even if the request
+			-- raised, especially when startup failed before the monitor began.
+		local
+			retried: BOOLEAN
+		do
+			if not retried and then not a_process.force_terminated then a_process.terminate_tree end
+		rescue
+			if a_log_error then logger.error_last_exception_type ("shell_termination_failed") end
 			retried := True
 			retry
 		end
@@ -235,9 +402,10 @@ feature -- Shell selection
 
 feature {NONE} -- Shared environment
 
-	environment: EXECUTION_ENVIRONMENT once create Result end
+	environment: SYM_PROCESS_ENVIRONMENT once create Result end
 
 invariant
 	positive_output_limit: output_limit > 0
+	skipped_not_successful: last_launch_skipped implies not last_result.is_success
 
 end

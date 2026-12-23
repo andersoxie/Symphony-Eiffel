@@ -45,6 +45,62 @@ feature -- Rendering
 			)
 		end
 
+	test_unicode_member_names
+			-- U+10400 is a Deseret letter. A JSON escape consumes exactly
+			-- four hex digits, so "\u10400" means U+1040 followed by "0".
+		local
+			issue: SYM_ISSUE
+			renderer: SYM_PROMPT_RENDERER
+			json: SYM_JSON
+			source: STRING_8
+			prompt: STRING_32
+		do
+			create issue.make ("opaque-42", "EIFFEL-42", "Unicode keys", "Todo")
+			create renderer.make
+			create json
+			prompt := {STRING_32} "{{ issue.native_ref.key%/66560/ }}"
+			across <<json.encoded_string ({STRING_32} "key%/66560/").item, "key\ud801\udc00">> as key loop
+				source := "{%"key\u10400%":%"other%",%"" + key.item + "%":%"expected%"}"
+				issue.set_native_ref (json.parsed_object (source))
+				renderer.render (prompt, issue, Void)
+				assert ("literal and escaped supplementary key", renderer.is_success and then
+					renderer.rendered_prompt.same_string ("expected"))
+			end
+			issue.set_native_ref (json.parsed_object ("{%"key\u10400%":%"other%"}"))
+			renderer.render (prompt, issue, Void)
+			assert ("no match for a five-digit escape", not renderer.is_success and renderer.rendered_prompt.is_empty)
+			issue.set_native_ref (json.parsed_object ("{%"caf\u00e9%":%"coffee%"}"))
+			renderer.render ({STRING_32} "{{ issue.native_ref.caf%/233/ }}", issue, Void)
+			assert ("escaped BMP key renders after failure", renderer.is_success and then
+				renderer.rendered_prompt.same_string ("coffee"))
+		end
+
+	test_json_control_characters
+		local
+			issue: SYM_ISSUE
+			renderer: SYM_PROMPT_RENDERER
+			json: SYM_JSON
+			yaml: SYM_YAML_PARSER
+		do
+			create issue.make ("opaque-42", "EIFFEL-42", "Control characters", "Todo")
+			create json
+			create renderer.make
+			issue.set_native_ref (json.parsed_object ("{%"key\u001b%":%"value\u001b%"}"))
+			renderer.render ("{{ issue.native_ref | json }}", issue, Void)
+			assert ("control characters stay escaped in filtered JSON", renderer.is_success and then
+				renderer.rendered_prompt.same_string ("{%"key\u001B%":%"value\u001b%"}"))
+
+			create yaml.make
+			yaml.parse ("%"key\u001b%": %"value\u0001%"")
+			assert ("workflow keys and values produce valid JSON", attached yaml.root as root and then
+				root.representation.same_string ("{%"key\u001B%":%"value\u0001%"}"))
+
+			across <<"%/0/", "%/1/", "%/11/", "%/27/", "%/31/", "\%T", "\%R">> as invalid loop
+				assert ("raw controls rejected", json.parsed_object ("{%"key%":%"a" + invalid.item + "b%"}") = Void)
+			end
+			assert ("valid whitespace remains legal", json.parsed_object ("{%N%T%"key%": %"a\tb%"%R%N}") /= Void)
+		end
+
 	test_if_else_and_blocker_loop
 		local
 			issue: SYM_ISSUE
@@ -52,7 +108,7 @@ feature -- Rendering
 			first, second: SYM_BLOCKER
 		do
 			create issue.make ("opaque-9", "EIFFEL-9", "Blocked issue", "Todo")
-			create first.make ("dep-1", "DEP-1", "In Progress")
+			create first.make ("dep-1", {STRING_32} "DEP-%/128640/", "In Progress")
 			create second.make ("dep-2", Void, "Todo")
 			issue.blocked_by.extend (first)
 			issue.blocked_by.extend (second)
@@ -65,7 +121,7 @@ feature -- Rendering
 			)
 
 			assert ("render succeeded", renderer.is_success)
-			assert ("selected branch and loop", renderer.rendered_prompt.same_string ("no body[DEP-1][unknown]"))
+			assert ("selected branch and loop", renderer.rendered_prompt.same_string ({STRING_32} "no body[DEP-%/128640/][unknown]"))
 		end
 
 	test_null_attempt_and_empty_loop

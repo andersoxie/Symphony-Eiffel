@@ -13,6 +13,8 @@ feature {NONE} -- Initialization
 	make
 		do
 			create error_message.make_empty
+		ensure
+			idle: root = Void and error_message.is_empty and not has_non_mapping_root
 		end
 
 feature -- Result
@@ -26,6 +28,8 @@ feature -- Result
 	is_valid: BOOLEAN
 		do
 			Result := root /= Void
+		ensure
+			root_available: Result = (root /= Void)
 		end
 
 feature -- Parsing
@@ -43,7 +47,7 @@ feature -- Parsing
 			create error_message.make_empty
 			if failed then
 				error_message := "Unexpected error reading YAML front matter"
-			elseif not {UTF_CONVERTER}.is_valid_utf_8_string_8 (a_yaml) then
+			elseif not {SYM_STRINGS}.is_valid_utf_8 (a_yaml) then
 				error_message := "Invalid UTF-8 in YAML front matter"
 			else
 				create reader.make
@@ -80,7 +84,7 @@ feature {NONE} -- Conversion
 		do
 			create Result.make_empty
 			across a_mapping as entry loop
-				Result.put (json_value (entry.item), json_string (entry.key.value))
+				Result.put (json_value (entry.item), {SYM_JSON}.encoded_string (entry.key.value))
 			end
 		end
 
@@ -101,28 +105,17 @@ feature {NONE} -- Conversion
 			elseif attached {YAML_INTEGER} a_value as number then
 				create {JSON_NUMBER} Result.make_integer (number.value)
 			elseif attached {YAML_SCALAR} a_value as scalar and then not scalar.is_null then
-				Result := json_string (scalar.to_string_value)
+				Result := {SYM_JSON}.encoded_string (scalar.to_string_value)
 			else
 				create {JSON_NULL} Result
 			end
+		ensure
+			sequence_count_preserved: attached {YAML_SEQUENCE} a_value as source implies
+				attached {JSON_ARRAY} Result as output and then output.count = source.count
 		end
 
-	json_string (a_text: STRING_32): JSON_STRING
-			-- EiffelStudio 25.02's JSON encoder emits a single four-digit escape
-			-- for non-Latin characters. Keep supplementary characters as UTF-8.
-		local
-			start, i: INTEGER
-		do
-			create Result.make_from_string ("")
-			from start := 1; i := 1 until i > a_text.count loop
-				if a_text.code (i) > 0xFFFF then
-					Result.append_string_32 (a_text.substring (start, i - 1))
-					{UTF_CONVERTER}.utf_32_code_into_utf_8_string_8 (a_text.code (i), Result.item)
-					start := i + 1
-				end
-				i := i + 1
-			end
-			Result.append_string_32 (a_text.substring (start, a_text.count))
-		end
+invariant
+	valid_root_has_no_error: root /= Void implies error_message.is_empty
+	non_map_has_diagnostic: has_non_mapping_root implies not error_message.is_empty
 
 end

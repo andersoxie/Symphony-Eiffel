@@ -37,11 +37,17 @@ feature -- Access
 	to_json: JSON_OBJECT
 		do
 			create Result.make_empty
-			if attached id as v then Result.put_string (v, "id") else Result.put (Void, "id") end
-			if attached identifier as v then Result.put_string (v, "identifier") else Result.put (Void, "identifier") end
-			if attached state as v then Result.put_string (v, "state") else Result.put (Void, "state") end
+			if attached id as v then Result.put ({SYM_JSON}.encoded_string (v), "id") else Result.put (Void, "id") end
+			if attached identifier as v then Result.put ({SYM_JSON}.encoded_string (v), "identifier") else Result.put (Void, "identifier") end
+			if attached state as v then Result.put ({SYM_JSON}.encoded_string (v), "state") else Result.put (Void, "state") end
 		ensure
 			stable_shape: Result.count = 3
+			id_nullable: (id = Void) = attached {JSON_NULL} Result.item ("id")
+			identifier_nullable: (identifier = Void) = attached {JSON_NULL} Result.item ("identifier")
+			state_nullable: (state = Void) = attached {JSON_NULL} Result.item ("state")
 		end
+
+invariant
+	independent_identity: attached id as key implies key /= identifier
 
 end

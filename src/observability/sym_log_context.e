@@ -81,6 +81,7 @@ feature -- Element change
 			end
 		ensure
 			cleared: a_value = Void implies issue_id = Void
+			independent: attached a_value as source implies issue_id /= source
 			set: attached a_value as value implies
 				attached issue_id as stored and then stored.same_string_general (value)
 		end
@@ -94,6 +95,7 @@ feature -- Element change
 			end
 		ensure
 			cleared: a_value = Void implies issue_identifier = Void
+			independent: attached a_value as source implies issue_identifier /= source
 			set: attached a_value as value implies
 				attached issue_identifier as stored and then stored.same_string_general (value)
 		end
@@ -107,6 +109,7 @@ feature -- Element change
 			end
 		ensure
 			cleared: a_value = Void implies session_id = Void
+			independent: attached a_value as source implies session_id /= source
 			set: attached a_value as value implies
 				attached session_id as stored and then stored.same_string_general (value)
 		end
@@ -131,17 +134,26 @@ feature {NONE} -- JSON construction
 
 	put_optional_string (a_object: JSON_OBJECT; a_key: READABLE_STRING_8;
 		a_value: detachable READABLE_STRING_GENERAL)
+		require
+			field_name_present: not a_key.is_empty
+			new_field: not a_object.has_key (a_key)
 		local
 			l_key: JSON_STRING
-			l_value: JSON_STRING
 		do
 			create l_key.make_from_string (a_key)
 			if attached a_value as v then
-				create l_value.make_from_string_general (v)
-				a_object.put (l_value, l_key)
+				a_object.put ({SYM_JSON}.encoded_string (v), l_key)
 			else
 				a_object.put (Void, l_key)
 			end
+		ensure
+			field_added: a_object.count = old a_object.count + 1 and then a_object.has_key (a_key)
+			absent_is_null: a_value = Void implies attached {JSON_NULL} a_object.item (a_key)
+			present_is_string: a_value /= Void implies attached {JSON_STRING} a_object.item (a_key)
 		end
+
+invariant
+	separate_issue_fields: attached issue_id as id implies id /= issue_identifier and id /= session_id
+	separate_session: attached session_id as session implies session /= issue_identifier
 
 end

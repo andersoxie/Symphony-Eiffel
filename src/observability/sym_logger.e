@@ -186,7 +186,20 @@ feature -- Status
 			-- Optional append-only sink.
 
 	file_sink_failed: BOOLEAN
-			-- Has the file sink failed and been disabled?
+			-- Synchronized snapshot, including when evaluated in contracts.
+		local
+			locked: BOOLEAN
+		do
+			write_lock.lock
+			locked := True
+			Result := sink_disabled
+			write_lock.unlock
+			locked := False
+		ensure
+			failure_requires_file: Result implies has_file_sink
+		rescue
+			if locked then write_lock.unlock end
+		end
 
 	has_file_sink: BOOLEAN
 		do
@@ -262,41 +275,10 @@ feature {NONE} -- Event construction
 	put_string (a_object: JSON_OBJECT; a_key: READABLE_STRING_8;
 		a_value: READABLE_STRING_GENERAL)
 		local
-			k, v: JSON_STRING
-			escaped: STRING_8
-			i: INTEGER
-			code, next_code: NATURAL_32
+			k: JSON_STRING
 		do
 			create k.make_from_string (a_key)
-			create escaped.make (a_value.count)
-			from i := 1 until i > a_value.count loop
-				code := a_value.code (i)
-					-- The JSON reader returns escaped UTF-16 pairs as separate code units.
-				if code >= 0xD800 and code <= 0xDBFF and i < a_value.count then
-					next_code := a_value.code (i + 1)
-					if next_code >= 0xDC00 and next_code <= 0xDFFF then
-						code := ((code - 0xD800) |<< 10) + (next_code - 0xDC00) + 0x10000
-						i := i + 1
-					end
-				end
-				if (code >= 0xD800 and code <= 0xDFFF) or code > 0x10FFFF then
-					code := 0xFFFD
-				end
-				inspect code
-				when 0 .. 31, 0x85, 0x2028, 0x2029 then
-						-- Keep Unicode line boundaries inside a single JSONL record.
-					escaped.append ("\u")
-					escaped.append (code.to_natural_16.to_hex_string)
-				when 0x22, 0x5C then
-					escaped.extend ('\')
-					escaped.extend (code.to_character_8)
-				else
-					{UTF_CONVERTER}.utf_32_code_into_utf_8_string_8 (code, escaped)
-				end
-				i := i + 1
-			end
-			create v.make_from_escaped_json_string (escaped)
-			a_object.put (v, k)
+			a_object.put ({SYM_JSON}.encoded_string (a_value), k)
 		end
 
 	put_null (a_object: JSON_OBJECT; a_key: READABLE_STRING_8)
@@ -358,11 +340,13 @@ feature {NONE} -- Redaction
 	sanitized_object (a_object: JSON_OBJECT): JSON_OBJECT
 		local
 			l_key: JSON_STRING
+			name: STRING_32
 		do
 			create Result.make_with_capacity (a_object.count)
 			across a_object as c loop
-				create l_key.make_from_string_32 (c.key.unescaped_string_32)
-				if is_secret_key (c.key.unescaped_string_32) then
+				name := {SYM_JSON}.decoded_string (c.key)
+				l_key := {SYM_JSON}.encoded_string (name)
+				if is_secret_key (name) then
 					Result.put (redaction_value, l_key)
 				else
 					Result.put (sanitized_value (c.item), l_key)
@@ -383,7 +367,7 @@ feature {NONE} -- Redaction
 				end
 				Result := a
 			elseif attached {JSON_STRING} a_value as source_string then
-				create {JSON_STRING} Result.make_from_string_32 (source_string.unescaped_string_32)
+				Result := {SYM_JSON}.encoded_string ({SYM_JSON}.decoded_string (source_string))
 			elseif attached {JSON_NUMBER} a_value as source_number then
 				if source_number.is_integer then
 					create {JSON_NUMBER} Result.make_integer (source_number.integer_64_item)
@@ -408,6 +392,8 @@ feature {NONE} -- Sinks
 
 	emit_line (a_line: READABLE_STRING_8)
 			-- Serialize sink writes so every physical JSON line remains intact.
+		require
+			one_record: a_line.ends_with ("%N") and then a_line.index_of ('%N', 1) = a_line.count and then not a_line.has ('%R')
 		local
 			l_stdout_ok, l_fallback, locked: BOOLEAN
 		do
@@ -416,10 +402,10 @@ feature {NONE} -- Sinks
 			l_stdout_ok := write_stdout_safely (a_line)
 			l_fallback := not l_stdout_ok
 			if attached log_file_path then
-				if not file_sink_failed then
-					file_sink_failed := not append_file_safely (a_line)
+				if not sink_disabled then
+					sink_disabled := not append_file_safely (a_line)
 				end
-				l_fallback := l_fallback or file_sink_failed
+				l_fallback := l_fallback or sink_disabled
 			end
 			if l_fallback then
 				write_stderr_safely (a_line)
@@ -492,6 +478,9 @@ feature {NONE} -- Sinks
 feature {NONE} -- Implementation
 
 	clock: SYM_CLOCK
+
+	sink_disabled: BOOLEAN
+			-- Read and written only while holding write_lock.
 
 	write_lock: MUTEX
 

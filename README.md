@@ -9,6 +9,11 @@ This repository targets a practical local-production profile: GitHub Issues or a
 is the tracker, workspaces and hooks run on the local host, and structured JSON Lines are the
 operator surface. It is not a general distributed workflow engine or a hosted control plane.
 
+**Running from the repository root without a workflow path selects [Symphony's own Windows
+workflow](WORKFLOW.md).** It can post the final answer on an issue, push changes and open draft
+pull requests for `andersoxie/Symphony-Eiffel`. See the [execution example](#run-symphony-on-itself-windows)
+or choose the [local JSON demo](#local-json-demo) explicitly.
+
 ## Supported profile
 
 | Area | Included |
@@ -97,11 +102,18 @@ without credentials.
 bash scripts/build.sh
 bash scripts/test.sh
 python3 scripts/integration-test.py
+python3 scripts/test-comment-stalls.py
+python3 scripts/test-comment-publisher.py
 
 symphony=./.build/ubuntu/eiffel/EIFGENs/symphony/W_code/symphony
+python3 scripts/test-workspace-cleanup.py "$symphony"
 "$symphony" --validate examples/WORKFLOW.md
 "$symphony" --validate examples/github/WORKFLOW.md
 ```
+
+The comment tests use a mock GitHub CLI. They check stall detection during slow posts and tracker reads,
+then hold a post open while two more workers finish. They verify delivery order, workflow
+opt-out, issue closure, recovery after failures and timeouts, and cleanup before `--once` exits.
 
 Use `bash scripts/build.sh --clean` for a fresh build. An optimized build with
 `bash scripts/build.sh --finalize` produces `.build/ubuntu/eiffel/EIFGENs/symphony/F_code/symphony`.
@@ -147,11 +159,12 @@ failures, including native C compiler failures that some Eiffel driver versions 
 their exit code. The `tests` target can also be opened in EiffelStudio and run from the AutoTest
 tool.
 
-The harness currently runs 47 tests. GitHub coverage includes configuration invalidation, fresh ID
-refreshes, multiple pages, pull-request exclusion, failure/recovery sequences, malformed and
-duplicate records, truncated output, and secret-name retention across adapter replacement. Queued CLI
-outcomes keep those tracker tests independent of GitHub credentials and network access. Separate
-real-process checks verify larger output capture, overflow reset, timeout, child exit, and reuse.
+The harness currently runs 86 tests. GitHub coverage includes completion comments, configuration
+invalidation, fresh ID refreshes, multiple pages, pull-request exclusion, failure and recovery,
+malformed and duplicate records, truncated output, and secret-name retention across adapter
+replacement. Queued CLI outcomes keep those tracker tests independent of GitHub credentials and
+network access. Separate real-process checks verify larger output capture, overflow reset,
+timeout, child exit, and reuse.
 
 The credential-free integration test verifies two continuation turns on one mock app-server process,
 current-schema cumulative token events, rate-limit telemetry, safe handling of an unclassified
@@ -188,6 +201,91 @@ Run `scripts/integration-test.ps1` inside the worker to exercise shell startup, 
 
 See [How to start](How%20to%20start.md) for an operator guide, including GitHub setup and the handoff
 from an agent run to manual review.
+
+### Run Symphony on itself (Windows)
+
+From the repository root, the default [WORKFLOW.md](WORKFLOW.md) selects open GitHub issues in
+`andersoxie/Symphony-Eiffel` with the `symphony` label. It runs one agent at a time for one turn.
+Review the workflow and [PowerShell publisher](scripts/Publish-SymphonyIssue.ps1) before running.
+Use a trusted checkout and queue. The hooks run on the host with your credentials and rely on
+the issue checkout's Git metadata.
+
+Build the current source, then validate locally. The Python 3 tests exercise the hooks
+and completion comments with local Git, simulated Codex turns and a mock GitHub CLI.
+They check file selection, retries and changes in publication eligibility. They also verify
+that a server request can reuse the ID of a pending `turn/start` request and that a request
+named `turn/completed` cannot trigger a comment or publish a branch.
+
+```powershell
+powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File .\scripts\build.ps1
+$symphony = ".\.build\eiffel\EIFGENs\symphony\W_code\symphony.exe"
+& $symphony --validate
+python scripts/test-publisher.py
+python scripts/test-default-workflow.py
+```
+
+For live execution, configure Git author and push credentials and sign in to Codex. Authenticate
+the host's `gh` account with permission to read issues, write comments (**Issues: write**)
+and create pull requests. Make sure Git Bash can find
+`codex.exe` on `PATH`. For the desktop CLI, use the [PowerShell setup in the local demo](#local-json-demo).
+The workflow passes the selected Git Bash path to the MXC worker. For a separate PortableGit
+installation, set `$env:SYMPHONY_BASH` to its full `bin\bash.exe` path before starting Symphony.
+
+```powershell
+gh auth status --hostname github.com
+gh issue list --repo andersoxie/Symphony-Eiffel --state open --label symphony
+
+# Live dispatch can post an issue comment, push a branch and open a draft PR against main.
+& $symphony --once
+```
+
+Suppose issue #37 is selected. The host clones Symphony into the issue workspace's `repository`
+directory and selects `codex/issue-37`. Codex runs the applicable Windows checks and can request
+publication by listing the verified files and test results in `.symphony-publish.json`. After
+a successful turn, the host checks that the workflow still matches the dispatch snapshot.
+An edit or a read failure prevents the handoff. The publisher verifies every changed path
+against the request before committing. Immediately before each push and draft PR creation,
+it checks that the issue is still open, has `symphony` and every required label, and that
+the workflow still matches. These checks also apply when retrying a pending publication.
+
+After the hook, Symphony posts the final answer on #37 if the issue is still eligible.
+This can happen even when Codex requested no changes or PR creation failed. Set
+`tracker.provider.comment_on_completion` to `false` to disable comments. The publishing
+hooks run independently of that setting.
+
+Check for `workspace_hook_failed` even if you see `worker_completed`. The two events report
+different outcomes. To find the last published PR for this example, run
+
+```powershell
+$issue = 37
+$workspace = "$env:TEMP\symphony_workspaces\github.com_andersoxie_symphony-eiffel_$issue-*"
+Get-Content -Path "$workspace\repository\.git\symphony-pr-url"
+```
+
+Each publication hook holds an exclusive handle on `repository\.git\symphony-publication.lock`
+while it runs. If another hook is active in that checkout, wait for it to finish before
+retrying. The empty file remains in place. Windows releases the handle on process exit.
+
+If a push or PR creation fails, inspect `repository\.git\symphony-pending.json` and the
+checkout before retrying. Keep the adjacent `symphony-pending.guard` file with the journal.
+It lets a later run detect changes to the selected paths, branch, parent, tree, title or body.
+If they disagree, restore the original handoff before retrying. For older journals without
+a guard, the hook creates one after validating the pending commit.
+
+The next eligible run retries the pending commit before starting Codex.
+The hook records the commit ID in the guard, then in the journal before contacting GitHub.
+If interrupted between writes, it can finish recording only that same commit. A journal
+marked as guarded needs its matching guard to resume. If the branch tip changes, recovery
+stops for inspection even when the replacement commit has the same tree. A journal left by
+an interrupted commit or an older hook must match the branch, single parent, tree and listed
+paths before the hook records the ID. After pushing, the hook refreshes the PR list and
+checks the remote branch tip before opening or recording a PR. These are separate requests.
+A later change on GitHub can still race a write already in progress.
+
+Remove the `symphony` label during review and preserve any local results before closing the
+issue. Running `& $symphony` without `--once` keeps polling and can dispatch the same issue again.
+
+### Local JSON demo
 
 The example uses a local JSON tracker and creates a small Git repository for each new issue
 workspace. Inspect both files before running because workflow hooks are executable host commands.
@@ -230,10 +328,14 @@ expected while the issue is still in `Todo`. To poll continuously, omit `--once`
 An eligible issue in `examples/issues.json` causes `--once` to launch a real Codex session. Set its
 `dispatchable` field to `false` if you only want to exercise tracker polling.
 
-For GitHub Issues, start with [`examples/github/WORKFLOW.md`](examples/github/WORKFLOW.md). Replace
+### GitHub Issues for another repository
+
+For manual review without automatic pushes or pull requests, start with
+[`examples/github/WORKFLOW.md`](examples/github/WORKFLOW.md). Replace
 `YOUR-OWNER/YOUR-REPO` in both the provider and clone hook, authenticate `gh` separately, and select
-issues with the `symphony` label. A fine-grained token needs access to the repository with **Issues:
-read** permission for polling. See GitHub's
+issues with the `symphony` label. **The example posts the Codex final answer as an issue comment.**
+Grant the host **Issues: write** for comments, or set `comment_on_completion: false` for polling
+with **Issues: read**. See GitHub's
 [repository issues API](https://docs.github.com/en/rest/issues/issues#list-repository-issues).
 
 Use the same PowerShell window and desktop CLI selection as for the local demo.
@@ -289,6 +391,7 @@ tracker:
     repository: YOUR-OWNER/YOUR-REPO
     hostname: github.com
     request_timeout_ms: 30000
+    comment_on_completion: true
   required_labels: [symphony]
   active_states: [open]
   terminal_states: [closed]
@@ -299,10 +402,16 @@ tracker:
 | `repository` | yes | none | Repository in `owner/repo` form, normalized to lowercase |
 | `hostname` | no | `github.com` | GitHub host as a DNS name; no scheme, port, or path; normalized to lowercase |
 | `request_timeout_ms` | no | `30000` | Integer from `1` through `2147483647`, covering the complete `gh` request |
+| `comment_on_completion` | no | `false` | Post the final Codex answer on the issue after a successful attempt |
 
 Configure states using GitHub's `open` and `closed` names. The example dispatches open issues and
 treats closed issues as terminal. Terminal workspaces can be deleted during startup cleanup or
-when a running worker or scheduled retry observes closure. Closing an already unclaimed issue
+when a running worker or scheduled retry observes closure. If the workflow changes before a retry,
+terminal cleanup uses the previous dispatch's workspace root and removal hook. A new worker uses
+the reloaded configuration. A running worker reserves its workspace until reaped, including
+when the reloaded root is a symlink or junction to the same directory. If another
+issue takes over an idle workspace, the original retry loses permission to delete it.
+Closing an already unclaimed issue
 may leave its workspace until the next service startup. Use `required_labels` to select work for
 Symphony; the core applies the usual case-insensitive label matching after each read.
 
@@ -370,10 +479,50 @@ update the clone URL in `after_create`. Changing `hostname` does not rewrite the
 Request failures expose sanitized categories and messages; captured `gh` stdout and stderr are not
 copied into errors or logs. Malformed responses fail the whole operation without a partial result.
 
-The adapter is read-only and exposes no provider-native agent tools. State updates, comments, and
-pull-request links require a separately authorized external process or an explicitly configured
-agent workflow using `gh`. The supplied example only asks the agent to implement, test, and report;
-it does not post comments or close issues automatically.
+### Completion comments
+
+The root Windows workflow and the GitHub example enable `tracker.provider.comment_on_completion`.
+Once the `after_run` hook finishes and the worker exits successfully, the host checks the
+workflow file against the active configuration. Unreadable files and edits awaiting reload
+suppress the comment. The host queues eligible answers in the order workers finalize their results,
+even when several finish during one tracker read or their threads exit out of order. One background
+thread publishes them with its own GitHub client so a slow comment does not interrupt stall
+checks or block other workers' tracker reads. `worker_completed` records the worker outcome.
+Use `github_comment_posted` to confirm delivery.
+
+The publisher rechecks the workflow when it takes an answer from the queue, then fetches the
+individual issue by number. Its ID and number must still match, and it
+must meet the routing rules from both dispatch and completion. Immediately before running
+`gh issue comment`, the host compares the workflow file with the same active signature again.
+If the file changed or cannot be read, the host logs `completion_skipped` and skips the write.
+The host removes the temporary UTF-8 answer file whether the comment is posted, skipped or fails.
+An accepted workflow change or failed reload cancels waiting comments. A request that has
+already been sent can still complete.
+
+The scheduler defers another attempt for the same issue until its comment finishes. It also
+defers new dispatches when active workers plus outstanding comments reach twice
+`agent.max_concurrent_agents`. Existing workers continue through reconciliation.
+On a graceful stop the scheduler accepts results finalized before the stop request.
+A worker that finishes later cannot publish an answer, even if a blocked tracker read
+delays cancellation. Hooks already launched may finish. Both `--once` and
+graceful service shutdown wait for accepted comments and file cleanup. Each
+GitHub read and write uses the configured `request_timeout_ms`. If a completion request
+times out, the publisher retains the issue reservation and any comment file until the
+CLI exits. An unresponsive process can delay later comments and graceful shutdown.
+The host logs `completion_cleanup_pending` if the initial termination attempt is insufficient.
+
+For older models that omit the message phase, Symphony uses the last synchronous agent message.
+Only enable this for issues whose readers may see the answer. The agent receives no extra tools
+or permissions. The tracker leaves labels and issue state alone. The
+[repository default](WORKFLOW.md) uses separate host hooks for pushes and draft PRs.
+
+Each eligible attempt can produce one comment, even when Codex reports a blocker or failed checks.
+Failed or cancelled runs, missing or blank answers, and issues that disappear, close or lose a
+required label at refresh are skipped. A failed final read logs `github_comment_refresh_failed`
+and skips the comment. The host logs `github_comment_posted` or
+`github_comment_failed` without the answer or CLI output. A failed comment does not trigger a
+retry. A separate `github_comment_cleanup_failed` event means the temporary file may remain.
+Remove the `symphony` label for review to avoid repeated runs and comments.
 
 ## `json_file` tracker
 
@@ -481,7 +630,7 @@ body is the prompt template. Unknown top-level YAML keys are ignored for forward
 | `hooks.before_run` | absent | Runs before each attempt; failure aborts the attempt |
 | `hooks.after_run` | absent | Runs after each attempt; failure emits a structured event and is ignored |
 | `hooks.before_remove` | absent | Runs before terminal cleanup; failure emits a structured event and cleanup continues |
-| `hooks.timeout_ms` | `60000` | Positive timeout shared by all hooks |
+| `hooks.timeout_ms` | `60000` | Positive timeout shared by all hooks. After a timeout, the worker retains the workspace until the hook exits. A failed termination can delay retries and shutdown. |
 | `agent.max_concurrent_agents` | `10` | Positive global cap |
 | `agent.max_turns` | `20` | Positive per-worker session cap |
 | `agent.max_retry_backoff_ms` | `300000` | Positive exponential-backoff cap |
@@ -492,11 +641,26 @@ body is the prompt template. Unknown top-level YAML keys are ignored for forward
 | `codex.turn_sandbox_policy` | `{type: workspaceWrite, networkAccess: false}` | Workspace root is narrowed to the issue workspace when no writable roots are supplied |
 | `codex.turn_timeout_ms` | `3600000` | Positive turn/message timeout |
 | `codex.read_timeout_ms` | `5000` | Positive handshake/read timeout |
-| `codex.stall_timeout_ms` | `300000` | Inactivity threshold used by the host policy; non-positive disables stall detection |
+| `codex.stall_timeout_ms` | `300000` | Each worker starts a fresh inactivity window for each handshake or turn request. Matching replies, requests and notifications count as activity. Unclassified messages do not reset the timer. Tracker waits and hooks are excluded. Non-positive values disable stall detection. |
 
 Hook scripts run in the issue workspace. Ubuntu uses `sh -lc` and Windows uses noninteractive
-Windows PowerShell. Keep cross-platform hooks to commands available in both shells, or maintain a
-platform-specific workflow.
+Windows PowerShell. `SYMPHONY_WORKFLOW_DIR` points to the directory containing the selected
+workflow, so hooks can load scripts from the host checkout. The host supplies the absolute
+file path in `SYMPHONY_WORKFLOW_PATH`, its dispatch-time digest in `SYMPHONY_WORKFLOW_SHA256`,
+and the required labels as a JSON array in `SYMPHONY_REQUIRED_LABELS`.
+`SYMPHONY_RUN_SUCCEEDED` is `1` only when `after_run` starts after a successful, uncancelled
+attempt, the workflow is unchanged, and the refreshed issue is still active and dispatchable
+with the required labels. All other hooks receive `0`.
+A cancellation or graceful stop prevents a waiting `after_create` or `before_run` hook from launching.
+An unfinished new workspace is discarded. An existing pending publication stays available
+for a future attempt, and cleanup of an initialized workspace still runs with status `0`.
+The value describes the attempt at hook launch. It does not certify the agent's tests.
+
+Each attempt delivers app-server events in order on a separate thread. A slow log
+destination cannot block protocol reads. If 1,024 events are waiting and another
+arrives, the worker stops the child and reports a retryable `codex_event_backlog`
+failure. The worker drains events before running hooks or releasing the workspace,
+so a blocked destination can still delay shutdown.
 
 ### Prompt syntax
 
@@ -552,12 +716,18 @@ operator or an unimplemented tool.
   duplicate IDs, duplicate identifiers, identifiers that differ only by case on Windows or macOS,
   and workspace-key collisions (also compared case-insensitively on those hosts). Windows-ambiguous
   keys such as trailing-dot and reserved device names receive a stable hash suffix.
+  If a device name still precedes the first dot after hashing, Windows also prefixes the key
+  with an underscore. For example, the workspace for `CON.txt` uses `_CON.txt-<hash>`.
+  Existing usable keys and Unix names are unchanged.
   Creation, reuse, hook execution, Codex launch, cleanup, and recursive deletion require the issue
   path to be a real, non-link directory directly below the configured root. Symbolic-link and
   reparse-link workspaces are rejected. Paths are rechecked after `after_create` and
   `before_run`, and after `before_remove` immediately before deletion.
 - Newly created workspaces are marked incomplete until `after_create` succeeds. A later attempt
   resets a directory that still has the marker rather than silently reusing partial initialization.
+- Terminal cleanup removes read-only Git objects. If a file is locked, startup logs
+  `workspace_cleanup_failed` for that issue and continues. The next startup attempts cleanup
+  again if the issue is still terminal. Cleanup leaves link targets and their permissions alone.
 - Never configure `workspace.root` as a repository root, home directory, drive root, or shared data
   directory. Terminal-issue reconciliation may delete an issue workspace recursively.
 - `WORKFLOW.md` is trusted executable configuration. Hooks run on the host, outside the Codex
@@ -609,7 +779,7 @@ The following are optional or provider-specific Symphony SPEC surfaces and are n
 - Human-oriented dashboard or terminal status UI beyond structured logs
 - HTTP status/control server, `server.port`, and CLI `--port`
 - SSH/remote worker pools and per-host scheduling
-- Provider-native app-server tools or tracker write tools
+- Provider-native app-server tools or agent-controlled tracker writes
 - Additional network tracker adapters such as Linear or Jira
 - GitHub Projects board statuses and task-list checkbox synchronization
 - WebSocket or Unix-socket app-server transports

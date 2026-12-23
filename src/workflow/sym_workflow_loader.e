@@ -34,7 +34,7 @@ feature -- Loading
 	load (a_path: PATH)
 		local
 			yaml_text, prompt_8: STRING_8
-			config: JSON_OBJECT
+			config: detachable JSON_OBJECT
 			yaml_start, closing_start, body_start: INTEGER
 			prompt_32: STRING_32
 		do
@@ -60,19 +60,22 @@ feature -- Loading
 						else
 							config := r
 							body_start := line_end_after (content, closing_start)
-							if body_start <= content.count then prompt_8 := content.substring (body_start, content.count) else create prompt_8.make_empty end
-							prompt_32 := decoded_utf_8 (prompt_8)
-							prompt_32.left_adjust
-							prompt_32.right_adjust
-							create workflow.make (config, prompt_32, a_path, hash.sha_256_hex (content))
 						end
 					end
 				else
 					create config.make_empty
-					prompt_32 := decoded_utf_8 (content)
-					prompt_32.left_adjust
-					prompt_32.right_adjust
-					create workflow.make (config, prompt_32, a_path, hash.sha_256_hex (content))
+					body_start := 1
+				end
+				if attached config as parsed then
+					prompt_8 := content.substring (body_start, content.count)
+					if {SYM_STRINGS}.is_valid_utf_8 (prompt_8) then
+						prompt_32 := {UTF_CONVERTER}.utf_8_string_8_to_string_32 (prompt_8)
+						prompt_32.left_adjust
+						prompt_32.right_adjust
+						create workflow.make (parsed, prompt_32, a_path, hash.sha_256_bytes (content))
+					else
+						set_error ("workflow_parse_error", "Invalid UTF-8 in workflow prompt")
+					end
 				end
 			end
 		ensure
@@ -120,6 +123,8 @@ feature {NONE} -- Front matter splitting
 
 	is_marker (s: STRING_8; a_start: INTEGER): BOOLEAN
 			-- Is this line exactly "---"?
+		require
+			in_range: a_start >= 1 and a_start <= s.count + 1
 		do
 			Result := a_start + 2 <= s.count and then s.same_characters ("---", 1, 3, a_start) and then
 				(a_start + 2 = s.count or else s [a_start + 3] = '%N' or else s [a_start + 3] = '%R')
@@ -127,24 +132,17 @@ feature {NONE} -- Front matter splitting
 
 	line_end_after (s: STRING_8; a_start: INTEGER): INTEGER
 			-- Advance over LF, CRLF or CR without changing the prompt or file signature.
+		require
+			within_line: s.valid_index (a_start)
 		do
 			from Result := a_start until Result > s.count or else s [Result] = '%N' or else s [Result] = '%R' loop
 				Result := Result + 1
 			end
 			if Result <= s.count and then s [Result] = '%R' then Result := Result + 1 end
 			if Result <= s.count and then s [Result] = '%N' then Result := Result + 1 end
-		end
-
-	decoded_utf_8 (s: STRING_8): STRING_32
-		local
-			u: UTF_CONVERTER
-		do
-			create u
-			if u.is_valid_utf_8_string_8 (s) then
-				Result := u.utf_8_string_8_to_string_32 (s)
-			else
-				Result := s.to_string_32
-			end
+		ensure
+			advanced: Result > a_start
+			in_range: Result <= s.count + 1
 		end
 
 	set_error (a_code, a_message: READABLE_STRING_GENERAL)
@@ -155,5 +153,9 @@ feature {NONE} -- Front matter splitting
 	yaml: SYM_YAML_PARSER
 
 	hash: SYM_HASH once create Result end
+
+invariant
+	no_partial_workflow: error /= Void implies workflow = Void
+	byte_signature: attached workflow as loaded implies loaded.signature.count = 64
 
 end

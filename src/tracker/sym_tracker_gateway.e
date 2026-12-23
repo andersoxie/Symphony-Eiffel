@@ -17,7 +17,7 @@ feature {NONE} -- Initialization
 			retain_secret_names (a_adapter.secret_environment_names)
 		ensure
 			adapter_selected: kind.same_string (a_adapter.kind)
-			no_replacements: adapter_generation = 0
+			initial_adapter: adapter = a_adapter
 		end
 
 feature -- Access
@@ -60,15 +60,9 @@ feature -- Adapter lifecycle
 		do
 			mutex.lock
 			locked := True
-			-- Extend the filter before publishing the replacement. Retaining old
-			-- names protects late launches through this same shared gateway.
-			retain_secret_names (a_adapter.secret_environment_names)
-			adapter := a_adapter
-			adapter_generation := adapter_generation + 1
+			install_adapter (a_adapter)
 			mutex.unlock
 			locked := False
-		ensure
-			replacement_recorded: adapter_generation > old adapter_generation
 		rescue
 			if locked then mutex.unlock end
 		end
@@ -76,44 +70,76 @@ feature -- Adapter lifecycle
 feature -- Reads
 
 	fetch_issues_by_states (a_states: LIST [STRING_32]): SYM_TRACKER_RESULT
-		local
-			locked: BOOLEAN
 		do
-			mutex.lock
-			locked := True
-			adapter.fetch_issues_by_states (a_states)
-			create Result.make (adapter.last_issues, adapter.last_error)
-			mutex.unlock
-			locked := False
+			Result := read_snapshot (a_states, Void)
 		ensure
 			empty_short_circuit: a_states.is_empty implies Result.issues.is_empty
 			failure_has_no_issues: not Result.is_success implies Result.issues.is_empty
-		rescue
-			if locked then mutex.unlock end
-			create Result.make (create {ARRAYED_LIST [SYM_ISSUE]}.make (0),
-				create {SYM_ERROR}.make ("tracker_request", "Unexpected tracker adapter failure"))
 		end
 
 	fetch_issues_by_ids (a_ids: LIST [STRING_32]): SYM_TRACKER_RESULT
-		local
-			locked: BOOLEAN
 		do
-			mutex.lock
-			locked := True
-			adapter.fetch_issues_by_ids (a_ids)
-			create Result.make (adapter.last_issues, adapter.last_error)
-			mutex.unlock
-			locked := False
+			Result := read_snapshot (Void, a_ids)
 		ensure
 			empty_short_circuit: a_ids.is_empty implies Result.issues.is_empty
 			failure_has_no_issues: not Result.is_success implies Result.issues.is_empty
-		rescue
-			if locked then mutex.unlock end
-			create Result.make (create {ARRAYED_LIST [SYM_ISSUE]}.make (0),
-				create {SYM_ERROR}.make ("tracker_request", "Unexpected tracker adapter failure"))
+		end
+
+feature -- Completion
+
+	can_report_completion (a_config: SYM_CONFIG): BOOLEAN
+			-- Scheduler checks only the adapter's immutable configuration here.
+			-- Completion I/O belongs to a separate publisher and adapter.
+		do
+			Result := adapter.can_report_completion (a_config)
 		end
 
 feature {NONE} -- Implementation
+
+	install_adapter (a_adapter: SYM_TRACKER_ADAPTER)
+			-- Called with the mutex held, including during postcondition checks.
+			-- Keep old secret names for workers preparing a late launch.
+		do
+			retain_secret_names (a_adapter.secret_environment_names)
+			adapter := a_adapter
+		ensure
+			selected: adapter = a_adapter
+			filter_not_reduced: retained_secret_names.count >= old retained_secret_names.count
+		end
+
+	read_snapshot (a_states, a_ids: detachable LIST [STRING_32]): SYM_TRACKER_RESULT
+			-- A rescue without retry re-raises the exception. Re-enter only
+			-- to return a failure, never to repeat the adapter operation.
+		require
+			one_filter: (a_states /= Void) /= (a_ids /= Void)
+		local
+			locked, failed: BOOLEAN
+		do
+			if failed then
+				create Result.make (create {ARRAYED_LIST [SYM_ISSUE]}.make (0),
+					create {SYM_ERROR}.make ("tracker_request", "Unexpected tracker adapter failure"))
+			else
+				mutex.lock
+				locked := True
+				if attached a_states as states then
+					adapter.fetch_issues_by_states (states)
+				elseif attached a_ids as ids then
+					adapter.fetch_issues_by_ids (ids)
+				end
+				create Result.make (adapter.last_issues, adapter.last_error)
+				mutex.unlock
+				locked := False
+			end
+		ensure
+			failure_has_no_issues: not Result.is_success implies Result.issues.is_empty
+		rescue
+			if locked then mutex.unlock end
+			if not failed then
+				locked := False
+				failed := True
+				retry
+			end
+		end
 
 	retain_secret_names (a_names: ITERABLE [STRING_32])
 			-- Called during initialization or while the gateway mutex is held.
@@ -134,8 +160,9 @@ feature {NONE} -- Implementation
 
 	adapter: SYM_TRACKER_ADAPTER
 
-	adapter_generation: NATURAL_64
-
 	mutex: MUTEX
+
+invariant
+	adapter_lock_available: mutex.is_set
 
 end

@@ -45,6 +45,28 @@ feature -- Result
 
 	is_running: BOOLEAN
 
+feature {SYM_AGENT_WORKER} -- Worker controls
+
+	set_stop_check (a_check: detachable FUNCTION [BOOLEAN])
+			-- A graceful stop may precede the scheduler's cancellation callback.
+		require
+			idle: not is_running
+		do
+			stop_check := a_check
+		ensure
+			check_bound: stop_check = a_check
+		end
+
+	set_stall_timer (a_timer: SYM_CODEX_STALL_TIMER)
+			-- Owned by the worker for exactly one attempt.
+		require
+			idle: not is_running
+		do
+			stall_timer := a_timer
+		ensure
+			timer_bound: stall_timer = a_timer
+		end
+
 feature -- Events and cancellation
 
 	set_event_handler (a_handler: detachable PROCEDURE [SYM_AGENT_EVENT])
@@ -75,7 +97,8 @@ feature -- Events and cancellation
 		end
 
 	cancel
-			-- Request cancellation and stop the active app-server process.
+			-- Interrupt the active process, leaving the owning worker responsible
+			-- for finishing startup, joining listeners and clearing session state.
 		local
 			active_client: detachable SYM_APP_SERVER_CLIENT
 			locked, retried: BOOLEAN
@@ -88,8 +111,7 @@ feature -- Events and cancellation
 				control_lock.unlock
 				locked := False
 				if attached active_client as current_client then
-					remember_session (current_client)
-					stop_client_safely (current_client)
+					current_client.request_cancel
 				end
 			end
 		ensure
@@ -117,6 +139,7 @@ feature -- Execution
 		local
 			workspace: detachable SYM_WORKSPACE
 			new_client: SYM_APP_SERVER_CLIENT
+			secret_names: ARRAYED_LIST [STRING_32]
 			failure: SYM_ERROR
 			cleaned, retried: BOOLEAN
 			caught: detachable EXCEPTION
@@ -137,14 +160,14 @@ feature -- Execution
 						set_failure (failure, False, False, a_issue)
 					end
 				else
-					workspace_manager.create_for_issue (a_issue.identifier, a_config)
+					workspace_manager.create_for_attempt (a_issue.identifier, a_config, agent hook_permitted)
 					workspace := workspace_manager.workspace
 					if attached workspace as prepared_workspace then
 						if is_cancellation_requested then
 							set_cancelled (a_issue)
-						elseif not workspace_manager.run_before_run (prepared_workspace, a_config) then
+						elseif not workspace_manager.run_before_run (prepared_workspace, a_config, agent hook_permitted) then
 							if attached workspace_manager.error as hook_error then
-								set_failure (hook_error, True, False, a_issue)
+								set_failure (hook_error, not hook_error.code.same_string ("agent_cancelled"), False, a_issue)
 							else
 								create failure.make ("workspace_hook_error", "before_run hook failed")
 								set_failure (failure, True, False, a_issue)
@@ -161,18 +184,21 @@ feature -- Execution
 								create failure.make ("template_render_error", "Prompt rendering failed")
 								set_failure (failure, True, False, a_issue)
 							else
-								create new_client.make_with_logger (logger)
+								new_client := new_app_server_client
+								new_client.set_stop_check (stop_check)
+								if attached stall_timer as timer then new_client.set_stall_timer (timer) end
 								publish_client (new_client)
 								new_client.set_event_handler (current_event_handler)
+								secret_names := a_tracker.secret_environment_names
 								if is_cancellation_requested then
 									set_cancelled (a_issue)
 								else
-									new_client.start_session (prepared_workspace, a_config,
-										a_tracker.secret_environment_names)
-									if attached new_client.last_error as startup_error then
-										set_client_failure (startup_error, a_issue)
-									elseif is_cancellation_requested then
+									new_client.start_event_delivery (logger)
+									new_client.start_session (prepared_workspace, a_config, secret_names)
+									if is_cancellation_requested then
 										set_cancelled (a_issue)
+									elseif attached new_client.last_error as startup_error then
+										set_client_failure (startup_error, a_issue)
 									else
 										outcome := execute_turns (prompt_renderer.rendered_prompt, a_issue, prepared_workspace, a_config, a_tracker, new_client)
 									end
@@ -183,7 +209,7 @@ feature -- Execution
 						cleaned := True
 					else
 						if attached workspace_manager.error as workspace_error then
-							set_failure (workspace_error, True, False, a_issue)
+							set_failure (workspace_error, not workspace_error.code.same_string ("agent_cancelled"), False, a_issue)
 						else
 							create failure.make ("workspace_error", "Workspace preparation returned no workspace")
 							set_failure (failure, True, False, a_issue)
@@ -195,14 +221,18 @@ feature -- Execution
 		ensure
 			not_running: not is_running
 			outcome_available: outcome /= Void
-			client_stopped: attached client as last_client implies not last_client.has_live_process
+			client_released: attached client as last_client implies not last_client.has_pending_cleanup
 		rescue
 			-- A tracker, app-server call or hook callback may raise with its input in the description.
 			caught := {EXCEPTION_MANAGER}.last_exception
 			retried := True
 			if outcome = Void then
-				create failure.make ("agent_runner_error", "Unexpected per-issue runner failure")
-				set_failure (failure, True, False, a_issue)
+				if is_cancellation_requested then
+					set_cancelled (a_issue)
+				else
+					create failure.make ("agent_runner_error", "Unexpected per-issue runner failure")
+					set_failure (failure, True, False, a_issue)
+				end
 			end
 			if not cleaned and then attached workspace as prepared_workspace then
 				finish_attempt (prepared_workspace, a_issue.identifier, a_config)
@@ -226,6 +256,10 @@ feature {NONE} -- Turn loop
 		a_tracker: SYM_TRACKER_GATEWAY;
 		a_client: SYM_APP_SERVER_CLIENT
 	): SYM_WORKER_OUTCOME
+		require
+			valid_config: a_config.is_valid
+			valid_issue: a_issue.is_core_valid
+			thread_acknowledged: not a_client.thread_id.is_empty
 		local
 			current_issue: SYM_ISSUE
 			prompt: STRING_32
@@ -269,19 +303,23 @@ feature {NONE} -- Turn loop
 							refreshed_issue := issue_by_id (refresh.issues, a_issue.id)
 							if not attached refreshed_issue as latest then
 								create Result.make_success ("Issue was not returned by the tracker refresh",
-									session_id_for (a_client), a_client.turn_count, Void)
+									session_id_for (a_client), a_client.turn_count, Void, Void)
 							elseif a_config.is_terminal_state (latest.state) then
 								create Result.make_terminal ("Issue reached a terminal state",
 									session_id_for (a_client), a_client.turn_count, latest)
+							elseif not latest.identifier.same_string (a_issue.identifier) then
+									-- A continuation belongs in the newly assigned workspace.
+								create Result.make_success ("Issue workspace identifier changed",
+									session_id_for (a_client), a_client.turn_count, latest, Void)
 							elseif not a_config.is_active_state (latest.state) then
 								create Result.make_success ("Issue is no longer in an active state",
-									session_id_for (a_client), a_client.turn_count, latest)
+									session_id_for (a_client), a_client.turn_count, latest, Void)
 							elseif not is_routable (latest, a_config) then
 								create Result.make_success (routability_message (latest, a_config),
-									session_id_for (a_client), a_client.turn_count, latest)
+									session_id_for (a_client), a_client.turn_count, latest, Void)
 							elseif turn_number >= a_config.max_turns then
 								create Result.make_success ("Maximum turns reached while the issue remains active",
-									session_id_for (a_client), a_client.turn_count, latest)
+									session_id_for (a_client), a_client.turn_count, latest, a_client.final_answer)
 							else
 								current_issue := latest
 								turn_number := turn_number + 1
@@ -293,6 +331,9 @@ feature {NONE} -- Turn loop
 			end
 		ensure
 			turn_limit_observed: Result.turn_count <= a_config.max_turns
+			answer_matches_workspace: Result.final_answer /= Void implies
+				attached Result.latest_issue as refreshed and then refreshed.identifier.same_string (a_issue.identifier)
+			same_tracker_id: attached Result.latest_issue as latest implies latest.id.same_string (a_issue.id)
 		end
 
 	issue_by_id (a_issues: ITERABLE [SYM_ISSUE]; a_id: READABLE_STRING_GENERAL): detachable SYM_ISSUE
@@ -302,6 +343,8 @@ feature {NONE} -- Turn loop
 					Result := cursor.item
 				end
 			end
+		ensure
+			exact_match: attached Result as issue implies issue.id.same_string_general (a_id)
 		end
 
 	is_routable (a_issue: SYM_ISSUE; a_config: SYM_CONFIG): BOOLEAN
@@ -316,13 +359,16 @@ feature {NONE} -- Turn loop
 			create Result.make_from_string ("Issue is active but no longer routable (dispatchable=")
 			Result.append_string_general (a_issue.dispatchable.out)
 			Result.append_string_general (", labels=")
-			Result.append_string_general (json.string_array (a_issue.labels).representation)
+			{UTF_CONVERTER}.utf_8_string_8_into_string_32 (json.string_array (a_issue.labels).representation, Result)
 			Result.append_string_general (", required_labels=")
-			Result.append_string_general (json.string_array (a_config.required_labels).representation)
+			{UTF_CONVERTER}.utf_8_string_8_into_string_32 (json.string_array (a_config.required_labels).representation, Result)
 			Result.append_character (')')
 		end
 
 	continuation_prompt (a_turn_number, a_max_turns: INTEGER): STRING_32
+		require
+			continuation: a_turn_number > 1
+			within_limit: a_turn_number <= a_max_turns
 		do
 			create Result.make (600)
 			Result.append_string_general ("Continuation guidance:%N%N")
@@ -472,15 +518,16 @@ feature {NONE} -- Cleanup
 							create outcome.make_failure (cleanup_error, False, False,
 								saved_session_id, active_client.turn_count, Void)
 						end
-						-- Do not let the worker publish completion while its child can still
-						-- mutate the workspace. The orchestrator therefore retains the claim.
-						from until not active_client.has_live_process loop
-							environment.sleep (250_000_000)
-							stop_client_safely (active_client)
-						end
 					end
+					-- Exit after a timeout does not release a retained job
+					-- handle. Keep the claim until the owner finishes cleanup.
+					from until not active_client.has_pending_cleanup loop
+						environment.sleep (250_000_000)
+						stop_client_safely (active_client)
+					end
+					finish_event_delivery_safely (active_client)
 				end
-				run_after_run_safely (a_workspace, a_config)
+				run_after_run_safely (a_workspace, a_identifier, a_config)
 				if attached outcome as current_outcome and then current_outcome.is_terminal then
 					workspace_manager.remove_for_issue (a_identifier, a_config)
 					if attached workspace_manager.error as removal_error then
@@ -505,6 +552,19 @@ feature {NONE} -- Cleanup
 			retry
 		end
 
+	finish_event_delivery_safely (a_client: SYM_APP_SERVER_CLIENT)
+			-- A failed observer must not prevent hooks or workspace cleanup.
+		require
+			client_released: not a_client.has_pending_cleanup
+		local
+			failed: BOOLEAN
+		do
+			if not failed then a_client.finish_event_delivery end
+		rescue
+			failed := True
+			retry
+		end
+
 	stop_client_safely (a_client: SYM_APP_SERVER_CLIENT)
 		local
 			locked, retried: BOOLEAN
@@ -523,17 +583,38 @@ feature {NONE} -- Cleanup
 			retry
 		end
 
-	run_after_run_safely (a_workspace: SYM_WORKSPACE; a_config: SYM_CONFIG)
+	run_after_run_safely (a_workspace: SYM_WORKSPACE; a_identifier: READABLE_STRING_GENERAL; a_config: SYM_CONFIG)
 		local
 			retried: BOOLEAN
+			permission: detachable FUNCTION [BOOLEAN]
 		do
 			if not retried then
-				workspace_manager.run_after_run (a_workspace, a_config)
+				-- Cleanup always runs. Only allow a successful handoff while the
+				-- refreshed issue is still assigned to this workflow.
+				if a_config.after_run_hook /= Void and then
+					attached outcome as result_info and then result_info.is_success and then
+					not result_info.is_terminal and then attached result_info.latest_issue as latest and then
+					latest.identifier.same_string_general (a_identifier) and then
+					a_config.is_active_state (latest.state) and then is_routable (latest, a_config) and then
+					a_config.workflow_is_current and then not is_cancellation_requested
+				then
+						-- Check cancellation again after hook callbacks and any
+						-- wait for a native process creation slot.
+					permission := agent hook_permitted
+				end
+				workspace_manager.run_after_run (a_workspace, a_config, permission)
 			end
 		rescue
 			logger.error_last_exception_type ("runner_after_run_failed")
 			retried := True
 			retry
+		end
+
+	stop_check: detachable FUNCTION [BOOLEAN]
+
+	hook_permitted: BOOLEAN
+		do
+			Result := not is_cancellation_requested
 		end
 
 feature {NONE} -- Synchronized control state
@@ -584,7 +665,9 @@ feature {NONE} -- Synchronized control state
 		local
 			locked, retried: BOOLEAN
 		do
-			if retried then
+				-- The scheduler can still be polling when a graceful stop
+				-- arrives. Check the local flag after any wait on the scheduler.
+			if retried or else (attached stop_check as stopped and then stopped.item ([])) then
 				Result := True
 			else
 				control_lock.lock
@@ -658,6 +741,11 @@ feature {NONE} -- Synchronized control state
 
 feature {NONE} -- Collaborators
 
+	new_app_server_client: SYM_APP_SERVER_CLIENT
+		do
+			create Result.make_with_logger (logger)
+		end
+
 	logger: SYM_LOGGER
 
 	workspace_manager: SYM_WORKSPACE_MANAGER
@@ -665,6 +753,8 @@ feature {NONE} -- Collaborators
 	prompt_renderer: SYM_PROMPT_RENDERER
 
 	event_handler: detachable PROCEDURE [SYM_AGENT_EVENT]
+
+	stall_timer: detachable SYM_CODEX_STALL_TIMER
 
 	cancel_requested: BOOLEAN
 
@@ -693,7 +783,8 @@ invariant
 	workspace_manager_attached: workspace_manager /= Void
 	prompt_renderer_attached: prompt_renderer /= Void
 	last_session_id_attached: last_session_id /= Void
-	control_lock_attached: control_lock /= Void
-	client_stop_lock_attached: client_stop_lock /= Void
+	control_lock_available: control_lock.is_set
+	client_stop_lock_available: client_stop_lock.is_set
+	distinct_locks: control_lock /= client_stop_lock
 
 end

@@ -12,6 +12,7 @@ feature {NONE} -- Initialization
 	make (a_workflow: SYM_WORKFLOW)
 		do
 			workflow_path := a_workflow.path
+			workflow_signature := a_workflow.signature
 			create tracker_kind.make_empty
 			create tracker_provider.make_empty
 			create required_labels.make (0)
@@ -25,6 +26,7 @@ feature {NONE} -- Initialization
 			validate
 		ensure
 			source_path_set: workflow_path.is_equal (a_workflow.path)
+			signature_set: workflow_signature.same_string (a_workflow.signature)
 		end
 
 feature -- Status
@@ -46,6 +48,24 @@ feature -- Status
 feature -- Source
 
 	workflow_path: PATH
+
+	workflow_signature: STRING_32
+
+	workflow_is_current: BOOLEAN
+			-- Compare with this accepted workflow without reloading the scheduler.
+		local
+			loader: SYM_WORKFLOW_LOADER
+			failed: BOOLEAN
+		do
+			if not failed then
+				create loader.make
+				loader.load (workflow_path)
+				Result := attached loader.workflow as on_disk and then workflow_signature.same_string (on_disk.signature)
+			end
+		rescue
+			failed := True
+			retry
+		end
 
 feature -- Tracker
 
@@ -127,14 +147,14 @@ feature -- Queries
 		do
 			k := strings.normalized (a_state)
 			if state_concurrency.has (k) then
-				Result := state_concurrency.found_item
+				Result := state_concurrency [k]
 			else
 				Result := max_concurrent_agents
 			end
 		ensure
 			positive_when_valid: is_valid implies Result > 0
 			configured_limit: state_concurrency.has (strings.normalized (a_state)) implies
-				Result = state_concurrency.found_item
+				Result = state_concurrency [strings.normalized (a_state)]
 			default_limit: not state_concurrency.has (strings.normalized (a_state)) implies
 				Result = max_concurrent_agents
 		end
@@ -301,7 +321,9 @@ feature {NONE} -- Extraction
 			expanded_value: detachable STRING_32
 			p: PATH
 		do
-			if strings.is_blank (a_raw) then
+			if a_raw.has ('%U') then
+				set_error ("invalid_workspace_root", "workspace.root cannot contain NUL")
+			elseif strings.is_blank (a_raw) then
 				set_error ("invalid_workspace_root", "workspace.root must not be blank")
 			else
 				expanded_value := expanded_path (a_raw)
@@ -416,6 +438,9 @@ feature {NONE} -- Validation
 	set_error (a_code, a_message: READABLE_STRING_GENERAL)
 		do
 			if error = Void then create error.make (a_code, a_message) end
+		ensure
+			failure_recorded: error /= Void
+			first_error_preserved: old error /= Void implies error = old error
 		end
 
 	normalized_list_has (a_list: ITERABLE [READABLE_STRING_GENERAL]; a_value: READABLE_STRING_GENERAL): BOOLEAN
@@ -441,6 +466,9 @@ feature {NONE} -- Shared helpers
 	environment: EXECUTION_ENVIRONMENT once create Result end
 
 invariant
+	source_identified: not workflow_signature.is_empty
+	valid_workspace: error = Void implies not workspace_root.is_empty
+	command_safe_for_native_call: error = Void implies not codex_command.has ('%U')
 	provider_attached: tracker_provider /= Void
 	state_limits_attached: state_concurrency /= Void
 	positive_state_limits: across state_concurrency as cursor all cursor.item > 0 end
