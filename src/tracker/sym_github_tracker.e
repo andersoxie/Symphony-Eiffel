@@ -198,7 +198,7 @@ feature {NONE} -- Requests and atomic snapshots
 		do
 			runner.run_for_completion ("gh", request_arguments (a_number), request_directory, request_timeout_ms, Void, Void)
 			if runner.last_result.is_success and then not runner.last_output_truncated and then
-				attached json.parsed_object (runner.last_result.output) as record
+				attached {JSON_OBJECT} json.parsed_tracker_value (runner.last_result.output) as record
 			then
 				codec.decode (record, repository, hostname)
 				Result := codec.issue
@@ -324,7 +324,7 @@ feature {NONE} -- Requests and atomic snapshots
 			seen_ids, seen_identifiers, seen_keys: HASH_TABLE [BOOLEAN, STRING_32]
 			identifier_key, workspace_key: STRING_32
 		do
-			if attached {JSON_ARRAY} json.parsed_value (a_text) as pages and then not pages.is_empty then
+			if attached {JSON_ARRAY} json.parsed_tracker_value (a_text) as pages and then not pages.is_empty then
 				create seen_ids.make (100)
 				create seen_identifiers.make (100)
 				create seen_keys.make (100)

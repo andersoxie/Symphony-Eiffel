@@ -165,6 +165,13 @@ feature -- Completion comments
 				assert ("malformed key rejected", json.parsed_object ("{%"" + invalid.item + "%":1}") = Void)
 				assert ("malformed value rejected", json.parsed_value ("[%"" + invalid.item + "%"]") = Void)
 			end
+			across <<"\uD800", "\uDC00", "\ud800\uD800", "\uDC00\ud800", "\ud800x\udc00", "\uD800\\uDC00">> as invalid loop
+				assert ("malformed escape in field name rejected", json.parsed_object ("{%"" + invalid.item + "%":1}") = Void)
+				assert ("malformed escape in tracker value rejected", json.parsed_tracker_value ("[%"" + invalid.item + "%"]") = Void)
+			end
+			assert ("literal backslash and real replacement character preserved",
+				attached {JSON_OBJECT} json.parsed_tracker_value ("{%"label%":%"\\uD800|\uFFFD|\ud83d\ude80%"}") as valid_object and then
+				attached json.string (valid_object, "label") as label and then label.same_string ({STRING_32} "\uD800|%/65533/|%/128640/"))
 			across <<"%/194/%/128/", "%/223/%/191/", "%/224/%/160/%/128/", "%/237/%/159/%/191/",
 				"%/238/%/128/%/128/", "%/240/%/144/%/128/%/128/", "%/244/%/143/%/191/%/191/">> as valid loop
 				assert ("valid scalar boundary accepted", json.parsed_value ("[%"" + valid.item + "%"]") /= Void)
@@ -262,6 +269,27 @@ feature -- Completion comments
 			tracker.report_completion (current_config, issue, "same label", agent workflow_unchanged, agent workflow_unchanged)
 			assert ("escaped object label permits the same comment", runner.pending_count = 0 and then
 				attached runner.body_file as posted and then posted.last_string.same_string ("same label") and then not posted.exists)
+
+				-- The replacement character is itself a valid routing label.
+			current_config.required_labels.extend ({STRING_32} "%/65533/")
+			source.replace (json.string_array (<<{STRING_32} "team", {STRING_32} "%/128640/ ready", {STRING_32} "%/65533/">>), "labels")
+			runner.enqueue_success (snapshot (<<page (<<source>>)>>))
+			issue := gateway.fetch_issues_by_states (strings (<<"open">>)).issues.first
+			assert ("literal replacement label accepted", policy.is_candidate (issue, current_config))
+			malformed := source.representation
+			malformed.replace_substring_all ("%/239/%/191/%/189/", "\uD800")
+			runner.enqueue_success ("[[" + malformed + "]]")
+			tracker.fetch_issues_by_states (strings (<<"open">>))
+			assert ("lone surrogate never dispatches", tracker.last_error /= Void and tracker.last_issues.is_empty)
+			before := runner.call_count
+			runner.enqueue_success (malformed)
+			tracker.report_completion (current_config, issue, "stale", agent workflow_unchanged, agent workflow_unchanged)
+			assert ("lone surrogate cannot authorize a comment", runner.call_count = before + 1 and runner.body_file = Void)
+			runner.enqueue_success (source.representation)
+			runner.enqueue_success ("")
+			tracker.report_completion (current_config, issue, "valid", agent workflow_unchanged, agent workflow_unchanged)
+			assert ("valid label still posts after malformed refresh", runner.pending_count = 0 and then
+				attached runner.body_file as recovered and then recovered.last_string.same_string ("valid") and then not recovered.exists)
 		end
 
 	test_comment_failure_cleanup_and_recovery

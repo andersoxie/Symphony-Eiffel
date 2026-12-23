@@ -123,7 +123,7 @@ feature {NONE} -- Reading
 				last_issues.wipe_out
 				create last_error.make ("tracker_request", "Unexpected error while reading JSON tracker file")
 			elseif attached read_snapshot as data then
-				if not data.is_empty then v := json.parsed_value (data) end
+				if not data.is_empty then v := json.parsed_tracker_value (data) end
 				if attached {JSON_ARRAY} v as root_array then
 					a := root_array
 				elseif attached {JSON_OBJECT} v as root_object then

@@ -13,7 +13,18 @@ inherit
 create
 	make_with_string
 
+feature {SYM_JSON} -- Tracker input
+
+	require_scalar_values
+			-- A tracker string can participate in routing. Ordinary message text
+			-- may still replace unpaired escapes when converted for display.
+		do
+			strict_values := True
+		end
+
 feature {NONE} -- Object keys
+
+	strict_values: BOOLEAN
 
 	keys: detachable HASH_TABLE [BOOLEAN, STRING_32]
 			-- Present only while reading the keys of the current object.
@@ -41,20 +52,46 @@ feature {NONE} -- Object keys
 			name: STRING_32
 		do
 			Result := Precursor
-			if attached keys as seen and then attached Result as key then
-				name := key.unescaped_string_32
-				if key.item.has ('\') then
-					name := {SYM_STRINGS}.unicode_scalars (name)
-						-- JSON_STRING equality uses the encoded bytes. Canonicalize
-						-- ASCII field names without re-encoding supplementary keys.
-					if across name as c all c.item.natural_32_code <= 0x7F end then
-						Result := {SYM_JSON}.encoded_string (name)
+			if not has_error and then attached Result as token and then
+				(keys /= Void or else (strict_values and then token.item.has_substring ("\u")))
+			then
+				name := token.unescaped_string_32
+				if token.item.has ('\') and then not has_paired_surrogates (name) then
+					report_error ("Unpaired surrogate in JSON string")
+				elseif attached keys as seen then
+					if token.item.has ('\') then
+						name := {SYM_STRINGS}.unicode_scalars (name)
+							-- JSON_STRING equality uses the encoded bytes. Canonicalize
+							-- ASCII field names without re-encoding supplementary keys.
+						if across name as c all c.item.natural_32_code <= 0x7F end then
+							Result := {SYM_JSON}.encoded_string (name)
+						end
+					end
+					seen.put (True, name)
+					if seen.conflict then
+						report_error ("Duplicate JSON object key")
 					end
 				end
-				seen.put (True, name)
-				if seen.conflict then
-					report_error ("Duplicate JSON object key")
+			end
+		end
+
+	has_paired_surrogates (a_value: STRING_32): BOOLEAN
+			-- Check decoded characters, so a literal backslash followed by uD800
+			-- is distinct from an escaped UTF-16 code unit.
+		local
+			i: INTEGER
+		do
+			Result := True
+			from i := 1 until i > a_value.count or else not Result loop
+				inspect a_value.code (i)
+				when 0xD800 .. 0xDBFF then
+					i := i + 1
+					Result := i <= a_value.count and then a_value.code (i) >= 0xDC00 and then a_value.code (i) <= 0xDFFF
+				when 0xDC00 .. 0xDFFF then
+					Result := False
+				else
 				end
+				i := i + 1
 			end
 		end
 

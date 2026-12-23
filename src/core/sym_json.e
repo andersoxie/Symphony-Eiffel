@@ -7,16 +7,17 @@ class
 feature -- Parsing
 
 	parsed_value (a_text: READABLE_STRING_8): detachable JSON_VALUE
-		local
-			p: SYM_JSON_PARSER
 		do
-			if is_valid_wire_text (a_text) then
-				create p.make_with_string (a_text.to_string_8)
-				p.parse_content
-				if p.is_valid then
-					Result := p.parsed_json_value
-				end
-			end
+			Result := parsed_wire_value (a_text, False)
+		ensure
+			attached_result_has_representation:
+				attached Result as value implies not value.representation.is_empty
+		end
+
+	parsed_tracker_value (a_text: READABLE_STRING_8): detachable JSON_VALUE
+			-- Never let a malformed escape become a valid U+FFFD label or issue ID.
+		do
+			Result := parsed_wire_value (a_text, True)
 		ensure
 			attached_result_has_representation:
 				attached Result as value implies not value.representation.is_empty
@@ -211,6 +212,20 @@ feature -- Construction
 		end
 
 feature {NONE} -- Wire encoding
+
+	parsed_wire_value (a_text: READABLE_STRING_8; a_tracker: BOOLEAN): detachable JSON_VALUE
+		local
+			p: SYM_JSON_PARSER
+		do
+			if is_valid_wire_text (a_text) then
+				create p.make_with_string (a_text.to_string_8)
+				if a_tracker then p.require_scalar_values end
+				p.parse_content
+				if p.is_valid then
+					Result := p.parsed_json_value
+				end
+			end
+		end
 
 	is_valid_wire_text (a_text: READABLE_STRING_8): BOOLEAN
 			-- Reject invalid bytes before JSON_STRING can reinterpret a field.
