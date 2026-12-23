@@ -30,6 +30,7 @@ foreach ($directory in $checkout, $metadata) {
 $attemptFile = Join-Path $metadata 'symphony-attempt'
 $requestFile = Join-Path $workspace '.symphony-publish.json'
 $pendingFile = Join-Path $metadata 'symphony-pending.json'
+$guardFile = Join-Path $metadata 'symphony-pending.guard'
 $bodyFile = Join-Path $metadata 'symphony-pr-body.md'
 $resultFile = Join-Path $metadata 'symphony-pr-url'
 
@@ -255,6 +256,34 @@ function Assert-PublicationCheckout([string] $ExpectedBranch, [string] $Expected
     }
 }
 
+function Get-HandoffDigest($Pending) {
+    # Persist the selected fields separately so a later Prepare can tell a
+    # replacement from a legacy journal. The commit ID is pinned after commit.
+    $fields = [ordered]@{
+        branch = $Pending.branch
+        parent = $Pending.parent
+        tree = $Pending.tree
+        files = @($Pending.files)
+        title = $Pending.title
+        body = $Pending.body
+    } | ConvertTo-Json -Compress
+    $sha = [Security.Cryptography.SHA256]::Create()
+    try {
+        [BitConverter]::ToString($sha.ComputeHash($utf8.GetBytes($fields))).Replace('-', '')
+    } finally {
+        $sha.Dispose()
+    }
+}
+
+function Assert-PendingHandoff($Pending) {
+    if (Test-Path -LiteralPath $guardFile) {
+        if (((Get-Item -LiteralPath $guardFile -Force).Attributes -band [IO.FileAttributes]::ReparsePoint) -or
+            -not (Get-HandoffDigest $Pending).Equals((Read-PublicationText $guardFile), [StringComparison]::Ordinal)) {
+            throw 'The pending journal changed. Restore the original handoff before retrying.'
+        }
+    }
+}
+
 function Assert-PendingJournal([string] $Expected) {
     # A slow Git or GitHub request can outlive the journal it started with.
     # Do not publish, roll back or consume a different handoff.
@@ -267,6 +296,7 @@ function Assert-PendingJournal([string] $Expected) {
 
 function Clear-UncommittedPublication($Pending, [string] $Journal) {
     Assert-PendingJournal $Journal
+    Assert-PendingHandoff $Pending
     # A failing commit hook may itself have staged edits. Preserve those and
     # the journal for inspection, just as on recovery from an interrupted commit.
     $index = Invoke-CheckoutGit write-tree
@@ -286,6 +316,7 @@ function Clear-UncommittedPublication($Pending, [string] $Journal) {
     Assert-PublicationCheckout $Pending.branch $Pending.parent
     Assert-PendingJournal $Journal
     [IO.File]::Delete($pendingFile)
+    [IO.File]::Delete($guardFile)
 }
 
 function Publish-PendingCommit([string] $ExpectedJournal) {
@@ -321,6 +352,11 @@ function Publish-PendingCommit([string] $ExpectedJournal) {
     }
     Assert-PublicationPaths $pending
     Assert-PublicationTitle $pending.title
+    Assert-PendingHandoff $pending
+    if (-not (Test-Path -LiteralPath $guardFile)) {
+        # An older hook may have left only the journal.
+        Write-PublicationFile $guardFile (Get-HandoffDigest $pending) -CreateOnly
+    }
     if ($null -eq $recorded) {
         # The pre-commit journal also covers a crash before this write. Bind
         # the validated commit before the first network call, including on upgrade.
@@ -370,6 +406,7 @@ function Publish-PendingCommit([string] $ExpectedJournal) {
     Write-PublicationFile $resultFile $url
     Assert-PendingJournal $journal
     [IO.File]::Delete($pendingFile)
+    [IO.File]::Delete($guardFile)
     Write-Output $url
 }
 
@@ -397,7 +434,12 @@ if ($current -cmatch "^codex/issue-$number(-[a-zA-Z0-9._-]+)?$") {
 }
 Invoke-CheckoutGit status --short
 if ($Stage -eq 'Prepare') {
-    if (Test-Path -LiteralPath $pendingFile) { Publish-PendingCommit }
+    if (Test-Path -LiteralPath $pendingFile) {
+        Publish-PendingCommit
+    } else {
+        # Recovery may have stopped between deleting the two files.
+        [IO.File]::Delete($guardFile)
+    }
     $attempt = [guid]::NewGuid().ToString('N') + "-$branch-" + (Invoke-CheckoutGit rev-parse HEAD)
     Write-PublicationFile $attemptFile $attempt
     return
@@ -463,6 +505,8 @@ Assert-CurrentWorkflow
 Assert-PublicationCheckout $branch $parent
 $journal = $pending | ConvertTo-Json
 Write-PublicationFile $pendingFile $journal -CreateOnly
+# Establish the guard before staging or running any commit hooks.
+Write-PublicationFile $guardFile (Get-HandoffDigest $pending) -CreateOnly
 try {
     # Updating the real index is conditional on the old entries still matching.
     # A concurrent staging change must not be overwritten by this handoff.

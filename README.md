@@ -263,7 +263,12 @@ Get-Content -Path "$workspace\repository\.git\symphony-pr-url"
 ```
 
 If a push or PR creation fails, inspect `repository\.git\symphony-pending.json` and the
-checkout before retrying. The next eligible run retries the pending commit before starting Codex.
+checkout before retrying. Keep the adjacent `symphony-pending.guard` file with the journal.
+It lets a later run detect changes to the selected paths, branch, parent, tree, title or body.
+If they disagree, restore the original handoff before retrying. For older journals without
+a guard, the hook creates one after validating the pending commit.
+
+The next eligible run retries the pending commit before starting Codex.
 The hook records the commit ID before contacting GitHub. If the branch tip changes, recovery
 stops for inspection even when the replacement commit has the same tree. A journal left by
 an interrupted commit or an older hook must match the branch, single parent, tree and listed

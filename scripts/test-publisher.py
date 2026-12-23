@@ -91,6 +91,7 @@ class PublisherTest(unittest.TestCase):
         self.checkout = self.workspace / "repository"
         self.metadata = self.checkout / ".git"
         self.journal = self.metadata / "symphony-pending.json"
+        self.guard = self.metadata / "symphony-pending.guard"
         self.calls = self.workspace / "calls"
         self.hook = root / "hook.ps1"
         self.workflow = root / "workflow with spaces.md"
@@ -376,6 +377,7 @@ class PublisherTest(unittest.TestCase):
         self.assertEqual(self.git("diff", "--cached", "--name-only"), "")
         self.assertEqual(note.read_bytes(), b"selected\n")
         self.assertFalse(self.journal.exists())
+        self.assertFalse(self.guard.exists())
         self.assertFalse(self.calls.exists())
 
     def set_candidate_filter(self, command):
@@ -620,6 +622,18 @@ class PublisherTest(unittest.TestCase):
         self.assertEqual(self.calls.read_text().splitlines().count("pr create"), 1)
         self.assertFalse(self.journal.exists())
 
+    def test_prepare_cleans_orphaned_guard_after_journal_removal(self):
+        self.guard.write_bytes(b"left after journal removal")
+        self.handoff("Prepare")
+        self.assertFalse(self.guard.exists())
+        self.assertFalse(self.calls.exists())
+        (self.checkout / "note").write_bytes(b"selected\n")
+        self.request("note")
+        self.handoff("Publish")
+        self.assertEqual(self.calls.read_text().splitlines().count("pr create"), 1)
+        self.assertFalse(self.journal.exists())
+        self.assertFalse(self.guard.exists())
+
     def test_journal_replaced_by_post_commit_hook(self):
         (self.checkout / "note").write_bytes(b"selected\n")
         self.request("note")
@@ -627,7 +641,12 @@ class PublisherTest(unittest.TestCase):
         hook.write_bytes(b"#!/bin/sh\ncp .git/symphony-pending.json .git/original\n"
                          b"sed 's/Summary/Replaced/' .git/original >.git/symphony-pending.json\n")
         self.handoff("Publish", "pending journal changed")
-        self.assertIn("Replaced", json.loads(self.journal.read_bytes())["body"])
+        changed = self.journal.read_bytes()
+        self.assertIn("Replaced", json.loads(changed)["body"])
+        # A new PowerShell process must remember the mismatch on automatic retry.
+        self.handoff("Prepare", "pending journal changed")
+        self.assertEqual(self.journal.read_bytes(), changed)
+        self.assertTrue(self.guard.exists())
         self.assertFalse(self.calls.exists())
         self.assertEqual(self.git("branch", "--list", BRANCH, cwd=self.origin), "")
         commit = self.git("rev-parse", "HEAD")
@@ -636,6 +655,7 @@ class PublisherTest(unittest.TestCase):
         self.assertEqual(self.git("rev-parse", BRANCH, cwd=self.origin), commit)
         self.assertEqual(self.calls.read_text().splitlines().count("pr create"), 1)
         self.assertFalse(self.journal.exists())
+        self.assertFalse(self.guard.exists())
 
     def test_journal_replacement_during_pr_creation_is_not_consumed(self):
         (self.checkout / "note").write_bytes(b"selected\n")
