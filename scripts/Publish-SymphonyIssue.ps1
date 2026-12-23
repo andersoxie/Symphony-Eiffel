@@ -260,6 +260,8 @@ function Clear-UncommittedPublication($Pending, [string] $Journal) {
     $index = Invoke-CheckoutGit write-tree
     if ($index -eq $Pending.tree) {
         Assert-PublicationPaths $Pending
+        Assert-PublicationCheckout $Pending.branch $Pending.parent
+        Assert-PendingJournal $Journal
         # A two-tree merge compares index entries under Git's index lock.
         # Ignore the working tree and never replace a newly staged version.
         Invoke-CheckoutGit read-tree -i -m $Pending.tree $Pending.parent
@@ -269,6 +271,7 @@ function Clear-UncommittedPublication($Pending, [string] $Journal) {
     } elseif ($index -ne (Invoke-CheckoutGit rev-parse 'HEAD^{tree}')) {
         throw 'The staged files changed. Inspect the index before retrying.'
     }
+    Assert-PublicationCheckout $Pending.branch $Pending.parent
     Assert-PendingJournal $Journal
     [IO.File]::Delete($pendingFile)
 }

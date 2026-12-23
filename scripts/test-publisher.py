@@ -339,6 +339,31 @@ class PublisherTest(unittest.TestCase):
         self.assertTrue(self.journal.exists())
         self.assertEqual(self.git("branch", "--list", BRANCH, cwd=self.origin), "")
 
+    def test_interrupted_staging_only_rolls_back_on_selected_branch(self):
+        note = self.checkout / "note"
+        note.write_bytes(b"selected\n")
+        self.git("add", "note")
+        parent, tree = self.git("rev-parse", "HEAD"), self.git("write-tree")
+        pending = dict(branch=BRANCH, parent=parent, tree=tree, files=["note"], title="Fix", body="Test")
+        self.journal.write_bytes(json.dumps(pending).encode())
+        # git status checks the dirty file after branch selection. Move to
+        # another branch at the same commit before recovery sees the index.
+        note.write_bytes(b"override\n")
+        os.utime(note, (1_700_000_000, 1_700_000_000))
+        (self.metadata / "info/attributes").write_bytes(b"note filter=movebranch\n")
+        self.git("config", "filter.movebranch.clean", "git symbolic-ref HEAD refs/heads/main && cat")
+        self.handoff("Prepare", "checkout changed")
+        self.assertEqual(self.git("branch", "--show-current"), "main")
+        self.assertEqual(self.git("write-tree"), tree)
+        self.assertEqual(json.loads(self.journal.read_bytes()), pending)
+        self.assertFalse(self.calls.exists())
+        self.git("config", "--remove-section", "filter.movebranch")
+        self.git("symbolic-ref", "HEAD", "refs/heads/" + BRANCH)
+        self.handoff("Prepare")
+        self.assertEqual(self.git("diff", "--cached", "--name-only"), "")
+        self.assertEqual(note.read_bytes(), b"override\n")
+        self.assertFalse(self.journal.exists())
+
     def test_failed_commit_unstages_unchanged_selection(self):
         note = self.checkout / "note"
         note.write_bytes(b"selected\n")
