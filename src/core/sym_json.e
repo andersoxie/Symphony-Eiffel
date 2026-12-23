@@ -279,6 +279,14 @@ feature {NONE} -- Wire encoding
 					Result := not quoted and then (c = '%T' or c = '%N' or c = '%R')
 				elseif escaped then
 					escaped := False
+					if c = 'u' then
+							-- An incomplete key escape can otherwise consume the
+							-- closing quote and brace and advance beyond EOF.
+						Result := a_text.count - i >= 4 and then
+							a_text [i + 1].is_hexa_digit and then a_text [i + 2].is_hexa_digit and then
+							a_text [i + 3].is_hexa_digit and then a_text [i + 4].is_hexa_digit
+						if Result then i := i + 4 end
+					end
 				elseif c = '"' then
 					quoted := not quoted
 				elseif c = '\' and then quoted then

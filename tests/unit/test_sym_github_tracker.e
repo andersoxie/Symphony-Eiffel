@@ -184,6 +184,10 @@ feature -- Completion comments
 				assert ("malformed container rejected", json.parsed_value (invalid_object.item) = Void)
 			end
 			assert ("quoted delimiters do not end containers", json.parsed_value ("[{%"key%":%"}][{%"}]") /= Void)
+			across <<"{%"\u%"}", "{%"\u1%"}", "{%"\u12%"}", "{%"\u123%"}", "[%"\uZZZZ%"]">> as invalid_escape loop
+				assert ("short or nonhex escape rejected", json.parsed_value (invalid_escape.item) = Void)
+			end
+			assert ("literal partial escape accepted", json.parsed_object ("{%"\\u1%":1}") /= Void)
 			assert ("closing quotes distinguished from escaped quotes and backslashes",
 				json.parsed_value ("[%"\%"%",%"\\%",%"\\\%"%"]") /= Void)
 			across <<"%/194/%/128/", "%/223/%/191/", "%/224/%/160/%/128/", "%/237/%/159/%/191/",
