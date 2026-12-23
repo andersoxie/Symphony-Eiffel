@@ -574,10 +574,14 @@ feature {NONE} -- Responses and telemetry
 				input := usage_count (absolute, "inputTokens", "input_tokens")
 				output := usage_count (absolute, "outputTokens", "output_tokens")
 				total := usage_count (absolute, "totalTokens", "total_tokens")
-				create e.make ("notification", transport.process_id, "thread/tokenUsage/updated")
-				e.set_usage (input, output, total)
-				transport.record_activity
-				deliver (e)
+					-- The app-server owns this payload. A negative field makes the
+					-- whole cumulative snapshot unsafe to apply to the observer.
+				if input >= 0 and output >= 0 and total >= 0 then
+					create e.make ("notification", transport.process_id, "thread/tokenUsage/updated")
+					e.set_usage (input, output, total)
+					transport.record_activity
+					deliver (e)
+				end
 			end
 		end
 

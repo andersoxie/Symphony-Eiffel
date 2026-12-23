@@ -6,6 +6,9 @@ class
 
 inherit
 	SYM_APP_SERVER_CLIENT
+		export
+			{TEST_SYM_CORE} handle_async_message
+		end
 
 create
 	make_for_launch, make_with_peer

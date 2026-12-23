@@ -124,6 +124,7 @@ feature -- App-server messages
 			transport: SYM_TEST_BUFFERED_TRANSPORT
 			timer: SYM_CODEX_STALL_TIMER
 			client: SYM_TEST_LAUNCH_CLIENT
+			message, params, usage: JSON_OBJECT
 		do
 			create transport.make
 			transport.start_live_poll (False)
@@ -146,6 +147,27 @@ feature -- App-server messages
 			assert ("session snapshots are stable", client.is_started and then not client.is_started)
 			transport.start_live_poll (True)
 			assert ("liveness snapshots are stable", client.has_live_process and then not client.has_live_process)
+
+				-- Ignore a malformed cumulative update without losing a valid
+				-- snapshot or aborting the next message in checked builds.
+			create client.make_with_peer (create {SYM_CODEX_TRANSPORT}.make)
+			create message.make_empty
+			message.put_string ("thread/tokenUsage/updated", "method")
+			create params.make_empty
+			create usage.make_empty
+			usage.put_integer (3, "inputTokens")
+			usage.put_integer (4, "totalTokens")
+			params.put (usage, "tokenUsage")
+			message.put (params, "params")
+			client.handle_async_message (message, Void)
+			usage.put_integer (-1, "output_tokens")
+			usage.replace (create {JSON_NUMBER}.make_integer (10), "totalTokens")
+			client.handle_async_message (message, Void)
+			assert ("invalid update skipped", attached client.last_event as valid and then
+				valid.input_tokens = 3 and then valid.output_tokens = 0 and then valid.total_tokens = 4)
+			usage.put_integer (1, "outputTokens")
+			client.handle_async_message (message, Void)
+			assert ("telemetry resumes", attached client.last_event as next and then next.output_tokens = 1)
 		end
 
 	test_stall_timeout_reload
