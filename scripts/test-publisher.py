@@ -542,6 +542,41 @@ class PublisherTest(unittest.TestCase):
         self.assertEqual(self.git("rev-parse", BRANCH, cwd=self.origin), original)
         self.assertFalse(self.journal.exists())
 
+    def test_interrupted_journal_update_preserves_pinned_commit(self):
+        (self.checkout / "note").write_bytes(b"selected\n")
+        self.request("note")
+        self.env["CHANGE"] = "closed"
+        self.handoff("Publish", "no longer eligible")
+        del self.env["CHANGE"]
+        # Simulate interruption after the guard was pinned but before the
+        # corresponding journal update became visible.
+        pending = json.loads(self.journal.read_bytes())
+        guard, calls = self.guard.read_bytes(), self.calls.read_bytes()
+        self.guard.unlink()
+        self.handoff("Prepare", "Missing publication guard")
+        self.assertEqual(self.calls.read_bytes(), calls)
+        self.guard.write_bytes(guard)
+        original = pending.pop("commit")
+        pending.pop("guarded")
+        journal = json.dumps(pending).encode()
+        self.journal.write_bytes(journal)
+        self.git("commit", "--amend", "-m", "Unreviewed replacement")
+        amended = self.git("rev-parse", "HEAD")
+        for tip in (amended, pending["parent"]):
+            self.git("update-ref", "HEAD", tip)
+            self.handoff("Prepare", "pending commit changed")
+            self.assertEqual(self.git("write-tree"), pending["tree"])
+            self.assertEqual(self.journal.read_bytes(), journal)
+            self.assertEqual(self.guard.read_bytes(), guard)
+            self.assertEqual(self.calls.read_bytes(), calls)
+            self.assertEqual(self.git("branch", "--list", BRANCH, cwd=self.origin), "")
+        self.git("update-ref", "HEAD", original)
+        self.handoff("Prepare")
+        self.assertEqual(self.git("rev-parse", BRANCH, cwd=self.origin), original)
+        self.assertEqual(self.calls.read_text().splitlines().count("pr create"), 1)
+        self.assertFalse(self.journal.exists())
+        self.assertFalse(self.guard.exists())
+
     def test_interrupted_journal_rejects_an_extra_parent(self):
         parent = self.git("rev-parse", "HEAD")
         (self.checkout / "note").write_bytes(b"selected\n")

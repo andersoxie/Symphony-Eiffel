@@ -269,7 +269,9 @@ If they disagree, restore the original handoff before retrying. For older journa
 a guard, the hook creates one after validating the pending commit.
 
 The next eligible run retries the pending commit before starting Codex.
-The hook records the commit ID before contacting GitHub. If the branch tip changes, recovery
+The hook records the commit ID in the guard, then in the journal before contacting GitHub.
+If interrupted between writes, it can finish recording only that same commit. A journal
+marked as guarded needs its matching guard to resume. If the branch tip changes, recovery
 stops for inspection even when the replacement commit has the same tree. A journal left by
 an interrupted commit or an older hook must match the branch, single parent, tree and listed
 paths before the hook records the ID. After pushing, the hook refreshes the PR list and

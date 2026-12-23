@@ -275,12 +275,31 @@ function Get-HandoffDigest($Pending) {
     }
 }
 
-function Assert-PendingHandoff($Pending) {
-    if (Test-Path -LiteralPath $guardFile) {
-        if (((Get-Item -LiteralPath $guardFile -Force).Attributes -band [IO.FileAttributes]::ReparsePoint) -or
-            -not (Get-HandoffDigest $Pending).Equals((Read-PublicationText $guardFile), [StringComparison]::Ordinal)) {
+function Confirm-PendingHandoff($Pending, [string] $Commit) {
+    # Persist the pin first. If the journal update is interrupted, the same
+    # commit can finish it. A different tip must not be pinned or rolled back.
+    $digest = Get-HandoffDigest $Pending
+    $hasGuard = Test-Path -LiteralPath $guardFile
+    $marked = $null -ne $Pending.PSObject.Properties['guarded']
+    if ($hasGuard) {
+        if ((Get-Item -LiteralPath $guardFile -Force).Attributes -band [IO.FileAttributes]::ReparsePoint) {
+            throw 'Unexpected publication guard link.'
+        }
+        $guard = Read-PublicationText $guardFile
+        if ($guard.StartsWith("$digest ", [StringComparison]::Ordinal)) {
+            if (-not $Commit -or -not $guard.Equals("$digest $Commit", [StringComparison]::Ordinal)) {
+                throw 'The pending commit changed. Restore the original tip before retrying.'
+            }
+            return
+        }
+        if ($marked -or -not $guard.Equals($digest, [StringComparison]::Ordinal)) {
             throw 'The pending journal changed. Restore the original handoff before retrying.'
         }
+    } elseif ($marked) {
+        throw 'Missing publication guard. Restore it with the original journal.'
+    }
+    if ($Commit) {
+        Write-PublicationFile $guardFile "$digest $Commit" -CreateOnly:(-not $hasGuard)
     }
 }
 
@@ -296,7 +315,7 @@ function Assert-PendingJournal([string] $Expected) {
 
 function Clear-UncommittedPublication($Pending, [string] $Journal) {
     Assert-PendingJournal $Journal
-    Assert-PendingHandoff $Pending
+    Confirm-PendingHandoff $Pending
     # A failing commit hook may itself have staged edits. Preserve those and
     # the journal for inspection, just as on recovery from an interrupted commit.
     $index = Invoke-CheckoutGit write-tree
@@ -352,15 +371,13 @@ function Publish-PendingCommit([string] $ExpectedJournal) {
     }
     Assert-PublicationPaths $pending
     Assert-PublicationTitle $pending.title
-    Assert-PendingHandoff $pending
-    if (-not (Test-Path -LiteralPath $guardFile)) {
-        # An older hook may have left only the journal.
-        Write-PublicationFile $guardFile (Get-HandoffDigest $pending) -CreateOnly
-    }
-    if ($null -eq $recorded) {
-        # The pre-commit journal also covers a crash before this write. Bind
-        # the validated commit before the first network call, including on upgrade.
-        $pending | Add-Member -NotePropertyName commit -NotePropertyValue $commit
+    Assert-PendingJournal $journal
+    Confirm-PendingHandoff $pending $commit
+    $needsMarker = $null -eq $pending.PSObject.Properties['guarded']
+    if ($null -eq $recorded -or $needsMarker) {
+        # Record both fields in one atomic replacement, including on upgrade.
+        if ($null -eq $recorded) { $pending | Add-Member -NotePropertyName commit -NotePropertyValue $commit }
+        if ($needsMarker) { $pending | Add-Member -NotePropertyName guarded -NotePropertyValue $true }
         Assert-PendingJournal $journal
         $journal = $pending | ConvertTo-Json
         Write-PublicationFile $pendingFile $journal
