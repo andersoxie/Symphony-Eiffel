@@ -72,6 +72,17 @@ feature -- Fixture
 			publisher := a_publisher
 		end
 
+	interrupt_retry_refresh
+			-- A retry leaves its queue to refresh the issue. If that refresh
+			-- raises, the scheduler still owns its claim without a running worker.
+		do
+			check configured: attached effective_config as config then
+				schedule_retry ("lost", "X", "X", config, 1, 0, Void)
+				retries.remove ("lost")
+				shutdown_workers (False)
+			end
+		end
+
 	completion_state_released: BOOLEAN
 			-- Called after all worker and publisher threads have joined.
 		do

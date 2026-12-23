@@ -243,6 +243,8 @@ feature -- Publication lifecycle
 					attached publisher.last_answer as answer and then answer.same_string ("A"))
 				assert ("accounted for all exits", service.total_tokens = 15)
 				assert ("released completed and unreported IDs after drain", service.completion_state_released)
+				service.interrupt_retry_refresh
+				assert ("aborted refresh released its in-progress claim", service.completion_state_released)
 			end
 			file.delete
 		end

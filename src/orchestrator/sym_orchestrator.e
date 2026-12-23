@@ -825,7 +825,14 @@ feature {NONE} -- Workspace cleanup and shutdown
 					end
 				end
 			end
-			release_all_retries
+				-- An exception between dequeue and redispatch can leave a claim
+				-- outside both tables. All workers have joined at this point.
+			retries.wipe_out
+			claimed.wipe_out
+		ensure
+			workers_released: running.is_empty
+			retries_released: retries.is_empty
+			claims_released: claimed.is_empty
 		end
 
 	shutdown_workers_safely
@@ -840,12 +847,6 @@ feature {NONE} -- Workspace cleanup and shutdown
 			logger.error_last_exception ("orchestrator_shutdown_workers_failed")
 			retried := True
 			retry
-		end
-
-	release_all_retries
-		do
-			across retries as retry_cursor loop claimed.remove (retry_cursor.key) end
-			retries.wipe_out
 		end
 
 	capture_worker_rate_limits (a_worker: SYM_AGENT_WORKER)
