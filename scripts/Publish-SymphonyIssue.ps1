@@ -413,18 +413,24 @@ function Publish-PendingCommit([string] $ExpectedJournal) {
     if ($open) {
         $url = $open.url
     } else {
-        Write-PublicationFile $bodyFile $pending.body
+        Assert-PublicationEligible
+        Assert-PublishedTip $commit
+        # The remote ref read can block. Refresh routing before creating a
+        # body file and keep its verified bytes read-only until gh exits.
+        Assert-PublicationEligible
+        Write-PublicationFile $bodyFile $pending.body -CreateOnly
+        $reader = $null
         try {
-            Assert-PublicationEligible
-            Assert-PublishedTip $commit
-            # The remote ref read can block. Refresh routing and the workflow
-            # again immediately before requesting the PR.
-            Assert-PublicationEligible
+            $reader = [IO.File]::OpenRead($bodyFile)
+            if (-not $pending.body.Equals((Read-PublicationText $bodyFile), [StringComparison]::Ordinal)) {
+                throw 'The PR body changed before publication.'
+            }
             Assert-PublicationCheckout $branch $commit
             Assert-PendingJournal $journal $guard
             Assert-CurrentWorkflow
             $url = Invoke-IssueGitHub pr create --repo $repo --base main --head $branch --draft --title $pending.title --body-file $bodyFile
         } finally {
+            if ($reader) { $reader.Dispose() }
             [IO.File]::Delete($bodyFile)
         }
     }
@@ -444,6 +450,9 @@ function Publish-PendingCommit([string] $ExpectedJournal) {
 }
 
 function Invoke-PublicationStage {
+    # Under the exclusive checkout lease, clear a body left by a terminated
+    # publisher even if recovery finds an open PR and skips creation.
+    [IO.File]::Delete($bodyFile)
     if ($Stage -eq 'Prepare' -or $env:SYMPHONY_RUN_SUCCEEDED -cne '1') {
         # after_run also fires after cancellation, failed turns and failed tracker refreshes.
         # A worker may have written its request before the failure became visible.

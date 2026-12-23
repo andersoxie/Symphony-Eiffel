@@ -66,6 +66,11 @@ function gh {
             }
         }
         'pr create' {
+            if ($env:CHANGE -eq 'interrupt-create') {
+                Set-Content -LiteralPath opened -Value 999
+                [Console]::Error.WriteLine('Simulated exit after PR creation')
+                [Environment]::Exit(19)
+            }
             if ($env:CHANGE -eq 'guard-after-create') {
                 $guard = 'repository/.git/symphony-pending.guard'
                 Copy-Item -LiteralPath $guard -Destination snapshot
@@ -725,6 +730,20 @@ class PublisherTest(unittest.TestCase):
         self.assertFalse(self.journal.exists())
         self.assertFalse(self.guard.exists())
 
+    def test_interrupted_creation_releases_body_and_reuses_open_pr(self):
+        (self.checkout / "note").write_bytes(b"selected\n")
+        self.request("note")
+        self.env["CHANGE"] = "interrupt-create"
+        self.handoff("Publish", "Simulated exit after PR creation")
+        self.assertTrue(self.journal.exists())
+        self.assertTrue(self.guard.exists())
+        del self.env["CHANGE"]
+        self.handoff("Prepare")
+        self.assertEqual(self.calls.read_text().splitlines().count("pr create"), 1)
+        self.assertFalse((self.metadata / "symphony-pr-body.md").exists())
+        self.assertFalse(self.journal.exists())
+        self.assertFalse(self.guard.exists())
+
     def test_prepare_cannot_replay_an_inflight_pr_creation(self):
         (self.checkout / "note").write_bytes(b"selected\n")
         self.request("note")
@@ -740,6 +759,10 @@ class PublisherTest(unittest.TestCase):
                     self.assertLess(time.monotonic(), deadline)
                     time.sleep(0.02)
                 journal, guard = self.journal.read_bytes(), self.guard.read_bytes()
+                body = self.metadata / "symphony-pr-body.md"
+                self.assertEqual(body.read_bytes(), json.loads(journal)["body"].encode("utf-8"))
+                with self.assertRaises(PermissionError):
+                    body.write_bytes(b"unreviewed")
                 self.handoff("Prepare", "Publication already in progress")
                 self.assertEqual(self.journal.read_bytes(), journal)
                 self.assertEqual(self.guard.read_bytes(), guard)
