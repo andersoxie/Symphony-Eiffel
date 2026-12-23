@@ -320,7 +320,9 @@ feature {NONE} -- Extraction
 			expanded_value: detachable STRING_32
 			p: PATH
 		do
-			if strings.is_blank (a_raw) then
+			if a_raw.has ('%U') then
+				set_error ("invalid_workspace_root", "workspace.root cannot contain NUL")
+			elseif strings.is_blank (a_raw) then
 				set_error ("invalid_workspace_root", "workspace.root must not be blank")
 			else
 				expanded_value := expanded_path (a_raw)

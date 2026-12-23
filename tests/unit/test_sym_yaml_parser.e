@@ -117,6 +117,15 @@ feature -- Tests
 			end
 
 			workflow_file.open_write
+			workflow_file.put_string ("---%Ntracker: {kind: memory, active_states: [Todo], terminal_states: [Done]}%N")
+			workflow_file.put_string ("workspace: {root: %"safe\u0000suffix%"}%N---%N")
+			workflow_file.close
+			store.reload
+			assert ("reject NUL before native workspace path conversion",
+				attached store.last_error as path_error and then path_error.code.same_string ("invalid_workspace_root"))
+			assert ("invalid path keeps prior pair", not store.changed and store.workflow = original_workflow and store.config = original_config)
+
+			workflow_file.open_write
 			workflow_file.put_string ("---%N- memory%N---%N")
 			workflow_file.close
 			store.reload

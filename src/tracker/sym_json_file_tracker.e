@@ -46,7 +46,7 @@ feature -- Contract
 			last_error := Void
 			if not a_config.tracker_kind.is_case_insensitive_equal (kind) then
 				create last_error.make ("unsupported_tracker_kind", "Expected tracker.kind=json_file")
-			elseif attached json.string (a_config.tracker_provider, "path") as s and then not strings.is_blank (s) then
+			elseif attached json.string (a_config.tracker_provider, "path") as s and then not strings.is_blank (s) and then not s.has ('%U') then
 				resolved := expanded_local_path (s)
 				if attached resolved as path_text then
 					create p.make_from_string (path_text)
@@ -55,7 +55,7 @@ feature -- Contract
 					create last_error.make ("invalid_tracker_config", "json_file provider.path references a missing environment variable")
 				end
 			else
-				create last_error.make ("invalid_tracker_config", "json_file provider requires a non-empty path")
+				create last_error.make ("invalid_tracker_config", "json_file provider requires a non-empty path without NUL")
 			end
 		ensure then
 			source_only_on_success: (last_error = Void) = not source_path.is_empty
