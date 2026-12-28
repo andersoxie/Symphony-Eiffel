@@ -8,6 +8,14 @@ function Resolve-SymphonyConfiguration {
     )
 
     $defaultConfiguration = Join-Path $RepositoryRoot 'symphony.ecf'
+    if ([string]::IsNullOrWhiteSpace($env:SYMPHONY_YAML)) {
+        $yamlDirectory = Join-Path $RepositoryRoot '.build/es-libraries/Src/contrib/library/text/parser/yaml/library'
+        if (Test-Path -LiteralPath (Join-Path $yamlDirectory 'yaml.ecf') -PathType Leaf) {
+            $env:SYMPHONY_YAML = $yamlDirectory
+        } elseif ([string]::IsNullOrWhiteSpace($env:SYMPHONY_ECF)) {
+            throw 'Cannot find yaml.ecf. Follow the YAML library instructions in README.md or set SYMPHONY_YAML to its directory.'
+        }
+    }
     if (-not [string]::IsNullOrWhiteSpace($env:SYMPHONY_ECF)) {
         if (-not (Test-Path -LiteralPath $env:SYMPHONY_ECF -PathType Leaf)) {
             throw "SYMPHONY_ECF does not name a file: $($env:SYMPHONY_ECF)"

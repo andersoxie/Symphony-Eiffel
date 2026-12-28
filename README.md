@@ -67,7 +67,9 @@ git -C .build/es-libraries sparse-checkout set Src/contrib/library/text/parser/y
 git -C .build/es-libraries checkout --detach a293361e6d4a725ca339a483ecfe4ba173501ed9
 ```
 
-Set `SYMPHONY_YAML` in the shell that starts the compiler or EiffelStudio. If you already
+The PowerShell build and test scripts detect this checkout automatically when
+`SYMPHONY_YAML` is unset. For other entry points, set `SYMPHONY_YAML` in the shell
+that starts the compiler or EiffelStudio. If you already
 have the library, use its `library` directory in place of the path below.
 
 ```powershell
