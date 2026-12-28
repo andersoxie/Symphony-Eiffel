@@ -34,6 +34,17 @@ if ($env:OS -eq 'Windows_NT') {
     }
 }
 
+foreach ($level in 'debug', 'info', 'warning', 'error') {
+    $output = @(& $Executable --validate --log-level $level $workflow 2>&1)
+    if ($LASTEXITCODE -ne 0 -or -not ($output -match 'Workflow and tracker configuration are valid')) {
+        throw "Validation failed with --log-level $level."
+    }
+    $hasInfo = [bool]($output -match 'workflow_applied')
+    if ($hasInfo -ne ($level -in 'debug', 'info')) {
+        throw "Unexpected visibility of workflow_applied with --log-level $level."
+    }
+}
+
 $rawLines = @(& $Executable --once $workflow 2>&1)
 $applicationExitCode = $LASTEXITCODE
 $lines = @($rawLines | ForEach-Object { $_.ToString() })
