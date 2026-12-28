@@ -29,6 +29,9 @@ feature {NONE} -- Initialization
 			else
 				workflow_path := selected_workflow_path
 				logger := {SYM_LOGGER}.default_logger
+				if attached log_level as level then
+					logger.set_console_level (level)
+				end
 				create store.make (workflow_path)
 				create orchestrator.make (store, logger)
 				if not orchestrator.is_ready then
@@ -65,6 +68,13 @@ feature {NONE} -- Arguments
 					if once_only then argument_error := "--validate and --once are mutually exclusive" else validate_only := True end
 				elseif value.same_string ("--once") then
 					if validate_only then argument_error := "--validate and --once are mutually exclusive" else once_only := True end
+				elseif value.same_string ("--log-level") then
+					i := i + 1
+					if i > argument_count or else {SYM_LOGGER}.level_rank (argument (i)) = 0 then
+						argument_error := "--log-level requires debug, info, warning or error"
+					else
+						log_level := argument (i).to_string_32
+					end
 				elseif value.starts_with ("-") then
 					argument_error := "unknown option: " + value
 				elseif workflow_argument = Void then
@@ -94,12 +104,15 @@ feature {NONE} -- Arguments
 
 	print_usage (a_output: FILE)
 		do
-			a_output.put_string ("Usage: symphony [--validate | --once] [path-to-WORKFLOW.md]%N")
+			a_output.put_string ("Usage: symphony [--validate | --once] [--log-level LEVEL] [path-to-WORKFLOW.md]%N")
 			a_output.put_string ("%N")
 			a_output.put_string ("  --validate  Validate workflow, configuration, and tracker profile; do no work.%N")
 			a_output.put_string ("  --once      Run one scheduling cycle and wait for dispatched work to finish.%N")
+			a_output.put_string ("  --log-level LEVEL  Minimum console severity: debug (default), info, warning, error.%N")
 			a_output.put_string ("  --help      Show this help.%N")
 		end
+
+	log_level: detachable STRING_32
 
 	workflow_argument: detachable STRING_32
 

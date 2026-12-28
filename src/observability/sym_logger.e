@@ -42,6 +42,28 @@ feature -- Shared logger
 
 feature -- Levels
 
+	level_rank (a_level: READABLE_STRING_GENERAL): INTEGER
+			-- Increasing severity, or zero for an unknown level.
+		do
+			if a_level.same_string (debug_level) then
+				Result := 1
+			elseif a_level.same_string (info_level) then
+				Result := 2
+			elseif a_level.same_string (warning_level) then
+				Result := 3
+			elseif a_level.same_string (error_level) then
+				Result := 4
+			end
+		ensure
+			instance_free: class
+		end
+
+	set_console_level (a_level: READABLE_STRING_GENERAL)
+			-- Configure before starting workers. Zero keeps all events visible.
+		do
+			console_threshold := level_rank (a_level)
+		end
+
 	log_debug (a_event, a_message: READABLE_STRING_GENERAL; a_context: detachable SYM_LOG_CONTEXT)
 		require
 			event_present: not a_event.is_empty
@@ -157,7 +179,7 @@ feature -- Logging
 		do
 			l_line := event_line (a_level, a_event, a_message, a_context, a_fields)
 			l_line.append_character ('%N')
-			emit_line (l_line)
+			emit_line (l_line, console_threshold = 0 or else level_rank (a_level) >= console_threshold)
 		ensure
 			file_failure_is_sticky: old file_sink_failed implies file_sink_failed
 		end
@@ -390,24 +412,25 @@ feature {NONE} -- Redaction
 
 feature {NONE} -- Sinks
 
-	emit_line (a_line: READABLE_STRING_8)
+	console_threshold: INTEGER
+
+	emit_line (a_line: READABLE_STRING_8; show_on_console: BOOLEAN)
 			-- Serialize sink writes so every physical JSON line remains intact.
 		require
 			one_record: a_line.ends_with ("%N") and then a_line.index_of ('%N', 1) = a_line.count and then not a_line.has ('%R')
 		local
-			l_stdout_ok, l_fallback, locked: BOOLEAN
+			l_fallback, locked: BOOLEAN
 		do
 			write_lock.lock
 			locked := True
-			l_stdout_ok := write_stdout_safely (a_line)
-			l_fallback := not l_stdout_ok
+			l_fallback := show_on_console and then not write_stdout_safely (a_line)
 			if attached log_file_path then
 				if not sink_disabled then
 					sink_disabled := not append_file_safely (a_line)
 				end
 				l_fallback := l_fallback or sink_disabled
 			end
-			if l_fallback then
+			if show_on_console and l_fallback then
 				write_stderr_safely (a_line)
 			end
 			write_lock.unlock

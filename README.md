@@ -365,9 +365,12 @@ with a disposable issue before running a production queue.
 ### CLI modes
 
 ```text
-symphony [--validate | --once] [path-to-WORKFLOW.md]
+symphony [--validate | --once] [--log-level LEVEL] [path-to-WORKFLOW.md]
 ```
 
+- `--log-level LEVEL` sets the minimum severity for console logs. Choose `debug` (default),
+  `info`, `warning`, or `error`. For example, `symphony --once --log-level warning` shows
+  warnings and errors. File logs, validation results, and CLI diagnostics are unaffected.
 - With no path, Symphony selects `./WORKFLOW.md` in the process working directory.
 - `--validate` loads the workflow, checks the typed configuration and selected tracker profile, and
   exits. It deliberately does not create/remove workspaces, run hooks, poll for dispatch, or launch
