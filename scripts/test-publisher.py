@@ -68,6 +68,7 @@ function gh {
             }
         }
         'pr create' {
+            Copy-Item -LiteralPath $args[-1] -Destination created-body.md
             if ($env:CHANGE -eq 'interrupt-create') {
                 Set-Content -LiteralPath opened -Value 999
                 [Console]::Error.WriteLine('Simulated exit after PR creation')
@@ -175,6 +176,22 @@ class PublisherTest(unittest.TestCase):
         self.assertFalse(self.journal.exists())
         self.assertEqual(set(self.metadata.iterdir()), before - {self.metadata / "symphony-attempt"})
         self.assertEqual(self.git("branch", "--list", BRANCH, cwd=self.origin), "")
+
+    def test_review_notes_survive_publication_retry(self):
+        (self.checkout / "note").write_bytes(b"selected\n")
+        self.request("note")
+        path = self.workspace / ".symphony-publish.json"
+        request = json.loads(path.read_bytes())
+        request["review"] = "Check `note`.\nTry a second run."
+        path.write_text(json.dumps(request))
+        self.env["CHANGE"] = "closed"
+        self.handoff("Publish", "no longer eligible")
+        del self.env["CHANGE"]
+        self.handoff("Prepare")
+        self.assertEqual((self.workspace / "created-body.md").read_text(encoding="utf-8"),
+                         "Closes #37.\n\nSummary\n\n## Review\n\nCheck `note`.\nTry a second run.\n\n"
+                         "Remove the `symphony` label from #37 to pause further runs during review.\n\n"
+                         "## Verification\n\nTested\n")
 
     def test_file_replacing_directory(self):
         directory = self.checkout / "examples"
