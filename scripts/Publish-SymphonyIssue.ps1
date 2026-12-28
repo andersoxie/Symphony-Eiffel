@@ -191,7 +191,7 @@ function Assert-PublicationTitle($Title) {
     }
 }
 
-function Assert-PublicationEligible {
+function Assert-PublicationEligible([switch] $ForLabelRemoval) {
     $issue = ConvertFrom-PublicationJson (Invoke-IssueGitHub issue view $number --repo $repo --json 'number,state,labels')
     # Keep the array as an object property across PowerShell versions.
     $routing = ConvertFrom-PublicationJson ('{"required":' + $env:SYMPHONY_REQUIRED_LABELS + '}')
@@ -211,6 +211,12 @@ function Assert-PublicationEligible {
             [void]$labels.Add($entry.name.Trim().ToLowerInvariant())
         }
     }
+    # A previous edit may have succeeded even if its response was lost.
+    # Only cleanup of a verified PR can accept an already absent label.
+    if ($ForLabelRemoval -and -not $labels.Contains('symphony')) {
+        Assert-CurrentWorkflow
+        return $false
+    }
     foreach ($label in (@('symphony') + $routing.required)) {
         if ($label -isnot [string] -or [string]::IsNullOrWhiteSpace($label) -or
             -not $labels.Contains($label.Trim().ToLowerInvariant())) {
@@ -219,6 +225,7 @@ function Assert-PublicationEligible {
     }
     # The issue lookup itself can block while the operator edits the workflow.
     Assert-CurrentWorkflow
+    if ($ForLabelRemoval) { return $true }
 }
 
 function Get-OpenPullRequest {
@@ -423,10 +430,42 @@ function Publish-PendingCommit([string] $ExpectedJournal) {
         $journal = $pending | ConvertTo-Json
         Write-PublicationFile $pendingFile $journal
     }
-    # A resumed journal has no test result from this hook invocation.
-    if (-not $PSBoundParameters.ContainsKey('ExpectedJournal')) {
+    # Once the PR is recorded, never push again just to finish a label edit.
+    $published = $pending.PSObject.Properties['publishedUrl']
+    if ($null -ne $published) {
         Assert-CurrentWorkflow
-        & "$PSScriptRoot/Test-SymphonyPublication.ps1" -Checkout $checkout -Tree $pending.tree
+        $open = Get-OpenPullRequest
+        if (-not $open -or $published.Value -isnot [string] -or
+            -not $published.Value.Equals($open.url, [StringComparison]::Ordinal) -or
+            -not $published.Value.Equals((Read-PublicationText $resultFile), [StringComparison]::Ordinal)) {
+            throw 'The recorded pull request changed. Inspect it before retrying.'
+        }
+        $url = $published.Value
+    } else {
+        $url = Publish-VerifiedTree $pending $commit $journal $guard ($PSBoundParameters.ContainsKey('ExpectedJournal'))
+        $pending | Add-Member -NotePropertyName publishedUrl -NotePropertyValue $url
+        Assert-PendingJournal $journal $guard
+        $journal = $pending | ConvertTo-Json
+        Write-PublicationFile $pendingFile $journal
+    }
+    $remove = Assert-PublicationEligible -ForLabelRemoval
+    Assert-PublishedTip $commit
+    Assert-PublicationCheckout $branch $commit
+    Assert-PendingJournal $journal $guard
+    if ($remove) {
+        $null = Invoke-IssueGitHub issue edit $number --repo $repo --remove-label symphony
+    }
+    Assert-PendingJournal $journal $guard
+    [IO.File]::Delete($pendingFile)
+    [IO.File]::Delete($guardFile)
+    Write-Output $url
+}
+
+function Publish-VerifiedTree($pending, $commit, $journal, $guard, [bool] $AlreadyTested) {
+    # A resumed journal has no test result from this hook invocation.
+    if (-not $AlreadyTested) {
+        Assert-CurrentWorkflow
+        $null = & "$PSScriptRoot/Test-SymphonyPublication.ps1" -Checkout $checkout -Tree $pending.tree
         Assert-PendingJournal $journal $guard
     }
     # Refuse to update a branch whose pull request was already closed.
@@ -438,7 +477,7 @@ function Publish-PendingCommit([string] $ExpectedJournal) {
     Assert-PendingJournal $journal $guard
     Assert-PublicationOrigin
     Assert-CurrentWorkflow
-    Invoke-CheckoutGit push origin "${commit}:refs/heads/$branch"
+    $null = Invoke-CheckoutGit push origin "${commit}:refs/heads/$branch"
     # The push may have outlasted the PR. Discover a concurrent creation too.
     $open = Get-OpenPullRequest
     if ($open) {
@@ -474,14 +513,7 @@ function Publish-PendingCommit([string] $ExpectedJournal) {
     Assert-PublicationCheckout $branch $commit
     Assert-PendingJournal $journal $guard
     Write-PublicationFile $resultFile $url
-    # Keep recovery available if removing the dispatch label fails.
-    Assert-PublicationEligible
-    Assert-PendingJournal $journal $guard
-    $null = Invoke-IssueGitHub issue edit $number --repo $repo --remove-label symphony
-    Assert-PendingJournal $journal $guard
-    [IO.File]::Delete($pendingFile)
-    [IO.File]::Delete($guardFile)
-    Write-Output $url
+    return $url
 }
 
 function Invoke-PublicationStage {

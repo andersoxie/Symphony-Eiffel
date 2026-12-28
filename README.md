@@ -216,8 +216,8 @@ MXC under your Windows account. Only enable this workflow for code you trust to 
 Before committing, `scripts/Test-SymphonyPublication.ps1` exports `src` and `symphony.ecf`
 from the proposed Git tree to a fresh temporary directory. It uses the host's build scripts
 and integration fixtures, so changes to those tests need separate verification. A failure
-leaves the proposed files uncommitted. Recovery retests the journal's tree before pushing
-and keeps the journal if testing fails. The hook timeout is 20 minutes.
+leaves the proposed files uncommitted. Recovery retests the journal's tree before any
+retry push and keeps the journal if testing fails. The hook timeout is 20 minutes.
 
 Build the current source, then validate locally. The Python 3 tests exercise the hooks
 and completion comments with local Git, simulated Codex turns and a mock GitHub CLI.
@@ -258,7 +258,10 @@ it checks that the issue is still open, has `symphony` and every required label,
 the workflow still matches. These checks also apply when retrying a pending publication.
 
 After verifying and recording a new or updated PR, the hook removes the `symphony` label
-from #37 to stop repeat dispatch. If the edit fails, the journal remains for retry.
+from #37 to stop repeat dispatch. If the edit fails, the journal records the PR URL.
+Recovery verifies the same open PR and remote commit before retrying the label edit.
+It skips the build and push at this stage. If the label is already gone, recovery
+clears the journal without another edit.
 Symphony skips the final-answer comment when it sees the label is gone.
 After the hook, Symphony posts the final answer on #37 if the issue is still eligible.
 This can happen even when Codex requested no changes or PR creation failed. Set
