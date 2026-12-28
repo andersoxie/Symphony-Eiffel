@@ -67,7 +67,14 @@ function gh {
                 '{"number":37,"state":"OPEN","labels":[{"name":"symphony"}]}'
             }
         }
+        'issue edit' {
+            if (($args -join ' ') -cne 'issue edit 37 --repo github.com/andersoxie/Symphony-Eiffel --remove-label symphony') {
+                throw 'Unexpected label edit'
+            }
+            if ($env:CHANGE -eq 'fail-edit') { $global:LASTEXITCODE = 3 }
+        }
         'pr create' {
+            if ($env:CHANGE -eq 'fail-edit') { Set-Content -LiteralPath opened -Value 999 }
             if ($env:CHANGE -eq 'interrupt-create') {
                 Set-Content -LiteralPath opened -Value 999
                 [Console]::Error.WriteLine('Simulated exit after PR creation')
@@ -133,6 +140,9 @@ class PublisherTest(unittest.TestCase):
                         SYMPHONY_WORKFLOW_SHA256=hashlib.sha256(self.workflow.read_bytes()).hexdigest(),
                         SYMPHONY_REQUIRED_LABELS=json.dumps(["symphony"]))
         self.hook.write_text(HOOK, encoding="utf-8")
+        (root / "Test-SymphonyPublication.ps1").write_text(
+            'param($Checkout, $Tree)\nAdd-Content -LiteralPath verified -Value $Tree -Encoding Ascii\n'
+            'if ($env:CHANGE -eq "fail-tests") { throw "Host integration failed" }\n', encoding="ascii")
         script = PUBLISHER.read_text(encoding="utf-8").replace(ORIGIN, self.origin.as_posix().replace("'", "''"))
         (root / "publisher.ps1").write_text(script, encoding="utf-8-sig")
         self.workspace.mkdir()
@@ -920,11 +930,52 @@ class PublisherTest(unittest.TestCase):
         self.assertFalse(self.journal.exists())
         self.assertTrue((self.metadata / "symphony-pr-url").read_text().endswith("/999"))
 
+    def test_host_failure_blocks_commit_and_retry_push(self):
+        parent = self.git("rev-parse", "HEAD")
+        (self.checkout / "note").write_bytes(b"selected\n")
+        self.request("note")
+        self.env["CHANGE"] = "fail-tests"
+        self.handoff("Publish", "Host integration failed")
+        self.assertEqual(self.git("rev-parse", "HEAD"), parent)
+        self.assertEqual(self.git("diff", "--cached", "--name-only"), "")
+        self.assertFalse(self.journal.exists())
+        self.assertFalse(self.calls.exists())
+        self.handoff("Prepare")
+        self.request("note")
+        self.env["CHANGE"] = "fail-edit"
+        self.handoff("Publish", "GitHub issue failed with exit code 3")
+        before = self.calls.read_bytes()
+        self.env["CHANGE"] = "fail-tests"
+        self.handoff("Prepare", "Host integration failed")
+        self.assertEqual(self.calls.read_bytes(), before)
+        self.assertTrue(self.journal.exists())
+        del self.env["CHANGE"]
+        self.handoff("Prepare")
+        self.assertFalse(self.journal.exists())
+        tree = self.git("rev-parse", "HEAD^{tree}")
+        self.assertEqual((self.workspace / "verified").read_text().splitlines(), [tree] * 4)
+
+    def test_failed_label_removal_retries_on_existing_pr(self):
+        (self.checkout / "note").write_bytes(b"selected\n")
+        self.request("note")
+        self.env["CHANGE"] = "fail-edit"
+        self.handoff("Publish", "GitHub issue failed with exit code 3")
+        self.assertTrue(self.journal.exists())
+        self.assertTrue((self.metadata / "symphony-pr-url").read_text().endswith("/999"))
+        del self.env["CHANGE"]
+        self.handoff("Prepare")
+        calls = self.calls.read_text().splitlines()
+        self.assertEqual(calls.count("pr create"), 1)
+        self.assertEqual(calls.count("issue edit"), 2)
+        self.assertFalse(self.journal.exists())
+        self.assertFalse((self.metadata / "symphony-pending.guard").exists())
+
     def test_remote_tip_changed_during_pr_creation(self):
         (self.checkout / "note").write_bytes(b"selected\n")
         self.request("note")
         self.env["CHANGE"] = "move-creating"
         self.handoff("Publish", "remote branch changed")
+        self.assertNotIn("issue edit", self.calls.read_text())
         self.assertTrue(self.journal.exists())
         self.assertFalse((self.metadata / "symphony-pr-url").exists())
         self.assertFalse((self.metadata / "symphony-pr-body.md").exists())

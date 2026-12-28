@@ -195,7 +195,9 @@ codex:
   command: codex.exe app-server -c windows.sandbox=mxc -c shell_environment_policy.set.SYMPHONY_BASH=C:/Tools/PortableGit/bin/bash.exe
 ```
 
-Run `scripts/integration-test.ps1` inside the worker to exercise shell startup, two turns, and child cleanup.
+The default publisher runs `scripts/integration-test.ps1` on the Windows host because the
+workspace cleanup test creates hard links that MXC denies. The worker reports this check
+as delegated. Start Symphony with the compiler, YAML library and Git Bash available.
 
 ## Quick start
 
@@ -208,7 +210,14 @@ From the repository root, the default [WORKFLOW.md](WORKFLOW.md) selects open Gi
 `andersoxie/Symphony-Eiffel` with the `symphony` label. It runs one agent at a time for one turn.
 Review the workflow and [PowerShell publisher](scripts/Publish-SymphonyIssue.ps1) before running.
 Use a trusted checkout and queue. The hooks run on the host with your credentials and rely on
-the issue checkout's Git metadata.
+the issue checkout's Git metadata. The host compiles and executes candidate code outside
+MXC under your Windows account. Only enable this workflow for code you trust to run there.
+
+Before committing, `scripts/Test-SymphonyPublication.ps1` exports `src` and `symphony.ecf`
+from the proposed Git tree to a fresh temporary directory. It uses the host's build scripts
+and integration fixtures, so changes to those tests need separate verification. A failure
+leaves the proposed files uncommitted. Recovery retests the journal's tree before pushing
+and keeps the journal if testing fails. The hook timeout is 20 minutes.
 
 Build the current source, then validate locally. The Python 3 tests exercise the hooks
 and completion comments with local Git, simulated Codex turns and a mock GitHub CLI.
@@ -225,7 +234,7 @@ python scripts/test-default-workflow.py
 ```
 
 For live execution, configure Git author and push credentials and sign in to Codex. Authenticate
-the host's `gh` account with permission to read issues, write comments (**Issues: write**)
+the host's `gh` account with permission to read issues, remove labels and write comments (**Issues: write**)
 and create pull requests. Make sure Git Bash can find
 `codex.exe` on `PATH`. For the desktop CLI, use the [PowerShell setup in the local demo](#local-json-demo).
 The workflow passes the selected Git Bash path to the MXC worker. For a separate PortableGit
@@ -248,6 +257,9 @@ against the request before committing. Immediately before each push and draft PR
 it checks that the issue is still open, has `symphony` and every required label, and that
 the workflow still matches. These checks also apply when retrying a pending publication.
 
+After verifying and recording a new or updated PR, the hook removes the `symphony` label
+from #37 to stop repeat dispatch. If the edit fails, the journal remains for retry.
+Symphony skips the final-answer comment when it sees the label is gone.
 After the hook, Symphony posts the final answer on #37 if the issue is still eligible.
 This can happen even when Codex requested no changes or PR creation failed. Set
 `tracker.provider.comment_on_completion` to `false` to disable comments. The publishing
@@ -282,8 +294,8 @@ paths before the hook records the ID. After pushing, the hook refreshes the PR l
 checks the remote branch tip before opening or recording a PR. These are separate requests.
 A later change on GitHub can still race a write already in progress.
 
-Remove the `symphony` label during review and preserve any local results before closing the
-issue. Running `& $symphony` without `--once` keeps polling and can dispatch the same issue again.
+Reapply `symphony` to request another pass during review. Preserve any local results before
+closing the issue. Without `--once`, polling can dispatch any still-labelled issue again.
 
 ### Local JSON demo
 
@@ -418,15 +430,16 @@ Closing an already unclaimed issue
 may leave its workspace until the next service startup. Use `required_labels` to select work for
 Symphony; the core applies the usual case-insensitive label matching after each read.
 
-For a review handoff with the supplied example, keep the issue open and remove its `symphony` label.
+For review, keep the issue open. The default Windows hook removes `symphony` after publication.
+If there is no publication, remove the label manually to pause dispatch.
 The next successful refresh stops an active worker if it is no longer routable, and later polls
 will not dispatch it. Inspect the diff and checks, then preserve the results outside the disposable
 workspace before closing the issue. A commit stored only in that workspace can be deleted during
 terminal cleanup. Reapply the label to request more work on an open issue.
 
 `max_turns` limits one worker attempt. In continuous mode, an issue that remains open and has all
-required labels can run again after a successful attempt; completion does not automatically remove
-the label or close the issue. The local JSON example instead uses `dispatchable: false` or a
+required labels can run again after a successful attempt. Worker completion alone leaves labels
+and issue state unchanged. The local JSON example uses `dispatchable: false` or a
 non-active state such as `Review` for the handoff, followed by `Done` after results are preserved.
 
 The adapter invokes `gh api --paginate --slurp` for the configured host and repository, using
@@ -525,7 +538,7 @@ required label at refresh are skipped. A failed final read logs `github_comment_
 and skips the comment. The host logs `github_comment_posted` or
 `github_comment_failed` without the answer or CLI output. A failed comment does not trigger a
 retry. A separate `github_comment_cleanup_failed` event means the temporary file may remain.
-Remove the `symphony` label for review to avoid repeated runs and comments.
+If the publishing hook did not remove `symphony`, remove it for review to avoid repeated runs and comments.
 
 ## `json_file` tracker
 

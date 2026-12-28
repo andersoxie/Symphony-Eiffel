@@ -52,6 +52,12 @@ public static class FakeGitHub
             case "issue view":
                 WriteUtf8(File.ReadAllText(Path.Combine(root, "issue.json")));
                 return 0;
+            case "issue edit":
+                if (args.Length != 7 || args[2] != "37" || args[3] != "--repo" ||
+                    !Repo.Equals(args[4], StringComparison.OrdinalIgnoreCase) ||
+                    args[5] != "--remove-label" || args[6] != "symphony") return 2;
+                File.WriteAllText(Path.Combine(root, "after_run"), "");
+                return 0;
             case "pr list":
                 WriteUtf8("[]");
                 return 0;

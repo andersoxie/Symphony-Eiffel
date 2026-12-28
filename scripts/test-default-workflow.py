@@ -98,6 +98,8 @@ def exercise(exe, root):
     shutil.copyfile(FIXTURES / "fake_codex.sh", root / "fake_codex.sh")
     (root / "scripts").mkdir()
     (root / PUBLISHER).write_text(HOOK, encoding="utf-8")
+    (root / "scripts/Test-SymphonyPublication.ps1").write_text(
+        'param($Checkout, $Tree)\nAdd-Content -LiteralPath verified -Value $Tree -Encoding Ascii\n', encoding="ascii")
     publisher = (ROOT / PUBLISHER).read_text(encoding="utf-8")
     (root / "scripts/publisher.ps1").write_text(
         publisher.replace(ORIGIN, origin.as_posix().replace("'", "''")), encoding="utf-8-sig")
@@ -174,7 +176,7 @@ def exercise(exe, root):
             finished = "turn_completed" in events and "worker_completed" in events
         if not finished or events.count("workspace_hook_failed") != int(mode == "push"):
             raise ValueError(f"Unexpected worker or hook outcome in {mode}\n{log}")
-        if mode == "after_run" and ("github_comment_skipped" not in events or json.loads(refresh.read_text())["labels"]):
+        if mode in ("after_run", "retry") and ("github_comment_skipped" not in events or json.loads(refresh.read_text())["labels"]):
             raise ValueError("The host did not observe label removal during after_run.")
         if mode in ("opt_out", "missing", "read_only", *during_turn):
             if refresh.exists() or "workflow_reload_failed" in events:
@@ -184,7 +186,7 @@ def exercise(exe, root):
             if mode in ("missing", "read_only", "turn_missing") and workflow_path.exists():
                 raise ValueError("The mock did not remove the workflow.")
         # A failed PR creation does not change the successful worker outcome.
-        expect_comment = mode in ("overlapping_id", "get_unchanged", "push", "retry")
+        expect_comment = mode in ("overlapping_id", "get_unchanged", "push")
         calls = root / "body-path"
         bodies = calls.read_text(encoding="utf-8").splitlines() if calls.exists() else []
         if (len(bodies) != int(expect_comment) or events.count("github_comment_posted") != int(expect_comment)
@@ -221,6 +223,8 @@ def exercise(exe, root):
             raise ValueError("Unexpected publication attempt.")
 
     branch = "codex/issue-37"
+    if (workspace / "verified").read_text().splitlines() != [git("rev-parse", branch + "^{tree}")] * 2:
+        raise ValueError("Expected the same tree to pass host checks on Publish and Prepare.")
     if git("rev-list", "--count", "main.." + branch) != "1" or git("ls-tree", "--name-only", branch) != "selected.txt":
         raise ValueError("Expected one commit containing only the selected file.")
     if git("show", branch + ":selected.txt") != "push" or not (metadata / "symphony-pr-url").read_text().endswith("/999"):
