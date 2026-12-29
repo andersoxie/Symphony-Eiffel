@@ -542,6 +542,13 @@ function Invoke-PublicationStage {
         if ($value -isnot [string] -or [string]::IsNullOrWhiteSpace($value)) { throw 'Missing publication details.' }
     }
     Assert-PublicationTitle $request.title
+    $review = "Remove the ``symphony`` label from #$number to pause further runs during review."
+    if ($null -ne $request.PSObject.Properties['review']) {
+        if ($request.review -isnot [string] -or [string]::IsNullOrWhiteSpace($request.review)) {
+            throw 'Invalid review information.'
+        }
+        $review = "$($request.review)`n`n$review"
+    }
     if ($request.files -isnot [array]) { throw 'Expected a list of files.' }
     $paths = @($request.files)
     if ($paths.Count -eq 0) { return }
@@ -570,7 +577,7 @@ function Invoke-PublicationStage {
         tree = $tree
         files = $paths
         title = $request.title
-        body = "Closes #$number.`n`n$($request.summary)`n`n## Verification`n`n$($request.tests)`n"
+        body = "Closes #$number.`n`n$($request.summary)`n`n## Review`n`n$review`n`n## Verification`n`n$($request.tests)`n"
     }
     Assert-PublicationPaths $pending
     Assert-CurrentWorkflow

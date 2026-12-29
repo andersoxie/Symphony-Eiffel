@@ -99,6 +99,7 @@ Replace every example value below with the actual result.
   "files": ["src/path/changed_file.e", "tests/path/changed_test.e"],
   "title": "Short imperative title for the commit and PR",
   "summary": "What changed and why",
+  "review": "Where reviewers should start, behavior to check, and any remaining risks or assumptions",
   "tests": "Commands run, results, and any platform-specific checks skipped with reasons"
 }
 
