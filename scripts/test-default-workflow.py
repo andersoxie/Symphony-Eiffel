@@ -13,7 +13,7 @@ import time
 
 ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_EXE = ROOT / ".build/eiffel/EIFGENs/symphony/W_code/symphony.exe"
-ORIGIN = "https://github.com/andersoxie/Symphony-Eiffel.git"
+ORIGIN = "https://$repo.git"
 PUBLISHER = Path("scripts/Publish-SymphonyIssue.ps1")
 FIXTURES = ROOT / "tests/fixtures/default-workflow"
 HOOK = r"""
@@ -54,7 +54,7 @@ def exercise(exe, root):
                GIT_CONFIG_KEY_0="test.empty", GIT_CONFIG_VALUE_0="",
                GIT_AUTHOR_NAME="Offline test", GIT_COMMITTER_NAME="Offline test",
                GIT_AUTHOR_EMAIL="test@example.invalid", GIT_COMMITTER_EMAIL="test@example.invalid",
-               SYMPHONY_WORKFLOW_DIR="wrong", SYMPHONY_RUN_SUCCEEDED="1", SYMPHONY_WORKFLOW_PATH="wrong",
+               SYMPHONY_REPOSITORY="wrong/repo", SYMPHONY_WORKFLOW_DIR="wrong", SYMPHONY_RUN_SUCCEEDED="1", SYMPHONY_WORKFLOW_PATH="wrong",
                SYMPHONY_WORKFLOW_SHA256="wrong", SYMPHONY_REQUIRED_LABELS='["unexpected"]')
     env["PATH"] = os.pathsep.join(map(str, (root, Path(shutil.which("git")).parent, system,
                                             system / "WindowsPowerShell/v1.0")))
@@ -91,9 +91,13 @@ def exercise(exe, root):
     # Verify the host and hook hash the same raw bytes even for non-ASCII prompts.
     workflow = (ROOT / "WORKFLOW.md").read_text(encoding="utf-8") + "\nOffline test – å\n"
     workflow = workflow.replace("\ntracker:", "\nworkspace:\n  root: ./workspaces\ntracker:", 1)
-    workflow = workflow.replace(ORIGIN, "'" + origin.as_posix().replace("'", "''") + "'")
+    # The mock accepts only the CLI selection, including after reloads.
+    workflow = workflow.replace("repository: andersoxie/Symphony-Eiffel", "repository: other/project")
+    selection = ("--repo", "andersoxie/Symphony-Eiffel")
+    clone_url = "https://github.com/${SYMPHONY_REPOSITORY}.git"
+    workflow = workflow.replace(clone_url, "'" + origin.as_posix().replace("'", "''") + "'")
     workflow = workflow.replace("codex.exe --disable", "bash ../../fake_codex.sh --disable")
-    if "root: ./workspaces" not in workflow or "codex.exe" in workflow or ORIGIN in workflow:
+    if "root: ./workspaces" not in workflow or "codex.exe" in workflow or clone_url in workflow:
         raise ValueError("Could not isolate the workflow.")
     shutil.copyfile(FIXTURES / "fake_codex.sh", root / "fake_codex.sh")
     (root / "scripts").mkdir()
@@ -122,7 +126,7 @@ def exercise(exe, root):
         gate = root / ("pause-" + phase)
         gate.touch()
         with ThreadPoolExecutor(max_workers=1) as pool:
-            result = pool.submit(run, exe, "--once")
+            result = pool.submit(run, exe, "--once", *selection)
             try:
                 deadline = time.monotonic() + 45
                 while not ready.exists():
@@ -154,7 +158,7 @@ def exercise(exe, root):
         elif mode in during_get:
             log = run_with_pause("get", refresh, during_get[mode])
         else:
-            log = run(exe, "--once")
+            log = run(exe, "--once", *selection)
         if "OFFLINE_ANSWER" in log:
             raise ValueError("The final answer leaked into the host log.")
         events = [json.loads(line)["event"] for line in log.splitlines() if line.startswith("{")]
@@ -235,6 +239,11 @@ if __name__ == "__main__":
         parser.error("The repository's default workflow uses Windows PowerShell.")
     exe = args.executable.resolve(strict=True)
     subprocess.run([exe, "--validate"], cwd=ROOT, check=True)
+    for options in (["--repo"], ["--repo", "invalid"], ["--repo", "a/b", "--repo", "c/d"],
+                    ["--repo", "a/b", "examples/WORKFLOW.md"]):
+        result = subprocess.run([exe, "--validate", *options], cwd=ROOT, capture_output=True)
+        if result.returncode != 2:
+            raise ValueError(f"Expected invalid repository arguments to fail: {options}")
     with tempfile.TemporaryDirectory(prefix="workflow test ", dir=ROOT / ".build") as directory:
         exercise(exe, Path(directory))
     print("Default workflow passed overlapping requests, failed turns, late label removal, workflow changes during turn and GET, "

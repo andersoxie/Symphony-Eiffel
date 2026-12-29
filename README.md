@@ -331,8 +331,8 @@ An eligible issue in `examples/issues.json` causes `--once` to launch a real Cod
 ### GitHub Issues for another repository
 
 For manual review without automatic pushes or pull requests, start with
-[`examples/github/WORKFLOW.md`](examples/github/WORKFLOW.md). Replace
-`YOUR-OWNER/YOUR-REPO` in both the provider and clone hook, authenticate `gh` separately, and select
+[`examples/github/WORKFLOW.md`](examples/github/WORKFLOW.md). Pass
+`--repo OWNER/REPO` or replace `YOUR-OWNER/YOUR-REPO` in the provider, authenticate `gh` separately, and select
 issues with the `symphony` label. **The example posts the Codex final answer as an issue comment.**
 Grant the host **Issues: write** for comments, or set `comment_on_completion: false` for polling
 with **Issues: read**. See GitHub's
@@ -365,9 +365,15 @@ with a disposable issue before running a production queue.
 ### CLI modes
 
 ```text
-symphony [--validate | --once] [--log-level LEVEL] [path-to-WORKFLOW.md]
+symphony [--validate | --once] [--repo OWNER/REPO] [--log-level LEVEL] [path-to-WORKFLOW.md]
 ```
 
+- `--repo OWNER/REPO` overrides `tracker.provider.repository` for this process, including
+  workflow reloads. It requires a GitHub tracker. For example, run
+  `symphony --validate --repo octo/project examples/github/WORKFLOW.md`.
+  Both bundled GitHub workflows clone the selected repository. Custom clone hooks should
+  use `SYMPHONY_REPOSITORY` from the hook environment. Literal URLs stay unchanged.
+  The default Windows publisher targets github.com and the main branch.
 - `--log-level LEVEL` sets the minimum severity for console logs. Choose `debug` (default),
   `info`, `warning`, or `error`. For example, `symphony --once --log-level warning` shows
   warnings and errors. File logs, validation results, and CLI diagnostics are unaffected.

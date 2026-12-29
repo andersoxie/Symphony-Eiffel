@@ -13,7 +13,7 @@ import unittest
 
 
 PUBLISHER = Path(__file__).with_name("Publish-SymphonyIssue.ps1")
-ORIGIN = "https://github.com/andersoxie/Symphony-Eiffel.git"
+ORIGIN = "https://$repo.git"
 BRANCH = "codex/issue-37"
 HOOK = r"""
 param([string] $Stage)
@@ -129,7 +129,7 @@ class PublisherTest(unittest.TestCase):
                         GIT_ALLOW_PROTOCOL="file", GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL=str(root / "config"),
                         GIT_AUTHOR_NAME="Offline", GIT_COMMITTER_NAME="Offline",
                         GIT_AUTHOR_EMAIL="test@example.invalid", GIT_COMMITTER_EMAIL="test@example.invalid",
-                        SYMPHONY_RUN_SUCCEEDED="1", SYMPHONY_WORKFLOW_PATH=str(self.workflow),
+                        SYMPHONY_REPOSITORY="andersoxie/Symphony-Eiffel", SYMPHONY_RUN_SUCCEEDED="1", SYMPHONY_WORKFLOW_PATH=str(self.workflow),
                         SYMPHONY_WORKFLOW_SHA256=hashlib.sha256(self.workflow.read_bytes()).hexdigest(),
                         SYMPHONY_REQUIRED_LABELS=json.dumps(["symphony"]))
         self.hook.write_text(HOOK, encoding="utf-8")
@@ -165,6 +165,10 @@ class PublisherTest(unittest.TestCase):
         request = dict(attempt=(self.metadata / "symphony-attempt").read_text(), files=paths,
                        title="Fix issue", summary="Summary", tests="Tested")
         (self.workspace / ".symphony-publish.json").write_text(json.dumps(request), encoding="utf-8")
+
+    def test_repository_must_match_workspace(self):
+        self.env["SYMPHONY_REPOSITORY"] = "other/project"
+        self.handoff("Prepare", "Unexpected issue workspace")
 
     def assert_rejected(self):
         before = set(self.metadata.iterdir())
