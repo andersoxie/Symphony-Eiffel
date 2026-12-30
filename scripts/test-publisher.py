@@ -121,6 +121,9 @@ class PublisherTest(unittest.TestCase):
         self.hook = root / "hook.ps1"
         self.workflow = root / "workflow with spaces.md"
         self.workflow.write_text("Test workflow – å\n", encoding="utf-8")
+        (root / "Test-SymphonyPublication.ps1").write_text(
+            'param($Checkout, $Tree)\nAdd-Content -LiteralPath verified -Value $Tree -Encoding Ascii\n'
+            'if ($env:CHANGE -eq "fail-tests") { throw "Host integration failed" }\n', encoding="ascii")
 
         # Keep installed gh, Git credentials and network transports out of these tests.
         system = Path(os.environ["SystemRoot"]) / "System32"
@@ -177,6 +180,16 @@ class PublisherTest(unittest.TestCase):
         self.assertEqual(set(self.metadata.iterdir()), before - {self.metadata / "symphony-attempt"})
         self.assertEqual(self.git("branch", "--list", BRANCH, cwd=self.origin), "")
 
+    def test_successful_publication_leaves_labels_for_manual_review(self):
+        (self.checkout / "note").write_bytes(b"selected\n")
+        self.request("note")
+        self.handoff("Publish")
+        tree = self.git("rev-parse", BRANCH + "^{tree}", cwd=self.origin)
+        self.assertEqual((self.workspace / "verified").read_text().splitlines(), [tree])
+        calls = self.calls.read_text().splitlines()
+        self.assertEqual(calls.count("pr create"), 1)
+        self.assertNotIn("issue edit", calls)
+
     def test_review_notes_survive_publication_retry(self):
         (self.checkout / "note").write_bytes(b"selected\n")
         self.request("note")
@@ -191,7 +204,8 @@ class PublisherTest(unittest.TestCase):
         self.assertEqual((self.workspace / "created-body.md").read_text(encoding="utf-8"),
                          "Closes #37.\n\nSummary\n\n## Review\n\nCheck `note`.\nTry a second run.\n\n"
                          "Remove the `symphony` label from #37 to pause further runs during review.\n\n"
-                         "## Verification\n\nTested\n")
+                         "## Verification\n\nTested\n\nHost build and Windows integration suite passed.\n")
+        self.assertNotIn("issue edit", self.calls.read_text().splitlines())
 
     def test_file_replacing_directory(self):
         directory = self.checkout / "examples"
@@ -936,6 +950,69 @@ class PublisherTest(unittest.TestCase):
         self.assertEqual(self.calls.read_text().splitlines().count("pr create"), 1)
         self.assertFalse(self.journal.exists())
         self.assertTrue((self.metadata / "symphony-pr-url").read_text().endswith("/999"))
+
+    def test_host_child_failures_clean_candidate_and_preserve_checkout(self):
+        root = self.hook.parent
+        scripts = root / "host/scripts"
+        fixture = root / "host/tests/fixtures/integration"
+        scripts.mkdir(parents=True)
+        fixture.mkdir(parents=True)
+        helper = "Test-SymphonyPublication.ps1"
+        shutil.copyfile(PUBLISHER.with_name(helper), scripts / helper)
+        (root / helper).write_text(
+            'param($Checkout, $Tree)\n& "$PSScriptRoot/host/scripts/Test-SymphonyPublication.ps1" @PSBoundParameters\n')
+        for name in ("resolve-ecf.ps1", "test-workspace-cleanup.ps1"):
+            (scripts / name).touch()
+        for name in ("WORKFLOW.md", "issues.json", "fake_codex.sh"):
+            (fixture / name).touch()
+        (self.checkout / "src").mkdir()
+        (self.checkout / "src/sample.e").write_text("candidate")
+        (self.checkout / "symphony.ecf").touch()
+        parent = self.git("rev-parse", "HEAD")
+        (scripts / "integration-test.ps1").write_text("exit 32\n")
+        for build_exit, step, code in ((31, "build", 31), (0, "integration-test", 32)):
+            (scripts / "build.ps1").write_text(f"exit {build_exit}\n")
+            self.handoff("Prepare")
+            self.request("src/sample.e", "symphony.ecf")
+            self.handoff("Publish", f"{step}.ps1 failed with exit code {code}")
+            self.assertEqual(self.git("rev-parse", "HEAD"), parent)
+            self.assertEqual(self.git("diff", "--cached", "--name-only"), "")
+            self.assertEqual((self.checkout / "src/sample.e").read_text(), "candidate")
+            self.assertFalse(self.calls.exists())
+            self.assertFalse(self.journal.exists())
+            self.assertFalse(self.guard.exists())
+            self.assertEqual(list(root.glob("sym-*")), [])
+
+    def test_host_failure_blocks_commit_and_retry_push(self):
+        parent = self.git("rev-parse", "HEAD")
+        (self.checkout / "note").write_bytes(b"selected\n")
+        self.request("note")
+        self.env["CHANGE"] = "fail-tests"
+        self.handoff("Publish", "Host integration failed")
+        self.assertEqual(self.git("rev-parse", "HEAD"), parent)
+        self.assertEqual(self.git("diff", "--cached", "--name-only"), "")
+        self.assertFalse(self.journal.exists())
+        self.assertFalse(self.calls.exists())
+        self.handoff("Prepare")
+        self.request("note")
+        self.env["CHANGE"] = "interrupt"
+        self.handoff("Publish", "Simulated publisher exit")
+        self.assertEqual(self.git("branch", "--list", BRANCH, cwd=self.origin), "")
+        before = self.calls.read_bytes()
+        self.env["CHANGE"] = "fail-tests"
+        self.handoff("Prepare", "Host integration failed")
+        self.assertEqual(self.calls.read_bytes(), before)
+        self.assertEqual(self.git("branch", "--list", BRANCH, cwd=self.origin), "")
+        self.assertTrue(self.journal.exists())
+        self.assertTrue(self.guard.exists())
+        del self.env["CHANGE"]
+        self.handoff("Prepare")
+        self.assertFalse(self.journal.exists())
+        tree = self.git("rev-parse", "HEAD^{tree}")
+        self.assertEqual((self.workspace / "verified").read_text().splitlines(), [tree] * 4)
+        self.assertEqual(self.git("rev-parse", BRANCH, cwd=self.origin), self.git("rev-parse", "HEAD"))
+        self.assertFalse(self.guard.exists())
+        self.assertNotIn("issue edit", self.calls.read_text().splitlines())
 
     def test_remote_tip_changed_during_pr_creation(self):
         (self.checkout / "note").write_bytes(b"selected\n")

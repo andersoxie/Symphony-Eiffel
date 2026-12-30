@@ -97,6 +97,8 @@ def exercise(exe, root):
         raise ValueError("Could not isolate the workflow.")
     shutil.copyfile(FIXTURES / "fake_codex.sh", root / "fake_codex.sh")
     (root / "scripts").mkdir()
+    (root / "scripts/Test-SymphonyPublication.ps1").write_text(
+        'param($Checkout, $Tree)\nAdd-Content -LiteralPath verified -Value $Tree -Encoding Ascii\n', encoding="ascii")
     (root / PUBLISHER).write_text(HOOK, encoding="utf-8")
     publisher = (ROOT / PUBLISHER).read_text(encoding="utf-8")
     (root / "scripts/publisher.ps1").write_text(
@@ -221,6 +223,10 @@ def exercise(exe, root):
             raise ValueError("Unexpected publication attempt.")
 
     branch = "codex/issue-37"
+    if "issue edit" in (root / "calls").read_text().splitlines():
+        raise ValueError("Publication and recovery must leave label changes to the reviewer.")
+    if (workspace / "verified").read_text().splitlines() != [git("rev-parse", branch + "^{tree}")] * 2:
+        raise ValueError("Expected the same tree to pass host checks on Publish and Prepare.")
     if git("rev-list", "--count", "main.." + branch) != "1" or git("ls-tree", "--name-only", branch) != "selected.txt":
         raise ValueError("Expected one commit containing only the selected file.")
     if git("show", branch + ":selected.txt") != "push" or not (metadata / "symphony-pr-url").read_text().endswith("/999"):

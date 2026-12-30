@@ -423,6 +423,14 @@ function Publish-PendingCommit([string] $ExpectedJournal) {
         $journal = $pending | ConvertTo-Json
         Write-PublicationFile $pendingFile $journal
     }
+    # Only the fresh commit has a verified tree from this hook invocation.
+    if (-not $PSBoundParameters.ContainsKey('ExpectedJournal')) {
+        Assert-CurrentWorkflow
+        & "$PSScriptRoot/Test-SymphonyPublication.ps1" -Checkout $checkout -Tree $pending.tree
+        Assert-CurrentWorkflow
+        Assert-PublicationCheckout $branch $commit
+        Assert-PendingJournal $journal $guard
+    }
     # Refuse to update a branch whose pull request was already closed.
     $null = Get-OpenPullRequest
     # Both the PR lookup and push can block. Verify eligibility just before
@@ -577,9 +585,12 @@ function Invoke-PublicationStage {
         tree = $tree
         files = $paths
         title = $request.title
-        body = "Closes #$number.`n`n$($request.summary)`n`n## Review`n`n$review`n`n## Verification`n`n$($request.tests)`n"
+        body = "Closes #$number.`n`n$($request.summary)`n`n## Review`n`n$review`n`n## Verification`n`n$($request.tests)`n`nHost build and Windows integration suite passed.`n"
     }
     Assert-PublicationPaths $pending
+    Assert-CurrentWorkflow
+    # Test the selected tree before writing a journal or changing the real index.
+    & "$PSScriptRoot/Test-SymphonyPublication.ps1" -Checkout $checkout -Tree $tree
     Assert-CurrentWorkflow
     # Filters can run for the duration of candidate construction. Verify both
     # the symbolic branch and the expected parent before touching the real index.

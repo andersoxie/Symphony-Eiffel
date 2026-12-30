@@ -195,7 +195,9 @@ codex:
   command: codex.exe app-server -c windows.sandbox=mxc -c shell_environment_policy.set.SYMPHONY_BASH=C:/Tools/PortableGit/bin/bash.exe
 ```
 
-Run `scripts/integration-test.ps1` inside the worker to exercise shell startup, two turns, and child cleanup.
+The default publisher runs `scripts/integration-test.ps1` on the Windows host because the
+workspace cleanup test creates hard links that MXC denies. The worker reports this check
+as delegated. Start Symphony with the compiler, YAML library and Git Bash available.
 
 ## Quick start
 
@@ -208,7 +210,14 @@ From the repository root, the default [WORKFLOW.md](WORKFLOW.md) selects open Gi
 `andersoxie/Symphony-Eiffel` with the `symphony` label. It runs one agent at a time for one turn.
 Review the workflow and [PowerShell publisher](scripts/Publish-SymphonyIssue.ps1) before running.
 Use a trusted checkout and queue. The hooks run on the host with your credentials and rely on
-the issue checkout's Git metadata.
+the issue checkout's Git metadata. The host compiles and executes candidate code outside
+MXC under your Windows account. Only enable this workflow for code you trust to run there.
+
+Before committing, `scripts/Test-SymphonyPublication.ps1` exports `src` and `symphony.ecf`
+from the proposed Git tree to a fresh temporary directory. It uses the host's build scripts
+and integration fixtures, so changes to those tests need separate verification. A failure
+leaves the proposed files uncommitted. Recovery retests the journal's tree before any
+retry push and keeps the journal if testing fails. The hook timeout is 20 minutes.
 
 Build the current source, then validate locally. The Python 3 tests exercise the hooks
 and completion comments with local Git, simulated Codex turns and a mock GitHub CLI.
