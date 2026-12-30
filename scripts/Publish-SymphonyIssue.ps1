@@ -17,7 +17,6 @@ if ($repository -cnotmatch '\A([a-zA-Z0-9._-]+)/([a-zA-Z0-9._-]+)\z' -or
 }
 $owner = $Matches[1]
 $repo = "github.com/$repository"
-$origin = "https://$repo.git"
 $workspacePrefix = [regex]::Escape($repo.Replace('/', '_'))
 $utf8 = [Text.UTF8Encoding]::new($false)
 $workspace = (Get-Location).Path
@@ -237,13 +236,19 @@ function Get-OpenPullRequest {
     $open
 }
 
+function Test-PublicationOrigin($Url) {
+    # A reused checkout retains its original spelling. Only the GitHub
+    # owner and repository can vary in case, never the URL structure.
+    $Url -is [string] -and
+        $Url -cmatch '\Ahttps://github\.com/([a-zA-Z0-9._-]+/[a-zA-Z0-9._-]+)\.git\z' -and
+        $repository.Equals($Matches[1], [StringComparison]::OrdinalIgnoreCase)
+}
+
 function Assert-PublicationOrigin {
     # Git configuration can change while a GitHub read is in flight.
     $fetch = Invoke-CheckoutGit remote get-url origin
     $push = Invoke-CheckoutGit remote get-url --push --all origin
-    if ($fetch -isnot [string] -or $push -isnot [string] -or
-        -not $origin.Equals($fetch, [StringComparison]::Ordinal) -or
-        -not $origin.Equals($push, [StringComparison]::Ordinal)) {
+    if (-not (Test-PublicationOrigin $fetch) -or -not (Test-PublicationOrigin $push)) {
         throw 'Unexpected origin. Check the issue checkout.'
     }
 }

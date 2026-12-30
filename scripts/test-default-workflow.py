@@ -13,11 +13,13 @@ import time
 
 ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_EXE = ROOT / ".build/eiffel/EIFGENs/symphony/W_code/symphony.exe"
-ORIGIN = "https://$repo.git"
+REPOSITORY = "Acme/Lib.V2"
+ORIGIN = f"https://github.com/{REPOSITORY}.git"
 PUBLISHER = Path("scripts/Publish-SymphonyIssue.ps1")
 FIXTURES = ROOT / "tests/fixtures/default-workflow"
 HOOK = r"""
 param([string] $Stage)
+. "$PSScriptRoot/offline_git.ps1"
 if ($env:MOCK_RUN -in 'push', 'retry') {
     [IO.File]::WriteAllText("$env:SYMPHONY_WORKFLOW_DIR/$Stage-$env:MOCK_RUN.json", $env:SYMPHONY_REQUIRED_LABELS)
     # The native mock writes UTF-8 bytes even on a legacy Windows console.
@@ -54,6 +56,7 @@ def exercise(exe, root):
                GIT_CONFIG_KEY_0="test.empty", GIT_CONFIG_VALUE_0="",
                GIT_AUTHOR_NAME="Offline test", GIT_COMMITTER_NAME="Offline test",
                GIT_AUTHOR_EMAIL="test@example.invalid", GIT_COMMITTER_EMAIL="test@example.invalid",
+               MOCK_GIT_REDIRECT=f"url.{origin.as_posix()}.insteadOf={ORIGIN}",
                SYMPHONY_REPOSITORY="wrong/repo", SYMPHONY_WORKFLOW_DIR="wrong", SYMPHONY_RUN_SUCCEEDED="1", SYMPHONY_WORKFLOW_PATH="wrong",
                SYMPHONY_WORKFLOW_SHA256="wrong", SYMPHONY_REQUIRED_LABELS='["unexpected"]')
     env["PATH"] = os.pathsep.join(map(str, (root, Path(shutil.which("git")).parent, system,
@@ -91,20 +94,17 @@ def exercise(exe, root):
     # Verify the host and hook hash the same raw bytes even for non-ASCII prompts.
     workflow = (ROOT / "WORKFLOW.md").read_text(encoding="utf-8") + "\nOffline test – å\n"
     workflow = workflow.replace("\ntracker:", "\nworkspace:\n  root: ./workspaces\ntracker:", 1)
-    # The mock accepts only the CLI selection, including after reloads.
-    workflow = workflow.replace("repository: andersoxie/Symphony-Eiffel", "repository: other/project")
-    selection = ("--repo", "andersoxie/Symphony-Eiffel")
-    clone_url = "https://github.com/${SYMPHONY_REPOSITORY}.git"
-    workflow = workflow.replace(clone_url, "'" + origin.as_posix().replace("'", "''") + "'")
+    # Exercise the real clone argument and leave it intact in remote.origin.url.
+    # Git permits only file transport, so a wrong selection cannot reach GitHub.
+    workflow = workflow.replace("git clone ", "git -c $env:MOCK_GIT_REDIRECT clone ")
     workflow = workflow.replace("codex.exe --disable", "bash ../../fake_codex.sh --disable")
-    if "root: ./workspaces" not in workflow or "codex.exe" in workflow or clone_url in workflow:
+    if "root: ./workspaces" not in workflow or "codex.exe" in workflow or "MOCK_GIT_REDIRECT" not in workflow:
         raise ValueError("Could not isolate the workflow.")
     shutil.copyfile(FIXTURES / "fake_codex.sh", root / "fake_codex.sh")
     (root / "scripts").mkdir()
     (root / PUBLISHER).write_text(HOOK, encoding="utf-8")
-    publisher = (ROOT / PUBLISHER).read_text(encoding="utf-8")
-    (root / "scripts/publisher.ps1").write_text(
-        publisher.replace(ORIGIN, origin.as_posix().replace("'", "''")), encoding="utf-8-sig")
+    shutil.copyfile(FIXTURES / "offline_git.ps1", root / "scripts/offline_git.ps1")
+    shutil.copyfile(ROOT / PUBLISHER, root / "scripts/publisher.ps1")
 
     workflow_path = root / "WORKFLOW.md"
     refresh = root / "refreshed.json"
@@ -153,6 +153,8 @@ def exercise(exe, root):
             selected = routed
         workflow_path.write_text(selected, encoding="utf-8")
         env["MOCK_RUN"] = mode
+        # Resume the same pending commit using a different spelling of the repository.
+        selection = ("--repo", REPOSITORY.lower() if mode == "retry" else REPOSITORY)
         if mode in during_turn:
             log = run_with_pause("turn", root / "turn-ready", during_turn[mode])
         elif mode in during_get:
@@ -205,6 +207,8 @@ def exercise(exe, root):
                 raise ValueError("The host left the temporary comment body behind.")
         workspace, = (root / "workspaces").iterdir()
         metadata = workspace / "repository/.git"
+        if run("git", "remote", "get-url", "origin", cwd=metadata.parent).strip() != ORIGIN:
+            raise ValueError(f"Incorrect clone origin in {mode}.")
         if ((metadata / "symphony-attempt").exists() or (workspace / ".symphony-publish.json").exists()
                 or (metadata / "symphony-pr-body.md").exists()):
             raise ValueError("The completed attempt left a reusable handoff.")

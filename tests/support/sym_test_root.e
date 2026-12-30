@@ -120,12 +120,13 @@ feature {NONE} -- Initialization
 			service.test_delayed_rate_limit_callbacks
 			service.test_stop_during_tracker_read
 			service.test_scheduler_limits
+			service.test_repository_override_across_reloads
 			service.test_retry_cleanup_after_workspace_reload
 			service.test_workspace_reassignment_across_snapshots
 			service.test_terminal_cleanup_during_stop
 			service.test_worker_finishes_while_stopped_poll_is_blocked
 
-			io.put_string ("89 Eiffel tests passed.%N")
+			io.put_string ("90 Eiffel tests passed.%N")
 		end
 
 end

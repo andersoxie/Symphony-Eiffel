@@ -13,11 +13,12 @@ import unittest
 
 
 PUBLISHER = Path(__file__).with_name("Publish-SymphonyIssue.ps1")
-ORIGIN = "https://$repo.git"
+ORIGIN = "https://github.com/andersoxie/Symphony-Eiffel.git"
 BRANCH = "codex/issue-37"
 HOOK = r"""
 param([string] $Stage)
 $ErrorActionPreference = 'Stop'
+. "$PSScriptRoot/offline_git.ps1"
 function gh {
     $global:LASTEXITCODE = 0
     $operation = "$($args[0]) $($args[1])"
@@ -132,9 +133,10 @@ class PublisherTest(unittest.TestCase):
                         SYMPHONY_REPOSITORY="andersoxie/Symphony-Eiffel", SYMPHONY_RUN_SUCCEEDED="1", SYMPHONY_WORKFLOW_PATH=str(self.workflow),
                         SYMPHONY_WORKFLOW_SHA256=hashlib.sha256(self.workflow.read_bytes()).hexdigest(),
                         SYMPHONY_REQUIRED_LABELS=json.dumps(["symphony"]))
+        self.env["MOCK_GIT_REDIRECT"] = f"url.{self.origin.as_posix()}.insteadOf={ORIGIN}"
         self.hook.write_text(HOOK, encoding="utf-8")
-        script = PUBLISHER.read_text(encoding="utf-8").replace(ORIGIN, self.origin.as_posix().replace("'", "''"))
-        (root / "publisher.ps1").write_text(script, encoding="utf-8-sig")
+        shutil.copyfile(PUBLISHER.parents[1] / "tests/fixtures/default-workflow/offline_git.ps1", root / "offline_git.ps1")
+        shutil.copyfile(PUBLISHER, root / "publisher.ps1")
         self.workspace.mkdir()
         (self.origin / "examples").mkdir(parents=True)
         for path in ("examples/a", "examples/b", "note"):
@@ -142,7 +144,7 @@ class PublisherTest(unittest.TestCase):
         self.git("init", "-b", "main", cwd=self.origin)
         self.git("add", ".", cwd=self.origin)
         self.git("commit", "-m", "Initial", cwd=self.origin)
-        self.git("clone", self.origin.as_posix(), "repository", cwd=self.workspace)
+        self.git("-c", self.env["MOCK_GIT_REDIRECT"], "clone", ORIGIN, "repository", cwd=self.workspace)
         self.handoff("Prepare")
 
     def git(self, *args, cwd=None):
@@ -169,6 +171,22 @@ class PublisherTest(unittest.TestCase):
     def test_repository_must_match_workspace(self):
         self.env["SYMPHONY_REPOSITORY"] = "other/project"
         self.handoff("Prepare", "Unexpected issue workspace")
+
+    def test_existing_checkout_accepts_case_changes_only(self):
+        self.env["SYMPHONY_REPOSITORY"] = "Andersoxie/symphony-eiffel"
+        self.handoff("Prepare")
+        self.assertEqual(self.git("remote", "get-url", "origin"), ORIGIN)
+        self.git("remote", "set-url", "--push", "origin", ORIGIN.lower())
+        self.handoff("Prepare")
+        for invalid in (ORIGIN.replace("andersoxie", "other"), ORIGIN.replace("Eiffel", "Other"),
+                        ORIGIN.replace("https:", "http:"), ORIGIN.replace("github.com", "example.com"),
+                        ORIGIN.removesuffix(".git"), ORIGIN + "/"):
+            with self.subTest(fetch=invalid):
+                self.git("remote", "set-url", "origin", invalid)
+                self.handoff("Prepare", "Unexpected origin")
+        self.git("remote", "set-url", "origin", ORIGIN)
+        self.git("remote", "set-url", "--add", "--push", "origin", ORIGIN)
+        self.handoff("Prepare", "Unexpected origin")
 
     def assert_rejected(self):
         before = set(self.metadata.iterdir())

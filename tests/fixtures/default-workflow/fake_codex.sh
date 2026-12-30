@@ -10,7 +10,7 @@ while IFS= read -r line; do
     *'"method":"thread/start"'*)
       echo '{"id":2,"result":{"thread":{"id":"offline"}}}' ;;
     *'"method":"turn/start"'*)
-      [[ "$line" == *'symphony-eiffel#37'* && "$line" == *'.symphony-publish.json'* ]]
+      [[ "$line" == *'acme/lib.v2#37'* && "$line" == *'.symphony-publish.json'* ]]
       if [[ $MOCK_RUN == overlapping_id ]]; then
         # The server can use the same ID while our turn/start is outstanding.
         echo '{"id":3,"method":"item/tool/call","params":{"tool":"not-implemented","arguments":{}}}'
