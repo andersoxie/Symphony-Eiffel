@@ -219,11 +219,17 @@ checks. For other repositories, the worker runs the project's Windows checks and
 publisher uses the worker's verification report. The host does not build other projects.
 
 Before committing, `scripts/Test-SymphonyPublication.ps1` restores `src` and `symphony.ecf`
-from the proposed tree using a separate Git index and temporary working directory.
-It builds the candidate and runs the host's unit and integration suites. Changes to
-the test code, fixtures or build scripts need separate verification. If a check fails
-before commit, the next worker reviews the uncommitted diff and submits a fresh request.
-Recovery retests a pending commit before pushing and keeps the journal if testing fails.
+from the proposed tree into a temporary working directory. It takes the build scripts,
+unit tests and integration fixtures from the newest commit on the trusted host's
+first-parent history that the proposal's parent also contains. This keeps older issue
+branches compatible after a host upgrade. The two checkouts use separate temporary
+indexes. Proposed changes to scripts, tests and fixtures need separate verification.
+
+Run the host from a Git checkout of `main` with its history available. If the checkouts
+share no visible baseline, verification stops. Restore the missing history before
+retrying. After a pre-commit failure the next worker reviews the uncommitted diff and
+submits a fresh request. Recovery uses the parent and tree recorded in the existing
+journal and keeps the journal if testing fails.
 The hook timeout is 20 minutes. The next Prepare for the same checkout removes any
 temporary build left by a terminated hook.
 

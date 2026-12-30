@@ -429,7 +429,7 @@ function Publish-PendingCommit([string] $ExpectedJournal) {
     # Only the fresh commit has a verified tree from this hook invocation.
     if ($verifySymphony -and -not $PSBoundParameters.ContainsKey('ExpectedJournal')) {
         Assert-CurrentWorkflow
-        & "$PSScriptRoot/Test-SymphonyPublication.ps1" -Checkout $checkout -Tree $pending.tree
+        & "$PSScriptRoot/Test-SymphonyPublication.ps1" -Checkout $checkout -Tree $pending.tree -Parent $pending.parent
         Assert-CurrentWorkflow
         Assert-PublicationCheckout $branch $commit
         Assert-PendingJournal $journal $guard
@@ -598,7 +598,7 @@ function Invoke-PublicationStage {
     Assert-CurrentWorkflow
     # Test the selected tree before writing a journal or changing the real index.
     if ($verifySymphony) {
-        & "$PSScriptRoot/Test-SymphonyPublication.ps1" -Checkout $checkout -Tree $tree
+        & "$PSScriptRoot/Test-SymphonyPublication.ps1" -Checkout $checkout -Tree $tree -Parent $parent
         $pending.body += "`nHost build and Windows unit and integration suites passed using the host's test scripts and fixtures.`n"
     }
     Assert-CurrentWorkflow

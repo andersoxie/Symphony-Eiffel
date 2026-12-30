@@ -123,7 +123,7 @@ class PublisherTest(unittest.TestCase):
         self.workflow = root / "workflow with spaces.md"
         self.workflow.write_text("Test workflow – å\n", encoding="utf-8")
         (root / "Test-SymphonyPublication.ps1").write_text(
-            'param($Checkout, $Tree, [switch]$CleanupOnly)\nif ($CleanupOnly) { return }\n'
+            'param($Checkout, $Tree, $Parent, [switch]$CleanupOnly)\nif ($CleanupOnly) { return }\n'
             'Add-Content -LiteralPath verified -Value $Tree -Encoding Ascii\n'
             'if ($env:CHANGE -eq "fail-tests") { throw "Host integration failed" }\n', encoding="ascii")
 
@@ -954,44 +954,141 @@ class PublisherTest(unittest.TestCase):
         self.assertFalse(self.journal.exists())
         self.assertTrue((self.metadata / "symphony-pr-url").read_text().endswith("/999"))
 
+    def update_issue_base(self):
+        self.git("fetch", self.origin.as_posix(), "main:refs/remotes/origin/main")
+        self.git("merge", "--ff-only", "origin/main")
+        self.handoff("Prepare")
+
     def install_host_verifier(self):
-        root = self.hook.parent
-        scripts = root / "host/scripts"
-        fixture = root / "host/tests/fixtures/integration"
+        # Both checkouts start before --repo. Model the unit test's dependency
+        # on the matching SYM_WORKFLOW_STORE constructor without running Eiffel.
+        scripts = self.origin / "scripts"
+        fixture = self.origin / "tests/fixtures/integration"
         scripts.mkdir(parents=True)
         fixture.mkdir(parents=True)
+        for name in ("resolve-ecf.ps1", "test-workspace-cleanup.ps1"):
+            (scripts / name).touch()
+        (scripts / "build.ps1").write_text(
+            'if ($env:FAIL_STEP -eq "build") { exit 31 }\n'
+            'if ((Get-Content -Raw src/sample.e) -cne "candidate" -or (Test-Path src/unrelated.e)) { exit 41 }\n')
+        (scripts / "test.ps1").write_text(
+            '$ErrorActionPreference = "Stop"\n'
+            'if ($env:FAIL_STEP -eq "test") { exit 32 }\n'
+            'foreach ($file in "tests/support/root.e", "tests/fixtures/duplicate_issues.json", "examples/issues.json") '
+            '{ if ((Get-Content -Raw $file) -cne "host") { exit 42 } }\n'
+            '$required = Get-Content -Raw tests/unit/test.e\n'
+            'if ((Get-Content -Raw src/store.e) -cne $required) { exit 43 }\n'
+            'Add-Content -LiteralPath "$env:TEMP/unit-results" -Value $required -Encoding Ascii\n')
+        (scripts / "integration-test.ps1").write_text(
+            'if ($env:FAIL_STEP -eq "integration-test") { exit 33 }\n'
+            'if ((Get-Content -Raw tests/fixtures/integration/fake_codex.sh) -match "\\r") { exit 45 }\n')
+        (fixture / "fake_codex.sh").write_bytes(b"#!/bin/bash\nexit 0\n")
+        for name in ("WORKFLOW.md", "issues.json"):
+            (fixture / name).touch()
+        for name in ("tests/support/root.e", "tests/fixtures/duplicate_issues.json", "examples/issues.json",
+                     "tests/unit/test.e", "src/store.e", "src/sample.e", "symphony.ecf"):
+            path = self.origin / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text("make" if name in ("tests/unit/test.e", "src/store.e") else "host")
+        self.git("add", ".", cwd=self.origin)
+        self.git("commit", "-m", "Before --repo", cwd=self.origin)
+        root = self.hook.parent
+        self.host = root / "host"
+        self.git("clone", self.origin.as_posix(), "host", cwd=root)
+        self.git("config", "core.autocrlf", "true", cwd=self.host)
         helper = "Test-SymphonyPublication.ps1"
-        shutil.copyfile(PUBLISHER.with_name(helper), scripts / helper)
+        shutil.copyfile(PUBLISHER.with_name(helper), self.host / "scripts" / helper)
         (root / helper).write_text(
-            'param($Checkout, $Tree, [switch]$CleanupOnly)\n'
+            'param($Checkout, $Tree, $Parent, [switch]$CleanupOnly)\n'
             'if ($env:CHANGE -eq "interrupt-verify") {\n'
-            '    function Copy-Item { [Console]::Error.WriteLine("Interrupted verifier"); [Environment]::Exit(19) }\n'
+            '    function git {\n'
+            '        git.exe @args\n'
+            '        if ($LASTEXITCODE -eq 0 -and $args -contains "restore" -and $args -contains "src") {\n'
+            '            [Console]::Error.WriteLine("Interrupted verifier"); [Environment]::Exit(19)\n'
+            '        }\n'
+            '    }\n'
             '}\n'
             '& "$PSScriptRoot/host/scripts/Test-SymphonyPublication.ps1" @PSBoundParameters\n')
-        for name in ("resolve-ecf.ps1", "test-workspace-cleanup.ps1", "build.ps1", "test.ps1", "integration-test.ps1"):
-            (scripts / name).touch()
-        for name in ("WORKFLOW.md", "issues.json", "fake_codex.sh"):
-            (fixture / name).touch()
-        for name in ("tests/support/root.e", "tests/unit/test.e", "tests/fixtures/duplicate_issues.json",
-                     "examples/issues.json"):
-            path = root / "host" / name
-            path.parent.mkdir(parents=True, exist_ok=True)
-            path.write_text("host")
-        (self.checkout / "src").mkdir()
+        self.update_issue_base()
         (self.checkout / "src/sample.e").write_text("candidate")
-        (self.checkout / "symphony.ecf").touch()
-        return scripts
+
+    def upgrade_verification_host(self):
+        for name in ("src/store.e", "tests/unit/test.e"):
+            (self.origin / name).write_text("make_with_repository")
+        self.git("commit", "-am", "Add --repo and its unit test", cwd=self.origin)
+        self.git("pull", "--ff-only", cwd=self.host)
+
+    def test_existing_workspace_uses_compatible_trusted_tests_after_upgrade(self):
+        self.install_host_verifier()
+        self.upgrade_verification_host()
+        # A previous issue commit is absent from the trusted host clone. Its
+        # test scripts and inputs must not be used as the verification baseline.
+        (self.checkout / "scripts/test.ps1").write_text("exit 44")
+        (self.checkout / "tests/unit/test.e").write_text("worker")
+        self.git("commit", "-am", "Previous issue change")
+        self.git("push", self.origin.as_posix(), BRANCH)
+        self.git("update-ref", "refs/remotes/origin/" + BRANCH, "HEAD")
+        self.handoff("Prepare")
+        (self.checkout / "note").write_bytes(b"documentation only\n")
+        self.request("note")
+        self.handoff("Publish")
+        self.assertEqual((self.hook.parent / "unit-results").read_text().splitlines(), ["make"])
+        self.assertEqual(self.git("rev-parse", BRANCH, cwd=self.origin), self.git("rev-parse", "HEAD"))
+
+    def test_pending_commit_survives_host_upgrade_and_failed_retest(self):
+        self.install_host_verifier()
+        self.request("src/sample.e")
+        self.env["CHANGE"] = "interrupt"
+        self.handoff("Publish", "Simulated publisher exit")
+        del self.env["CHANGE"]
+        pending = self.git("rev-parse", "HEAD")
+        before = (self.journal.read_bytes(), self.guard.read_bytes(), self.calls.read_bytes())
+        self.upgrade_verification_host()
+        (self.checkout / "src/sample.e").write_text("uncommitted")
+        self.env["FAIL_STEP"] = "test"
+        self.handoff("Prepare", "test.ps1 failed with exit code 32")
+        self.assertEqual((self.journal.read_bytes(), self.guard.read_bytes(), self.calls.read_bytes()), before)
+        self.assertEqual(self.git("branch", "--list", BRANCH, cwd=self.origin), "")
+        del self.env["FAIL_STEP"]
+        self.handoff("Prepare")
+        self.assertEqual((self.hook.parent / "unit-results").read_text().splitlines(), ["make", "make"])
+        self.assertEqual(self.git("rev-parse", BRANCH, cwd=self.origin), pending)
+        self.assertEqual((self.checkout / "src/sample.e").read_text(), "uncommitted")
+        self.assertFalse(self.journal.exists())
+        self.assertFalse(self.guard.exists())
+        self.assertNotIn("issue edit", self.calls.read_text().splitlines())
+
+    def test_current_workspace_uses_upgraded_tests(self):
+        self.install_host_verifier()
+        self.upgrade_verification_host()
+        self.update_issue_base()
+        self.request("src/sample.e")
+        self.handoff("Publish")
+        self.assertEqual((self.hook.parent / "unit-results").read_text().splitlines(), ["make_with_repository"])
+
+    def test_missing_shared_history_blocks_verification(self):
+        self.install_host_verifier()
+        # Identical installed files alone do not establish trusted ancestry.
+        unrelated = self.git("commit-tree", "HEAD^{tree}", "-m", "Unrelated root", cwd=self.host)
+        self.git("update-ref", "HEAD", unrelated, cwd=self.host)
+        parent = self.git("rev-parse", "HEAD")
+        self.request("src/sample.e")
+        self.handoff("Publish", "No shared verification baseline")
+        self.assertEqual(self.git("rev-parse", "HEAD"), parent)
+        self.assertEqual(self.git("diff", "--cached", "--name-only"), "")
+        self.assertFalse(self.journal.exists())
+        self.assertFalse(self.calls.exists())
+        self.assertFalse((self.hook.parent / "unit-results").exists())
 
     def test_host_child_failures_clean_candidate_and_preserve_checkout(self):
         root = self.hook.parent
-        scripts = self.install_host_verifier()
+        self.install_host_verifier()
         parent = self.git("rev-parse", "HEAD")
         for step, code in (("build", 31), ("test", 32), ("integration-test", 33)):
-            (scripts / f"{step}.ps1").write_text(f"exit {code}\n")
+            self.env["FAIL_STEP"] = step
             self.handoff("Prepare")
             self.request("src/sample.e", "symphony.ecf")
             self.handoff("Publish", f"{step}.ps1 failed with exit code {code}")
-            (scripts / f"{step}.ps1").write_text("exit 0\n")
             self.assertEqual(self.git("rev-parse", "HEAD"), parent)
             self.assertEqual(self.git("diff", "--cached", "--name-only"), "")
             self.assertEqual((self.checkout / "src/sample.e").read_text(), "candidate")
@@ -1039,7 +1136,7 @@ class PublisherTest(unittest.TestCase):
         self.assertTrue(sentinel.stat().st_file_attributes & stat.FILE_ATTRIBUTE_READONLY)
 
     def test_interrupted_verifier_cleans_up_and_retests_uncommitted_selection(self):
-        scripts = self.install_host_verifier()
+        self.install_host_verifier()
         root = self.hook.parent
         (self.checkout / ".gitattributes").write_bytes(b"src/sample.e export-ignore\n")
         (self.checkout / "src/unrelated.e").write_text("local")
@@ -1049,11 +1146,6 @@ class PublisherTest(unittest.TestCase):
         self.handoff("Prepare")
         self.assertFalse(abandoned.exists())
         self.assertFalse(self.calls.exists())
-        (scripts / "build.ps1").write_text(
-            'if ((Get-Content -Raw src/sample.e) -cne "candidate" -or (Test-Path src/unrelated.e)) { exit 41 }\n')
-        (scripts / "test.ps1").write_text(
-            'foreach ($file in "tests/unit/test.e", "tests/support/root.e", "tests/fixtures/duplicate_issues.json", '
-            '"examples/issues.json") { if ((Get-Content -Raw $file) -cne "host") { exit 42 } }\n')
         self.request(*paths)
         self.handoff("Publish")
         self.assertEqual(self.git("show", BRANCH + ":src/sample.e", cwd=self.origin), "candidate")

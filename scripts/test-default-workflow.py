@@ -101,7 +101,7 @@ def exercise(exe, root):
     verifier = Path("scripts/Test-SymphonyPublication.ps1")
     if is_symphony:
         (root / verifier).write_text(
-            'param($Checkout, $Tree, [switch]$CleanupOnly)\nif ($CleanupOnly) { return }\n'
+            'param($Checkout, $Tree, $Parent, [switch]$CleanupOnly)\nif ($CleanupOnly) { return }\n'
             'Add-Content -LiteralPath verified -Value $Tree -Encoding Ascii\n', encoding="ascii")
     else:
         # A --repo target with only selected.txt must publish and recover without a Symphony build.

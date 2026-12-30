@@ -3,6 +3,8 @@ param(
     [Parameter(Mandatory)] [string] $Checkout,
     [Parameter(Mandatory, ParameterSetName = 'Verify')]
     [ValidatePattern('\A[0-9a-f]{40}(?:[0-9a-f]{24})?\z')] [string] $Tree,
+    [Parameter(ParameterSetName = 'Verify')]
+    [ValidatePattern('\A[0-9a-f]{40}(?:[0-9a-f]{24})?\z')] [string] $Parent,
     [Parameter(Mandatory, ParameterSetName = 'Cleanup')] [switch] $CleanupOnly
 )
 
@@ -71,8 +73,39 @@ function Clear-VerificationDirectory {
     }
 }
 
+function Get-VerificationBaseline {
+    # The host may have upgraded since this issue branched. Its clone need not
+    # contain issue-only commits, and the issue clone need not know the new HEAD.
+    if (-not (Test-Path -LiteralPath "$hostRoot/.git")) {
+        throw 'Verification requires the trusted Symphony host checkout and its Git history.'
+    }
+    $history = & git -C $hostRoot --no-replace-objects log --first-parent '--format=%H:%T' HEAD
+    if ($LASTEXITCODE -ne 0) { throw 'Cannot read trusted host history.' }
+    $start = $Parent
+    if (-not $start) {
+        # Direct invocations can name a historical tree without a publication request.
+        foreach ($entry in $history) {
+            $commit, $snapshot = $entry.Split(':')
+            if ($Tree -eq $snapshot -or $Tree -eq $commit) { return $commit }
+        }
+        $start = 'HEAD'
+    }
+    $ancestors = & git -C $Checkout --no-replace-objects rev-list $start
+    if ($LASTEXITCODE -ne 0) { throw 'Cannot read publication parent history.' }
+    $reachable = [Collections.Generic.HashSet[string]]::new([string[]]@($ancestors))
+    # Only use snapshots on the trusted host's mainline, never an issue's
+    # scripts or an intermediate commit from a merged pull request.
+    foreach ($entry in $history) {
+        $commit = $entry.Split(':')[0]
+        if ($reachable.Contains($commit)) { return $commit }
+    }
+    throw 'No shared verification baseline. Check the history of the host and issue clones.'
+}
+
 Clear-VerificationDirectory
 if ($CleanupOnly) { return }
+$baseline = Get-VerificationBaseline
+Write-Host "Verifying tree $Tree with host tests from $baseline"
 $savedYaml = $env:SYMPHONY_YAML
 $savedConfig = $env:SYMPHONY_ECF
 $null = New-Item -ItemType Directory -Path $root
@@ -82,28 +115,27 @@ try {
     $candidate = (New-Item -ItemType Directory -Path "$root/candidate").FullName
     $savedIndex = $env:GIT_INDEX_FILE
     try {
+        # A partial restore omits the repository's .gitattributes. Preserve the
+        # stored line endings, especially LF in the Git Bash integration fixture.
+        $options = @('--no-replace-objects', "--work-tree=$candidate", '-c', 'core.sparseCheckout=false',
+            '-c', 'core.symlinks=false', '-c', 'core.autocrlf=false')
         $env:GIT_INDEX_FILE = Join-Path $root 'index'
-        & git -C $Checkout "--work-tree=$candidate" -c core.sparseCheckout=false -c core.symlinks=false restore "--source=$Tree" --staged --worktree -- src symphony.ecf
+        & git -C $Checkout @options restore "--source=$Tree" --staged --worktree -- src symphony.ecf
         if ($LASTEXITCODE -ne 0) { throw 'Cannot restore publication tree.' }
+
+        # Keep each Git store's index separate. Use the same revision for the
+        # test runner, suites and fixtures, including on an interrupted push.
+        $inputs = @(
+            'scripts/build.ps1', 'scripts/resolve-ecf.ps1', 'scripts/test.ps1',
+            'scripts/integration-test.ps1', 'scripts/test-workspace-cleanup.ps1',
+            'tests/support', 'tests/unit', 'tests/fixtures/duplicate_issues.json',
+            'tests/fixtures/integration', 'examples/issues.json'
+        )
+        $env:GIT_INDEX_FILE = Join-Path $root 'host-index'
+        & git -C $hostRoot @options restore "--source=$baseline" --staged --worktree -- @inputs
+        if ($LASTEXITCODE -ne 0) { throw "Cannot restore host tests from $baseline." }
     } finally {
         $env:GIT_INDEX_FILE = $savedIndex
-    }
-    # Use trusted host scripts and test inputs. Do not copy previous test workspaces.
-    $scripts = New-Item -ItemType Directory -Path "$candidate/scripts"
-    foreach ($name in 'build.ps1', 'resolve-ecf.ps1', 'test.ps1', 'integration-test.ps1', 'test-workspace-cleanup.ps1') {
-        Copy-Item -LiteralPath (Join-Path $PSScriptRoot $name) -Destination $scripts.FullName
-    }
-    foreach ($name in 'support', 'unit') {
-        $destination = New-Item -ItemType Directory -Path "$candidate/tests/$name" -Force
-        Get-ChildItem -LiteralPath "$hostRoot/tests/$name" -File -Filter '*.e' |
-            Copy-Item -Destination $destination.FullName
-    }
-    $null = New-Item -ItemType Directory -Path "$candidate/examples"
-    Copy-Item -LiteralPath "$hostRoot/examples/issues.json" -Destination "$candidate/examples"
-    $fixture = New-Item -ItemType Directory -Path "$candidate/tests/fixtures/integration" -Force
-    Copy-Item -LiteralPath "$hostRoot/tests/fixtures/duplicate_issues.json" -Destination "$candidate/tests/fixtures"
-    foreach ($name in 'WORKFLOW.md', 'issues.json', 'fake_codex.sh') {
-        Copy-Item -LiteralPath "$hostRoot/tests/fixtures/integration/$name" -Destination $fixture.FullName
     }
     $env:SYMPHONY_ECF = $null
     if (-not $savedYaml) {
