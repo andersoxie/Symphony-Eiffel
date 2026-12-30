@@ -195,9 +195,10 @@ codex:
   command: codex.exe app-server -c windows.sandbox=mxc -c shell_environment_policy.set.SYMPHONY_BASH=C:/Tools/PortableGit/bin/bash.exe
 ```
 
-The default publisher runs `scripts/integration-test.ps1` on the Windows host because the
-workspace cleanup test creates hard links that MXC denies. The worker reports this check
-as delegated. Start Symphony with the compiler, YAML library and Git Bash available.
+When working on Symphony-Eiffel, the default publisher runs `scripts/test.ps1` and
+`scripts/integration-test.ps1` on the Windows host. MXC denies the junctions and hard
+links used by some tests. The worker reports those checks as delegated. Start Symphony
+with the compiler, YAML library and Git Bash available.
 
 ## Quick start
 
@@ -213,11 +214,18 @@ Use a trusted checkout and queue. The hooks run on the host with your credential
 the issue checkout's Git metadata. The host compiles and executes candidate code outside
 MXC under your Windows account. Only enable this workflow for code you trust to run there.
 
-Before committing, `scripts/Test-SymphonyPublication.ps1` exports `src` and `symphony.ecf`
-from the proposed Git tree to a fresh temporary directory. It uses the host's build scripts
-and integration fixtures, so changes to those tests need separate verification. A failure
-leaves the proposed files uncommitted. Recovery retests the journal's tree before any
-retry push and keeps the journal if testing fails. The hook timeout is 20 minutes.
+Only the selected repository `github.com/andersoxie/Symphony-Eiffel` gets these host
+checks. For other repositories, the worker runs the project's Windows checks and the
+publisher uses the worker's verification report. The host does not build other projects.
+
+Before committing, `scripts/Test-SymphonyPublication.ps1` restores `src` and `symphony.ecf`
+from the proposed tree using a separate Git index and temporary working directory.
+It builds the candidate and runs the host's unit and integration suites. Changes to
+the test code, fixtures or build scripts need separate verification. If a check fails
+before commit, the next worker reviews the uncommitted diff and submits a fresh request.
+Recovery retests a pending commit before pushing and keeps the journal if testing fails.
+The hook timeout is 20 minutes. The next Prepare for the same checkout removes any
+temporary build left by a terminated hook.
 
 Build the current source, then validate locally. The Python 3 tests exercise the hooks
 and completion comments with local Git, simulated Codex turns and a mock GitHub CLI.

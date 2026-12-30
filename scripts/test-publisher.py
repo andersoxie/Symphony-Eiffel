@@ -6,6 +6,7 @@ import json
 import os
 from pathlib import Path
 import shutil
+import stat
 import subprocess
 import tempfile
 import time
@@ -122,7 +123,8 @@ class PublisherTest(unittest.TestCase):
         self.workflow = root / "workflow with spaces.md"
         self.workflow.write_text("Test workflow – å\n", encoding="utf-8")
         (root / "Test-SymphonyPublication.ps1").write_text(
-            'param($Checkout, $Tree)\nAdd-Content -LiteralPath verified -Value $Tree -Encoding Ascii\n'
+            'param($Checkout, $Tree, [switch]$CleanupOnly)\nif ($CleanupOnly) { return }\n'
+            'Add-Content -LiteralPath verified -Value $Tree -Encoding Ascii\n'
             'if ($env:CHANGE -eq "fail-tests") { throw "Host integration failed" }\n', encoding="ascii")
 
         # Keep installed gh, Git credentials and network transports out of these tests.
@@ -204,7 +206,8 @@ class PublisherTest(unittest.TestCase):
         self.assertEqual((self.workspace / "created-body.md").read_text(encoding="utf-8"),
                          "Closes #37.\n\nSummary\n\n## Review\n\nCheck `note`.\nTry a second run.\n\n"
                          "Remove the `symphony` label from #37 to pause further runs during review.\n\n"
-                         "## Verification\n\nTested\n\nHost build and Windows integration suite passed.\n")
+                         "## Verification\n\nTested\n\nHost build and Windows unit and integration suites passed "
+                         "using the host's test scripts and fixtures.\n")
         self.assertNotIn("issue edit", self.calls.read_text().splitlines())
 
     def test_file_replacing_directory(self):
@@ -951,7 +954,7 @@ class PublisherTest(unittest.TestCase):
         self.assertFalse(self.journal.exists())
         self.assertTrue((self.metadata / "symphony-pr-url").read_text().endswith("/999"))
 
-    def test_host_child_failures_clean_candidate_and_preserve_checkout(self):
+    def install_host_verifier(self):
         root = self.hook.parent
         scripts = root / "host/scripts"
         fixture = root / "host/tests/fixtures/integration"
@@ -960,21 +963,35 @@ class PublisherTest(unittest.TestCase):
         helper = "Test-SymphonyPublication.ps1"
         shutil.copyfile(PUBLISHER.with_name(helper), scripts / helper)
         (root / helper).write_text(
-            'param($Checkout, $Tree)\n& "$PSScriptRoot/host/scripts/Test-SymphonyPublication.ps1" @PSBoundParameters\n')
-        for name in ("resolve-ecf.ps1", "test-workspace-cleanup.ps1"):
+            'param($Checkout, $Tree, [switch]$CleanupOnly)\n'
+            'if ($env:CHANGE -eq "interrupt-verify") {\n'
+            '    function Copy-Item { [Console]::Error.WriteLine("Interrupted verifier"); [Environment]::Exit(19) }\n'
+            '}\n'
+            '& "$PSScriptRoot/host/scripts/Test-SymphonyPublication.ps1" @PSBoundParameters\n')
+        for name in ("resolve-ecf.ps1", "test-workspace-cleanup.ps1", "build.ps1", "test.ps1", "integration-test.ps1"):
             (scripts / name).touch()
         for name in ("WORKFLOW.md", "issues.json", "fake_codex.sh"):
             (fixture / name).touch()
+        for name in ("tests/support/root.e", "tests/unit/test.e", "tests/fixtures/duplicate_issues.json",
+                     "examples/issues.json"):
+            path = root / "host" / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text("host")
         (self.checkout / "src").mkdir()
         (self.checkout / "src/sample.e").write_text("candidate")
         (self.checkout / "symphony.ecf").touch()
+        return scripts
+
+    def test_host_child_failures_clean_candidate_and_preserve_checkout(self):
+        root = self.hook.parent
+        scripts = self.install_host_verifier()
         parent = self.git("rev-parse", "HEAD")
-        (scripts / "integration-test.ps1").write_text("exit 32\n")
-        for build_exit, step, code in ((31, "build", 31), (0, "integration-test", 32)):
-            (scripts / "build.ps1").write_text(f"exit {build_exit}\n")
+        for step, code in (("build", 31), ("test", 32), ("integration-test", 33)):
+            (scripts / f"{step}.ps1").write_text(f"exit {code}\n")
             self.handoff("Prepare")
             self.request("src/sample.e", "symphony.ecf")
             self.handoff("Publish", f"{step}.ps1 failed with exit code {code}")
+            (scripts / f"{step}.ps1").write_text("exit 0\n")
             self.assertEqual(self.git("rev-parse", "HEAD"), parent)
             self.assertEqual(self.git("diff", "--cached", "--name-only"), "")
             self.assertEqual((self.checkout / "src/sample.e").read_text(), "candidate")
@@ -982,6 +999,67 @@ class PublisherTest(unittest.TestCase):
             self.assertFalse(self.journal.exists())
             self.assertFalse(self.guard.exists())
             self.assertEqual(list(root.glob("sym-*")), [])
+
+    def interrupt_verification(self, *paths):
+        self.request(*paths)
+        self.env["CHANGE"] = "interrupt-verify"
+        self.handoff("Publish", "Interrupted verifier")
+        del self.env["CHANGE"]
+        abandoned, = self.hook.parent.glob("sym-*")
+        self.assertTrue((abandoned / "candidate/src/sample.e").is_file())
+        self.assertFalse(self.journal.exists())
+        self.assertFalse((self.workspace / ".symphony-publish.json").exists())
+        self.assertEqual(self.git("diff", "--cached", "--name-only"), "")
+        return abandoned
+
+    def test_interrupted_windows_cleanup_preserves_external_links(self):
+        self.install_host_verifier()
+        abandoned = self.interrupt_verification("src/sample.e", "symphony.ecf")
+        other = self.hook.parent / ("sym-" + "0" * 32)
+        other.mkdir()
+        # A forced hook timeout can leave the Windows cleanup fixture intact.
+        sentinel = other / "sentinel"
+        sentinel.write_bytes(b"keep")
+        try:
+            os.link(sentinel, abandoned / "shared")
+        except PermissionError:
+            self.skipTest("Windows denied hard-link creation")
+        sentinel.chmod(stat.S_IREAD)
+        junction = subprocess.run(
+            ["powershell.exe", "-NoProfile", "-NonInteractive", "-Command",
+             "$ErrorActionPreference = 'Stop'; try { New-Item -ItemType Junction -Path ./link "
+             "-Target $env:OTHER_DIRECTORY | Out-Null } catch [UnauthorizedAccessException] { exit 77 }"],
+            cwd=abandoned, env=dict(self.env, OTHER_DIRECTORY=str(other)), timeout=30)
+        if junction.returncode == 77:
+            self.skipTest("Windows denied junction creation")
+        junction.check_returncode()
+        self.handoff("Prepare")
+        self.assertFalse(abandoned.exists())
+        self.assertEqual(sentinel.read_bytes(), b"keep")
+        self.assertTrue(sentinel.stat().st_file_attributes & stat.FILE_ATTRIBUTE_READONLY)
+
+    def test_interrupted_verifier_cleans_up_and_retests_uncommitted_selection(self):
+        scripts = self.install_host_verifier()
+        root = self.hook.parent
+        (self.checkout / ".gitattributes").write_bytes(b"src/sample.e export-ignore\n")
+        (self.checkout / "src/unrelated.e").write_text("local")
+        (self.checkout / "examples/issues.json").write_text("worker")
+        paths = (".gitattributes", "src/sample.e", "symphony.ecf", "examples/issues.json")
+        abandoned = self.interrupt_verification(*paths)
+        self.handoff("Prepare")
+        self.assertFalse(abandoned.exists())
+        self.assertFalse(self.calls.exists())
+        (scripts / "build.ps1").write_text(
+            'if ((Get-Content -Raw src/sample.e) -cne "candidate" -or (Test-Path src/unrelated.e)) { exit 41 }\n')
+        (scripts / "test.ps1").write_text(
+            'foreach ($file in "tests/unit/test.e", "tests/support/root.e", "tests/fixtures/duplicate_issues.json", '
+            '"examples/issues.json") { if ((Get-Content -Raw $file) -cne "host") { exit 42 } }\n')
+        self.request(*paths)
+        self.handoff("Publish")
+        self.assertEqual(self.git("show", BRANCH + ":src/sample.e", cwd=self.origin), "candidate")
+        self.assertEqual(self.git("status", "--porcelain"), "?? src/unrelated.e")
+        self.assertEqual(list(root.glob("sym-*")), [])
+        self.assertNotIn("issue edit", self.calls.read_text().splitlines())
 
     def test_host_failure_blocks_commit_and_retry_push(self):
         parent = self.git("rev-parse", "HEAD")
