@@ -79,9 +79,10 @@ Configuration validation does not check Codex authentication or protocol compati
 
 ### 2. Select GitHub Issues or a local JSON queue
 
-For GitHub, copy [examples/github/WORKFLOW.md](examples/github/WORKFLOW.md) to a directory for
-your own configuration. Replace `YOUR-OWNER/YOUR-REPO` in both the provider and clone hook.
-Install GitHub CLI (`gh`) on `PATH` and authenticate it separately:
+For GitHub, copy [examples/github/WORKFLOW.md](examples/github/WORKFLOW.md) to
+`pilot/WORKFLOW.md`. Pass `--repo OWNER/REPO` on each run or set `tracker.provider.repository`
+in your copy. The clone hook reads the selection from `SYMPHONY_REPOSITORY`.
+Install GitHub CLI (`gh`) on `PATH` and authenticate it separately.
 
 ```powershell
 gh --version
@@ -108,8 +109,16 @@ Give the host permission to write issue comments, or set `comment_on_completion:
 read-only access. Each successful attempt can add a new comment visible to issue readers.
 
 Create or select an open issue with the `symphony` label, a clear description, and acceptance
-criteria. Review the workflow's hooks and prompt, then run it with `--validate` followed by
-`--once`. Validation is local; the first poll checks authentication and repository access.
+criteria. Review the workflow's hooks and prompt, then replace `octo/project` below with your
+repository. Validation is local. The first poll checks authentication and repository access.
+
+```powershell
+$repo = 'octo/project'
+& $symphony --validate --repo $repo .\pilot\WORKFLOW.md
+& $symphony --once --repo $repo .\pilot\WORKFLOW.md
+```
+
+If you set the repository in the file, omit `--repo $repo` from both commands.
 GitHub tasks in this profile are issues; Projects board statuses and task-list checkbox
 synchronization are not supported.
 
@@ -208,9 +217,11 @@ en kommentar, pusha ändringar och skapa en PR som utkast** för öppna ärenden
 `andersoxie/Symphony-Eiffel`. Läs [körningsexemplet](README.md#run-symphony-on-itself-windows)
 och granska [publiceringsskriptet](scripts/Publish-SymphonyIssue.ps1) före körning.
 
-För GitHub Issues: kopiera [GitHub-exemplet](examples/github/WORKFLOW.md) till exempelvis
-`pilot/WORKFLOW.md`. Byt båda förekomsterna av `YOUR-OWNER/YOUR-REPO` till ditt repo. Kontrollera
-`gh --version`, logga in med `gh auth login --hostname github.com` och kontrollera med
+För GitHub Issues kan du kopiera [GitHub-exemplet](examples/github/WORKFLOW.md) till
+`pilot/WORKFLOW.md`. Ange `--repo OWNER/REPO` vid varje körning eller sätt
+`tracker.provider.repository` i din kopia. Kloningshooken läser ditt val från
+`SYMPHONY_REPOSITORY`. Kör `gh --version`, logga in med
+`gh auth login --hostname github.com` och kontrollera inloggningen med
 `gh auth status --hostname github.com`. Inga tokenvärden ska läggas i konfigurationen.
 
 Exemplet använder `open` som aktiv status, `closed` som terminal status och kräver etiketten
@@ -269,7 +280,15 @@ Markdown-prompten:
 > merge, driftsättning, GitHub-kommentar eller ärendestängning. Skriv en kort RESULTAT.md i
 > repository med ändrade filer, faktiskt utförda kontroller och eventuella hinder.
 
-Kör sedan:
+För GitHub kan du välja repo på kommandoraden. Byt ut `octo/project` mot ditt repo.
+
+```powershell
+$repo = 'octo/project'
+& $symphony --validate --repo $repo .\pilot\WORKFLOW.md
+& $symphony --once --repo $repo .\pilot\WORKFLOW.md
+```
+
+Om du har angett repot i filen eller använder en lokal JSON-kö kör du utan `--repo`.
 
 ```powershell
 & $symphony --validate .\pilot\WORKFLOW.md

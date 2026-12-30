@@ -5,12 +5,18 @@ class
 	SYM_WORKFLOW_STORE
 
 create
-	make
+	make, make_with_repository
 
 feature {NONE} -- Initialization
 
 	make (a_path: PATH)
 		do
+			make_with_repository (a_path, Void)
+		end
+
+	make_with_repository (a_path: PATH; a_repository: detachable STRING_32)
+		do
+			if attached a_repository as repo then repository := repo.twin end
 			path := a_path.canonical_path
 			create loader.make
 			reload
@@ -52,12 +58,19 @@ feature -- Reload
 			loader.load (path)
 			if attached loader.workflow as w then
 				create candidate.make (w)
-				if candidate.is_valid then
+				if not candidate.is_valid then
+					last_error := candidate.error
+				elseif attached repository as repo then
+					if candidate.tracker_kind.is_case_insensitive_equal ("github") then
+						candidate.tracker_provider.replace_with_string (repo, "repository")
+					else
+						create last_error.make ("invalid_tracker_config", "--repo requires tracker.kind=github")
+					end
+				end
+				if last_error = Void then
 					if old_signature = Void or else not old_signature.same_string (w.signature) then changed := True end
 					workflow := w
 					config := candidate
-				else
-					last_error := candidate.error
 				end
 			else
 				last_error := loader.error
@@ -81,6 +94,8 @@ feature -- Reload
 		end
 
 feature {NONE} -- Implementation
+
+	repository: detachable STRING_32
 
 	loader: SYM_WORKFLOW_LOADER
 

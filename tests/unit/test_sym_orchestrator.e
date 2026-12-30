@@ -51,6 +51,43 @@ feature -- Publication lifecycle
 			assert ("outstanding retry released", service.completion_state_released)
 		end
 
+	test_repository_override_across_reloads
+			-- A changed workflow can replace the adapter, but not the CLI selection.
+		local
+			file: RAW_FILE
+			service: SYM_TEST_STOP_SERVICE
+			initial, changed: STRING_8
+		do
+			initial := source.twin
+			initial.replace_substring_all ("comment_on_completion: true", "request_timeout_ms: 1000")
+			changed := initial.twin
+			changed.replace_substring_all ("offline/project", "other/repo")
+			changed.replace_substring_all ("1000", "2000")
+			create file.make_open_temporary
+			file.put_string (initial)
+			file.close
+			create service.make (create {SYM_WORKFLOW_STORE}.make_with_repository (file.path, "Acme/Lib.V2"), create {SYM_LOGGER}.make_stdout)
+			service.allow_launch
+			assert_repository_dispatch (service, 1000)
+			file.open_write
+			file.put_string (changed)
+			file.close
+			service.reload_workflow
+			assert_repository_dispatch (service, 2000)
+			file.open_write
+			file.put_string ("---%Ntracker: {kind: memory, active_states: [open], terminal_states: [closed]}%N---%NTest")
+			file.close
+			service.reload_workflow
+			assert ("non-GitHub reload rejected", not service.is_ready and then attached service.last_error as failure and then
+				failure.code.same_string ("invalid_tracker_config"))
+			file.open_write
+			file.put_string (initial)
+			file.close
+			service.reload_workflow
+			assert_repository_dispatch (service, 1000)
+			file.delete
+		end
+
 	test_retry_cleanup_after_workspace_reload
 			-- A closed retry must never delete the same key under a replacement root.
 		local
@@ -431,6 +468,28 @@ feature -- Publication lifecycle
 		end
 
 feature {NONE} -- Fixture
+
+	assert_repository_dispatch (a_service: SYM_TEST_STOP_SERVICE; a_timeout: INTEGER_64)
+		local
+			runner: SYM_FAKE_SHELL_RUNNER
+			adapter: SYM_GITHUB_TRACKER
+		do
+			if a_service.is_ready and then attached a_service.effective_config as config and then attached a_service.tracker as gateway then
+				create runner.make
+				create adapter.make_with_runner (runner)
+				adapter.validate_config (config)
+				gateway.replace_adapter (adapter)
+				runner.enqueue_success ("[[{%"id%":101,%"number%":37,%"title%":%"Test%",%"state%":%"open%"}]]")
+				a_service.poll_and_dispatch (False)
+				assert ("current settings and selected repository", runner.call_count = 1 and then runner.timeouts.last = a_timeout and then
+					across runner.arguments as arg some arg.item.starts_with ("/repos/acme/lib.v2/issues?") end)
+				assert ("worker dispatched", a_service.running_count = 1)
+				a_service.process_worker_exits (False)
+				assert ("worker and claim released", a_service.running_count = 0 and a_service.claims_released)
+			else
+				assert ("GitHub workflow accepted", False)
+			end
+		end
 
 	source: STRING_8 = "[
 		---

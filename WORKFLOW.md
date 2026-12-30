@@ -22,7 +22,7 @@ polling:
 hooks:
   timeout_ms: 120000
   after_create: |-
-    git clone https://github.com/andersoxie/Symphony-Eiffel.git repository
+    git clone https://github.com/${SYMPHONY_REPOSITORY}.git repository
   before_run: |-
     & (Join-Path $env:SYMPHONY_WORKFLOW_DIR 'scripts\Publish-SymphonyIssue.ps1') -Stage Prepare
   after_run: |-

@@ -331,14 +331,15 @@ An eligible issue in `examples/issues.json` causes `--once` to launch a real Cod
 ### GitHub Issues for another repository
 
 For manual review without automatic pushes or pull requests, start with
-[`examples/github/WORKFLOW.md`](examples/github/WORKFLOW.md). Replace
-`YOUR-OWNER/YOUR-REPO` in both the provider and clone hook, authenticate `gh` separately, and select
-issues with the `symphony` label. **The example posts the Codex final answer as an issue comment.**
+[`examples/github/WORKFLOW.md`](examples/github/WORKFLOW.md). Select open issues with the
+`symphony` label. **The example posts the Codex final answer as an issue comment.**
 Grant the host **Issues: write** for comments, or set `comment_on_completion: false` for polling
 with **Issues: read**. See GitHub's
 [repository issues API](https://docs.github.com/en/rest/issues/issues#list-repository-issues).
 
-Use the same PowerShell window and desktop CLI selection as for the local demo.
+Use the same PowerShell window and desktop CLI selection as for the local demo. Replace
+`octo/project` below with your repository. Alternatively, set `tracker.provider.repository`
+in the workflow and omit `--repo $repo` from both commands.
 
 ```powershell
 # Configure or check the GitHub CLI login for this host before polling.
@@ -346,16 +347,18 @@ gh --version
 gh auth login --hostname github.com
 gh auth status --hostname github.com
 
-# Configuration validation is local; it does not run gh or check credentials.
-& $symphony --validate .\examples\github\WORKFLOW.md
+# Validation is local and does not check credentials.
+$repo = 'octo/project'
+& $symphony --validate --repo $repo .\examples\github\WORKFLOW.md
 
 # Poll GitHub and launch Codex for eligible open issues.
-& $symphony --once .\examples\github\WORKFLOW.md
+& $symphony --once --repo $repo .\examples\github\WORKFLOW.md
 ```
 
-The GitHub example clones the configured repository into a `repository` subdirectory of each new
-issue workspace. This leaves room for Symphony's workspace initialization marker. Review the hook
-and prompt before running; `--once` can create workspaces and start real Codex sessions.
+The GitHub example clones the selected repository into a `repository` subdirectory of each new
+issue workspace. Later attempts reuse that checkout, even if you change the capitalization of
+the owner or repository name. Review the hook and prompt before running. `--once` can create
+workspaces and start real Codex sessions.
 
 The verified checks include the build, unit-test harness, local example validation, and mock
 app-server integration. The live Windows demo also produced `GREETING.md` using the desktop CLI
@@ -365,9 +368,15 @@ with a disposable issue before running a production queue.
 ### CLI modes
 
 ```text
-symphony [--validate | --once] [--log-level LEVEL] [path-to-WORKFLOW.md]
+symphony [--validate | --once] [--repo OWNER/REPO] [--log-level LEVEL] [path-to-WORKFLOW.md]
 ```
 
+- `--repo OWNER/REPO` overrides `tracker.provider.repository` for this process, including
+  workflow reloads. It requires a GitHub tracker. For example, run
+  `symphony --validate --repo octo/project examples/github/WORKFLOW.md`.
+  Both bundled GitHub workflows clone the selected repository. Custom clone hooks should
+  use `SYMPHONY_REPOSITORY` from the hook environment. Literal URLs stay unchanged.
+  The default Windows publisher targets github.com and the main branch.
 - `--log-level LEVEL` sets the minimum severity for console logs. Choose `debug` (default),
   `info`, `warning`, or `error`. For example, `symphony --once --log-level warning` shows
   warnings and errors. File logs, validation results, and CLI diagnostics are unaffected.
@@ -402,7 +411,7 @@ tracker:
 
 | Provider key | Required | Default | Behavior |
 | --- | --- | --- | --- |
-| `repository` | yes | none | Repository in `owner/repo` form, normalized to lowercase |
+| `repository` | unless supplied by `--repo` | none | Repository in `owner/repo` form, normalized to lowercase for issue and workspace identity |
 | `hostname` | no | `github.com` | GitHub host as a DNS name; no scheme, port, or path; normalized to lowercase |
 | `request_timeout_ms` | no | `30000` | Integer from `1` through `2147483647`, covering the complete `gh` request |
 | `comment_on_completion` | no | `false` | Post the final Codex answer on the issue after a successful attempt |
@@ -623,7 +632,7 @@ body is the prompt template. Unknown top-level YAML keys are ignored for forward
 | Field | Default | Notes |
 | --- | --- | --- |
 | `tracker.kind` | none | Required; `github`, `json_file`, or `memory` |
-| `tracker.provider` | `{}` | `github` requires `repository`; `json_file` requires nonblank `path` with relative, `~`, and leading `$VAR` forms |
+| `tracker.provider` | `{}` | `github` requires `repository` or `--repo`. `json_file` requires nonblank `path` with relative, `~`, and leading `$VAR` forms |
 | `tracker.required_labels` | `[]` | Every label must match, ignoring case/outer whitespace |
 | `tracker.active_states` | none | Required, provider-native state names |
 | `tracker.terminal_states` | none | Required, provider-native state names |
@@ -651,6 +660,7 @@ Windows PowerShell. `SYMPHONY_WORKFLOW_DIR` points to the directory containing t
 workflow, so hooks can load scripts from the host checkout. The host supplies the absolute
 file path in `SYMPHONY_WORKFLOW_PATH`, its dispatch-time digest in `SYMPHONY_WORKFLOW_SHA256`,
 and the required labels as a JSON array in `SYMPHONY_REQUIRED_LABELS`.
+For GitHub, hooks receive the effective `OWNER/REPO` in `SYMPHONY_REPOSITORY`.
 `SYMPHONY_RUN_SUCCEEDED` is `1` only when `after_run` starts after a successful, uncancelled
 attempt, the workflow is unchanged, and the refreshed issue is still active and dispatchable
 with the required labels. All other hooks receive `0`.

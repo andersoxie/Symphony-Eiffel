@@ -4,8 +4,8 @@ using System.IO;
 
 public static class FakeGitHub
 {
-    const string Repo = "github.com/andersoxie/symphony-eiffel";
-    const string Issues = "/repos/andersoxie/symphony-eiffel/issues";
+    const string Repo = "github.com/acme/lib.v2";
+    const string Issues = "/repos/acme/lib.v2/issues";
 
     static void WriteUtf8(string text)
     {
@@ -44,6 +44,9 @@ public static class FakeGitHub
             File.Copy(args[6], "comment");
             return 0;
         }
+        int repo = Array.IndexOf(args, "--repo");
+        if (repo < 0 || repo != Array.LastIndexOf(args, "--repo") || repo + 1 >= args.Length ||
+            !String.Equals(args[repo + 1], Repo, StringComparison.OrdinalIgnoreCase)) return 1;
         string root = Environment.GetEnvironmentVariable("SYMPHONY_WORKFLOW_DIR");
         string operation = args[0] + " " + args[1];
         File.AppendAllText(Path.Combine(root, "calls"), operation + Environment.NewLine);
@@ -59,7 +62,7 @@ public static class FakeGitHub
                 if (Array.IndexOf(args, "--draft") < 0 || Array.IndexOf(args, "codex/issue-37") < 0 ||
                     Array.IndexOf(args, "Fix issue") < 0 || !File.Exists(args[args.Length - 1])) return 2;
                 if (Environment.GetEnvironmentVariable("MOCK_RUN") == "push") return 3;
-                WriteUtf8("https://github.com/andersoxie/Symphony-Eiffel/pull/999");
+                WriteUtf8("https://github.com/Acme/Lib.V2/pull/999");
                 return 0;
             default:
                 return 1;

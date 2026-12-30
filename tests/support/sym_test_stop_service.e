@@ -8,6 +8,7 @@ inherit
 	SYM_ORCHESTRATOR
 		export
 			{TEST_SYM_ORCHESTRATOR} reload_workflow, process_worker_exits, process_due_retries, poll_and_dispatch, reconcile_running
+			{TEST_SYM_ORCHESTRATOR} effective_config, tracker
 		redefine
 			startup_terminal_cleanup, launched_worker, schedule_retry
 		end
