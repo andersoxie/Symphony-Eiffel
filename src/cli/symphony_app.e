@@ -32,7 +32,7 @@ feature {NONE} -- Initialization
 				if attached log_level as level then
 					logger.set_console_level (level)
 				end
-				create store.make (workflow_path)
+				create store.make_with_repository (workflow_path, repository)
 				create orchestrator.make (store, logger)
 				if not orchestrator.is_ready then
 					if attached orchestrator.last_error as startup_error then
@@ -68,6 +68,15 @@ feature {NONE} -- Arguments
 					if once_only then argument_error := "--validate and --once are mutually exclusive" else validate_only := True end
 				elseif value.same_string ("--once") then
 					if validate_only then argument_error := "--validate and --once are mutually exclusive" else once_only := True end
+				elseif value.same_string ("--repo") then
+					i := i + 1
+					if repository /= Void then
+						argument_error := "--repo may only be supplied once"
+					elseif i > argument_count or else argument (i).starts_with ("-") or else strings.is_blank (argument (i)) then
+						argument_error := "--repo requires OWNER/REPO"
+					else
+						repository := strings.trimmed (argument (i))
+					end
 				elseif value.same_string ("--log-level") then
 					i := i + 1
 					if i > argument_count or else {SYM_LOGGER}.level_rank (argument (i)) = 0 then
@@ -104,13 +113,16 @@ feature {NONE} -- Arguments
 
 	print_usage (a_output: FILE)
 		do
-			a_output.put_string ("Usage: symphony [--validate | --once] [--log-level LEVEL] [path-to-WORKFLOW.md]%N")
+			a_output.put_string ("Usage: symphony [--validate | --once] [--repo OWNER/REPO] [--log-level LEVEL] [path-to-WORKFLOW.md]%N")
 			a_output.put_string ("%N")
 			a_output.put_string ("  --validate  Validate workflow, configuration, and tracker profile; do no work.%N")
 			a_output.put_string ("  --once      Run one scheduling cycle and wait for dispatched work to finish.%N")
+			a_output.put_string ("  --repo OWNER/REPO  Override the GitHub workflow repository.%N")
 			a_output.put_string ("  --log-level LEVEL  Minimum console severity: debug (default), info, warning, error.%N")
 			a_output.put_string ("  --help      Show this help.%N")
 		end
+
+	repository: detachable STRING_32
 
 	log_level: detachable STRING_32
 

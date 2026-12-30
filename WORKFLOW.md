@@ -22,7 +22,7 @@ polling:
 hooks:
   timeout_ms: 120000
   after_create: |-
-    git clone https://github.com/andersoxie/Symphony-Eiffel.git repository
+    git clone https://github.com/${SYMPHONY_REPOSITORY}.git repository
   before_run: |-
     & (Join-Path $env:SYMPHONY_WORKFLOW_DIR 'scripts\Publish-SymphonyIssue.ps1') -Stage Prepare
   after_run: |-
@@ -99,6 +99,7 @@ Replace every example value below with the actual result.
   "files": ["src/path/changed_file.e", "tests/path/changed_test.e"],
   "title": "Short imperative title for the commit and PR",
   "summary": "What changed and why",
+  "review": "Where reviewers should start, behavior to check, and any remaining risks or assumptions",
   "tests": "Commands run, results, and any platform-specific checks skipped with reasons"
 }
 

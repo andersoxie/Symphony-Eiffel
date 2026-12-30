@@ -125,11 +125,12 @@ feature {NONE} -- Hook launch
 			json: SYM_JSON
 			utf: UTF_CONVERTER
 		do
-			create Result.make (environment.starting_environment.count + 5)
+			create Result.make (environment.starting_environment.count + 6)
 			across environment.starting_environment as entry loop
 				if not entry.key.is_case_insensitive_equal_general ("SYMPHONY_WORKFLOW_DIR") and then
 					not entry.key.is_case_insensitive_equal_general ("SYMPHONY_WORKFLOW_PATH") and then
 					not entry.key.is_case_insensitive_equal_general ("SYMPHONY_WORKFLOW_SHA256") and then
+					not entry.key.is_case_insensitive_equal_general ("SYMPHONY_REPOSITORY") and then
 					not entry.key.is_case_insensitive_equal_general ("SYMPHONY_REQUIRED_LABELS") and then
 					not entry.key.is_case_insensitive_equal_general ("SYMPHONY_RUN_SUCCEEDED")
 				then
@@ -140,6 +141,11 @@ feature {NONE} -- Hook launch
 			Result.force (a_config.workflow_path.absolute_path.name, "SYMPHONY_WORKFLOW_PATH")
 			Result.force (a_config.workflow_signature, "SYMPHONY_WORKFLOW_SHA256")
 			create json
+			if a_config.tracker_kind.is_case_insensitive_equal ("github") and then
+				attached json.string (a_config.tracker_provider, "repository") as repo
+			then
+				Result.force ((create {SYM_STRINGS}).trimmed (repo), "SYMPHONY_REPOSITORY")
+			end
 			create utf
 			Result.force (utf.utf_8_string_8_to_string_32 (json.string_array (a_config.required_labels).representation),
 				"SYMPHONY_REQUIRED_LABELS")
@@ -165,7 +171,14 @@ feature {NONE} -- Hook launch
 				args.extend ("-ExecutionPolicy")
 				args.extend ("Bypass")
 				args.extend ("-Command")
-				args.extend (a_script)
+				if a_script.has_substring ("${SYMPHONY_REPOSITORY}") and then
+					attached a_variables as vars and then vars.has ("SYMPHONY_REPOSITORY")
+				then
+					-- Expose the same shell variable as sh for portable clone hooks.
+					args.extend ({STRING_32} "$SYMPHONY_REPOSITORY = $env:SYMPHONY_REPOSITORY; " + a_script)
+				else
+					args.extend (a_script)
+				end
 				run_with_environment (powershell_executable, args, a_cwd, a_timeout_ms, a_variables, a_variables /= Void, a_preflight, a_permission)
 			else
 				args.extend ("-lc")

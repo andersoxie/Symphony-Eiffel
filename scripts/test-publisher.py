@@ -18,6 +18,7 @@ BRANCH = "codex/issue-37"
 HOOK = r"""
 param([string] $Stage)
 $ErrorActionPreference = 'Stop'
+. "$PSScriptRoot/offline_git.ps1"
 function gh {
     $global:LASTEXITCODE = 0
     $operation = "$($args[0]) $($args[1])"
@@ -68,6 +69,7 @@ function gh {
             }
         }
         'pr create' {
+            Copy-Item -LiteralPath $args[-1] -Destination created-body.md
             if ($env:CHANGE -eq 'interrupt-create') {
                 Set-Content -LiteralPath opened -Value 999
                 [Console]::Error.WriteLine('Simulated exit after PR creation')
@@ -129,12 +131,13 @@ class PublisherTest(unittest.TestCase):
                         GIT_ALLOW_PROTOCOL="file", GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL=str(root / "config"),
                         GIT_AUTHOR_NAME="Offline", GIT_COMMITTER_NAME="Offline",
                         GIT_AUTHOR_EMAIL="test@example.invalid", GIT_COMMITTER_EMAIL="test@example.invalid",
-                        SYMPHONY_RUN_SUCCEEDED="1", SYMPHONY_WORKFLOW_PATH=str(self.workflow),
+                        SYMPHONY_REPOSITORY="andersoxie/Symphony-Eiffel", SYMPHONY_RUN_SUCCEEDED="1", SYMPHONY_WORKFLOW_PATH=str(self.workflow),
                         SYMPHONY_WORKFLOW_SHA256=hashlib.sha256(self.workflow.read_bytes()).hexdigest(),
                         SYMPHONY_REQUIRED_LABELS=json.dumps(["symphony"]))
+        self.env["MOCK_GIT_REDIRECT"] = f"url.{self.origin.as_posix()}.insteadOf={ORIGIN}"
         self.hook.write_text(HOOK, encoding="utf-8")
-        script = PUBLISHER.read_text(encoding="utf-8").replace(ORIGIN, self.origin.as_posix().replace("'", "''"))
-        (root / "publisher.ps1").write_text(script, encoding="utf-8-sig")
+        shutil.copyfile(PUBLISHER.parents[1] / "tests/fixtures/default-workflow/offline_git.ps1", root / "offline_git.ps1")
+        shutil.copyfile(PUBLISHER, root / "publisher.ps1")
         self.workspace.mkdir()
         (self.origin / "examples").mkdir(parents=True)
         for path in ("examples/a", "examples/b", "note"):
@@ -142,7 +145,7 @@ class PublisherTest(unittest.TestCase):
         self.git("init", "-b", "main", cwd=self.origin)
         self.git("add", ".", cwd=self.origin)
         self.git("commit", "-m", "Initial", cwd=self.origin)
-        self.git("clone", self.origin.as_posix(), "repository", cwd=self.workspace)
+        self.git("-c", self.env["MOCK_GIT_REDIRECT"], "clone", ORIGIN, "repository", cwd=self.workspace)
         self.handoff("Prepare")
 
     def git(self, *args, cwd=None):
@@ -166,6 +169,26 @@ class PublisherTest(unittest.TestCase):
                        title="Fix issue", summary="Summary", tests="Tested")
         (self.workspace / ".symphony-publish.json").write_text(json.dumps(request), encoding="utf-8")
 
+    def test_repository_must_match_workspace(self):
+        self.env["SYMPHONY_REPOSITORY"] = "other/project"
+        self.handoff("Prepare", "Unexpected issue workspace")
+
+    def test_existing_checkout_accepts_case_changes_only(self):
+        self.env["SYMPHONY_REPOSITORY"] = "Andersoxie/symphony-eiffel"
+        self.handoff("Prepare")
+        self.assertEqual(self.git("remote", "get-url", "origin"), ORIGIN)
+        self.git("remote", "set-url", "--push", "origin", ORIGIN.lower())
+        self.handoff("Prepare")
+        for invalid in (ORIGIN.replace("andersoxie", "other"), ORIGIN.replace("Eiffel", "Other"),
+                        ORIGIN.replace("https:", "http:"), ORIGIN.replace("github.com", "example.com"),
+                        ORIGIN.removesuffix(".git"), ORIGIN + "/"):
+            with self.subTest(fetch=invalid):
+                self.git("remote", "set-url", "origin", invalid)
+                self.handoff("Prepare", "Unexpected origin")
+        self.git("remote", "set-url", "origin", ORIGIN)
+        self.git("remote", "set-url", "--add", "--push", "origin", ORIGIN)
+        self.handoff("Prepare", "Unexpected origin")
+
     def assert_rejected(self):
         before = set(self.metadata.iterdir())
         self.handoff("Publish", "unlisted path")
@@ -175,6 +198,22 @@ class PublisherTest(unittest.TestCase):
         self.assertFalse(self.journal.exists())
         self.assertEqual(set(self.metadata.iterdir()), before - {self.metadata / "symphony-attempt"})
         self.assertEqual(self.git("branch", "--list", BRANCH, cwd=self.origin), "")
+
+    def test_review_notes_survive_publication_retry(self):
+        (self.checkout / "note").write_bytes(b"selected\n")
+        self.request("note")
+        path = self.workspace / ".symphony-publish.json"
+        request = json.loads(path.read_bytes())
+        request["review"] = "Check `note`.\nTry a second run."
+        path.write_text(json.dumps(request))
+        self.env["CHANGE"] = "closed"
+        self.handoff("Publish", "no longer eligible")
+        del self.env["CHANGE"]
+        self.handoff("Prepare")
+        self.assertEqual((self.workspace / "created-body.md").read_text(encoding="utf-8"),
+                         "Closes #37.\n\nSummary\n\n## Review\n\nCheck `note`.\nTry a second run.\n\n"
+                         "Remove the `symphony` label from #37 to pause further runs during review.\n\n"
+                         "## Verification\n\nTested\n")
 
     def test_file_replacing_directory(self):
         directory = self.checkout / "examples"

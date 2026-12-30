@@ -10,11 +10,17 @@ Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 $env:GIT_TERMINAL_PROMPT = '0'
 $env:GH_PROMPT_DISABLED = '1'
-$repo = 'github.com/andersoxie/Symphony-Eiffel'
-$origin = 'https://github.com/andersoxie/Symphony-Eiffel.git'
+$repository = $env:SYMPHONY_REPOSITORY
+if ($repository -cnotmatch '\A([a-zA-Z0-9._-]+)/([a-zA-Z0-9._-]+)\z' -or
+    $Matches[1] -in '.', '..' -or $Matches[2] -in '.', '..') {
+    throw 'Expected a GitHub owner/repository from Symphony.'
+}
+$owner = $Matches[1]
+$repo = "github.com/$repository"
+$workspacePrefix = [regex]::Escape($repo.Replace('/', '_'))
 $utf8 = [Text.UTF8Encoding]::new($false)
 $workspace = (Get-Location).Path
-if ((Split-Path -Leaf $workspace) -notmatch '^github\.com_andersoxie_symphony-eiffel_([1-9][0-9]*)-[a-f0-9]{16}$') {
+if ((Split-Path -Leaf $workspace) -notmatch ('^' + $workspacePrefix + '_([1-9][0-9]*)-[a-f0-9]{16}$')) {
     throw 'Unexpected issue workspace.'
 }
 $number = $Matches[1]
@@ -224,19 +230,25 @@ function Assert-PublicationEligible {
 function Get-OpenPullRequest {
     $pulls = Invoke-IssueGitHub pr list --repo $repo --base main --head $branch --state all --json 'state,url,headRepositoryOwner' |
         ConvertFrom-Json
-    $matchesForBranch = @($pulls | Where-Object { $_ -and $_.headRepositoryOwner.login -eq 'andersoxie' })
+    $matchesForBranch = @($pulls | Where-Object { $_ -and $_.headRepositoryOwner.login -eq $owner })
     $open = $matchesForBranch | Where-Object state -eq 'OPEN' | Select-Object -First 1
     if (-not $open -and $matchesForBranch.Count) { throw 'The pull request was already closed or merged.' }
     $open
+}
+
+function Test-PublicationOrigin($Url) {
+    # A reused checkout retains its original spelling. Only the GitHub
+    # owner and repository can vary in case, never the URL structure.
+    $Url -is [string] -and
+        $Url -cmatch '\Ahttps://github\.com/([a-zA-Z0-9._-]+/[a-zA-Z0-9._-]+)\.git\z' -and
+        $repository.Equals($Matches[1], [StringComparison]::OrdinalIgnoreCase)
 }
 
 function Assert-PublicationOrigin {
     # Git configuration can change while a GitHub read is in flight.
     $fetch = Invoke-CheckoutGit remote get-url origin
     $push = Invoke-CheckoutGit remote get-url --push --all origin
-    if ($fetch -isnot [string] -or $push -isnot [string] -or
-        -not $origin.Equals($fetch, [StringComparison]::Ordinal) -or
-        -not $origin.Equals($push, [StringComparison]::Ordinal)) {
+    if (-not (Test-PublicationOrigin $fetch) -or -not (Test-PublicationOrigin $push)) {
         throw 'Unexpected origin. Check the issue checkout.'
     }
 }
@@ -459,7 +471,7 @@ function Publish-PendingCommit([string] $ExpectedJournal) {
             [IO.File]::Delete($bodyFile)
         }
     }
-    if ($url -notmatch '^https://github\.com/andersoxie/Symphony-Eiffel/pull/[0-9]+$') {
+    if ($url -notmatch ('^https://' + [regex]::Escape($repo) + '/pull/[0-9]+$')) {
         throw 'No pull request URL returned.'
     }
     # PR creation and branch changes are separate GitHub operations. Do not
@@ -542,6 +554,13 @@ function Invoke-PublicationStage {
         if ($value -isnot [string] -or [string]::IsNullOrWhiteSpace($value)) { throw 'Missing publication details.' }
     }
     Assert-PublicationTitle $request.title
+    $review = "Remove the ``symphony`` label from #$number to pause further runs during review."
+    if ($null -ne $request.PSObject.Properties['review']) {
+        if ($request.review -isnot [string] -or [string]::IsNullOrWhiteSpace($request.review)) {
+            throw 'Invalid review information.'
+        }
+        $review = "$($request.review)`n`n$review"
+    }
     if ($request.files -isnot [array]) { throw 'Expected a list of files.' }
     $paths = @($request.files)
     if ($paths.Count -eq 0) { return }
@@ -570,7 +589,7 @@ function Invoke-PublicationStage {
         tree = $tree
         files = $paths
         title = $request.title
-        body = "Closes #$number.`n`n$($request.summary)`n`n## Verification`n`n$($request.tests)`n"
+        body = "Closes #$number.`n`n$($request.summary)`n`n## Review`n`n$review`n`n## Verification`n`n$($request.tests)`n"
     }
     Assert-PublicationPaths $pending
     Assert-CurrentWorkflow
