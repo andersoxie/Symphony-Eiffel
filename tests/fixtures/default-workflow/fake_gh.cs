@@ -49,11 +49,6 @@ public static class FakeGitHub
             !String.Equals(args[repo + 1], Repo, StringComparison.OrdinalIgnoreCase)) return 1;
         string root = Environment.GetEnvironmentVariable("SYMPHONY_WORKFLOW_DIR");
         string operation = args[0] + " " + args[1];
-        if (args[0] == "pr")
-        {
-            int baseIndex = Array.IndexOf(args, "--base");
-            if (baseIndex < 0 || baseIndex + 1 >= args.Length || args[baseIndex + 1] != "release/stable") return 2;
-        }
         File.AppendAllText(Path.Combine(root, "calls"), operation + Environment.NewLine);
         switch (operation)
         {
@@ -61,9 +56,13 @@ public static class FakeGitHub
                 WriteUtf8(File.ReadAllText(Path.Combine(root, "issue.json")));
                 return 0;
             case "pr list":
+                if (Array.IndexOf(args, "--base") >= 0 || Array.IndexOf(args, "codex/issue-37") < 0 ||
+                    !Array.Exists(args, arg => arg.Contains("baseRefName"))) return 2;
                 WriteUtf8("[]");
                 return 0;
             case "pr create":
+                int baseIndex = Array.IndexOf(args, "--base");
+                if (baseIndex < 0 || baseIndex + 1 >= args.Length || args[baseIndex + 1] != "release/stable") return 2;
                 if (Array.IndexOf(args, "--draft") < 0 || Array.IndexOf(args, "codex/issue-37") < 0 ||
                     Array.IndexOf(args, "Fix issue") < 0 || !File.Exists(args[args.Length - 1])) return 2;
                 if (Environment.GetEnvironmentVariable("MOCK_RUN") == "push") return 3;

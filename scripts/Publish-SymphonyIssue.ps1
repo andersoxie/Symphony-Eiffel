@@ -228,11 +228,24 @@ function Assert-PublicationEligible {
 }
 
 function Get-OpenPullRequest {
-    $pulls = Invoke-IssueGitHub pr list --repo $repo --base $baseBranch --head $branch --state all --json 'state,url,headRepositoryOwner' |
+    # Pushing updates every open PR from this head, even one targeting the
+    # previous default. Check all bases before pushing and again after the push.
+    $pulls = Invoke-IssueGitHub pr list --repo $repo --head $branch --state all --limit 100 --json 'state,url,headRepositoryOwner,baseRefName' |
         ConvertFrom-Json
-    $matchesForBranch = @($pulls | Where-Object { $_ -and $_.headRepositoryOwner.login -eq $owner })
-    $open = $matchesForBranch | Where-Object state -eq 'OPEN' | Select-Object -First 1
-    if (-not $open -and $matchesForBranch.Count) { throw 'The pull request was already closed or merged.' }
+    if (@($pulls).Count -ge 100) { throw 'Too many pull requests to verify the issue branch.' }
+    $open = $null
+    $hasHistory = $false
+    foreach ($pull in $pulls) {
+        if (-not $pull.headRepositoryOwner -or $pull.headRepositoryOwner.login -ne $owner) { continue }
+        $hasHistory = $true
+        if ($pull.state -eq 'OPEN') {
+            if (-not $baseBranch.Equals($pull.baseRefName, [StringComparison]::Ordinal)) {
+                throw 'An open pull request targets a different base branch. Inspect it before publishing.'
+            }
+            $open = $pull
+        }
+    }
+    if (-not $open -and $hasHistory) { throw 'The pull request was already closed or merged.' }
     $open
 }
 
