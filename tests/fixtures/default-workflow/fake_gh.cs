@@ -49,6 +49,11 @@ public static class FakeGitHub
             !String.Equals(args[repo + 1], Repo, StringComparison.OrdinalIgnoreCase)) return 1;
         string root = Environment.GetEnvironmentVariable("SYMPHONY_WORKFLOW_DIR");
         string operation = args[0] + " " + args[1];
+        if (args[0] == "pr")
+        {
+            int baseIndex = Array.IndexOf(args, "--base");
+            if (baseIndex < 0 || baseIndex + 1 >= args.Length || args[baseIndex + 1] != "release/stable") return 2;
+        }
         File.AppendAllText(Path.Combine(root, "calls"), operation + Environment.NewLine);
         switch (operation)
         {

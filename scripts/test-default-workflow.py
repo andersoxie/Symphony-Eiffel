@@ -87,7 +87,7 @@ def exercise(exe, root):
         raise ValueError("Could not build the offline tracker.")
 
     origin.mkdir()
-    git("init", "-b", "main")
+    git("init", "-b", "release/stable")
     git("commit", "--allow-empty", "-m", "Initial")
 
     # Retain the real GitHub tracker, opt-in, hooks, policy and prompt.
@@ -229,7 +229,7 @@ def exercise(exe, root):
             raise ValueError("Unexpected publication attempt.")
 
     branch = "codex/issue-37"
-    if git("rev-list", "--count", "main.." + branch) != "1" or git("ls-tree", "--name-only", branch) != "selected.txt":
+    if git("rev-list", "--count", "release/stable.." + branch) != "1" or git("ls-tree", "--name-only", branch) != "selected.txt":
         raise ValueError("Expected one commit containing only the selected file.")
     if git("show", branch + ":selected.txt") != "push" or not (metadata / "symphony-pr-url").read_text().endswith("/999"):
         raise ValueError("The retry did not publish the verified change.")

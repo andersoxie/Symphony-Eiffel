@@ -173,6 +173,49 @@ class PublisherTest(unittest.TestCase):
         self.env["SYMPHONY_REPOSITORY"] = "other/project"
         self.handoff("Prepare", "Unexpected issue workspace")
 
+    def test_default_branch_is_pinned_through_attempt_and_recovery(self):
+        head = "refs/remotes/origin/HEAD"
+        other = "refs/remotes/origin/other"
+        self.git("update-ref", other, "HEAD")
+        (self.checkout / "note").write_text("selected")
+        self.request("note")
+        self.git("symbolic-ref", head, other)
+        self.handoff("Publish", "Stale publication request")
+        self.assertFalse(self.calls.exists())
+        self.assertFalse(self.journal.exists())
+        self.handoff("Prepare")
+        self.request("note")
+        self.env["CHANGE"] = "interrupt"
+        self.handoff("Publish", "Simulated publisher exit")
+        del self.env["CHANGE"]
+        journal = self.journal.read_bytes()
+        self.git("symbolic-ref", head, "refs/remotes/origin/main")
+        self.handoff("Prepare", "different repository or base branch")
+        self.assertEqual(self.journal.read_bytes(), journal)
+        # Changing the journal to agree with the new default must still
+        # fail against the original guard, before another GitHub call.
+        calls = self.calls.read_bytes()
+        guard = self.guard.read_bytes()
+        pending = json.loads(journal)
+        self.journal.write_text(json.dumps({**pending, "base": "main"}))
+        self.handoff("Prepare", "pending journal changed")
+        self.git("symbolic-ref", head, other)
+        self.journal.write_text(json.dumps({**pending, "repository": "other/project"}))
+        self.handoff("Prepare", "different repository or base branch")
+        self.assertEqual(self.calls.read_bytes(), calls)
+        self.assertEqual(self.guard.read_bytes(), guard)
+        self.assertEqual(self.git("branch", "--list", BRANCH, cwd=self.origin), "")
+        self.journal.write_bytes(journal)
+        self.handoff("Prepare")
+        self.assertFalse(self.journal.exists())
+        self.assertFalse(self.guard.exists())
+        self.assertEqual(self.git("show", BRANCH + ":note", cwd=self.origin), "selected")
+
+    def test_default_branch_cannot_be_issue_branch(self):
+        self.git("symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/" + BRANCH)
+        self.handoff("Prepare", "default branch cannot be the issue branch")
+        self.assertFalse((self.metadata / "symphony-attempt").exists())
+
     def test_existing_checkout_accepts_case_changes_only(self):
         self.env["SYMPHONY_REPOSITORY"] = "Andersoxie/symphony-eiffel"
         self.handoff("Prepare")

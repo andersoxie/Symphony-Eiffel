@@ -1,5 +1,5 @@
 ---
-# Default Windows workflow for Symphony-Eiffel itself. See README.md for setup.
+# Windows workflow for GitHub.com. Pass --repo OWNER/REPO to override Symphony-Eiffel.
 # --validate checks local configuration only. With --once or continuous polling,
 # the host can comment on issues, commit, push and open draft PRs.
 # Authenticate git, gh (including permission to write issue comments) and Codex.
@@ -81,7 +81,7 @@ worker and report its exit status. Use the executable in SYMPHONY_BASH for Git B
 
 Request publication of a verified change through the host hook. It will commit the listed files as one
 logical change, push the current codex/issue-N branch to origin, and create a draft GitHub
-pull request against main linked to this issue. Later pushes update the same open PR.
+pull request against the cloned default branch linked to this issue. Later pushes update the same open PR.
 Leave Git staging, commits, pushes and PR creation to the hook. Do not switch branches,
 post comments, change labels, merge PRs or close issues.
 

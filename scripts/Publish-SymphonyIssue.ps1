@@ -228,7 +228,7 @@ function Assert-PublicationEligible {
 }
 
 function Get-OpenPullRequest {
-    $pulls = Invoke-IssueGitHub pr list --repo $repo --base main --head $branch --state all --json 'state,url,headRepositoryOwner' |
+    $pulls = Invoke-IssueGitHub pr list --repo $repo --base $baseBranch --head $branch --state all --json 'state,url,headRepositoryOwner' |
         ConvertFrom-Json
     $matchesForBranch = @($pulls | Where-Object { $_ -and $_.headRepositoryOwner.login -eq $owner })
     $open = $matchesForBranch | Where-Object state -eq 'OPEN' | Select-Object -First 1
@@ -282,10 +282,16 @@ function Get-HandoffDigest($Pending) {
         files = @($Pending.files)
         title = $Pending.title
         body = $Pending.body
-    } | ConvertTo-Json -Compress
+    }
+    # Keep the digest of pre-upgrade journals intact.
+    if ($Pending -is [hashtable] -or $null -ne $Pending.PSObject.Properties['base']) {
+        $fields.repository = $Pending.repository
+        $fields.base = $Pending.base
+    }
+    $json = $fields | ConvertTo-Json -Compress
     $sha = [Security.Cryptography.SHA256]::Create()
     try {
-        [BitConverter]::ToString($sha.ComputeHash($utf8.GetBytes($fields))).Replace('-', '')
+        [BitConverter]::ToString($sha.ComputeHash($utf8.GetBytes($json))).Replace('-', '')
     } finally {
         $sha.Dispose()
     }
@@ -377,6 +383,14 @@ function Assert-PendingFields($Pending) {
         -not $branch.Equals($Pending.branch, [StringComparison]::Ordinal)) {
         throw 'Invalid pending branch. Inspect it before publishing.'
     }
+    if ($null -eq $Pending.PSObject.Properties['base'] -and $null -eq $Pending.PSObject.Properties['repository']) {
+        # Older publishers only targeted main.
+        if ($baseBranch -cne 'main') { throw 'Legacy publication requires main.' }
+    } elseif ($Pending.repository -isnot [string] -or $Pending.base -isnot [string] -or
+        -not $repository.Equals($Pending.repository, [StringComparison]::OrdinalIgnoreCase) -or
+        -not $baseBranch.Equals($Pending.base, [StringComparison]::Ordinal)) {
+        throw 'Pending publication targets a different repository or base branch.'
+    }
     foreach ($oid in $Pending.parent, $Pending.tree) {
         if ($oid -isnot [string] -or $oid -cnotmatch '\A[0-9a-f]{40}(?:[0-9a-f]{24})?\z') {
             throw 'Invalid pending Git object ID.'
@@ -465,7 +479,7 @@ function Publish-PendingCommit([string] $ExpectedJournal) {
             Assert-PublicationCheckout $branch $commit
             Assert-PendingJournal $journal $guard
             Assert-CurrentWorkflow
-            $url = Invoke-IssueGitHub pr create --repo $repo --base main --head $branch --draft --title $pending.title --body-file $bodyFile
+            $url = Invoke-IssueGitHub pr create --repo $repo --base $baseBranch --head $branch --draft --title $pending.title --body-file $bodyFile
         } finally {
             if ($reader) { $reader.Dispose() }
             [IO.File]::Delete($bodyFile)
@@ -503,10 +517,20 @@ function Invoke-PublicationStage {
     # publisher even if recovery finds an open PR and skips creation.
     [IO.File]::Delete($bodyFile)
     Assert-PublicationOrigin
+    # Git records the cloned default branch here. Never infer it from the
+    # current branch, which is normally the issue branch on subsequent runs.
+    $baseRef = Invoke-CheckoutGit symbolic-ref refs/remotes/origin/HEAD
+    if ($baseRef -isnot [string] -or $baseRef -cnotmatch '\Arefs/remotes/origin/(.+)\z') {
+        throw 'Expected a default branch under origin.'
+    }
+    $baseBranch = $Matches[1]
+    if ($baseBranch -match "^codex/issue-$number(-[a-zA-Z0-9._-]+)?$") {
+        throw 'The default branch cannot be the issue branch.'
+    }
     $current = Invoke-CheckoutGit branch --show-current
     if ($current -cmatch "^codex/issue-$number(-[a-zA-Z0-9._-]+)?$") {
         $branch = $current
-    } elseif ($Stage -eq 'Prepare' -and $current -eq 'main') {
+    } elseif ($Stage -eq 'Prepare' -and $current -ceq $baseBranch) {
         if (Invoke-CheckoutGit branch --list $branch) {
             Invoke-CheckoutGit switch $branch
         } elseif (Invoke-CheckoutGit branch --remotes --list "origin/$branch") {
@@ -518,6 +542,9 @@ function Invoke-PublicationStage {
         throw 'Expected the issue branch.'
     }
     Invoke-CheckoutGit status --short
+    # Bind the worker's opaque token to its target even if origin/HEAD
+    # changes to another branch at the same commit during the turn.
+    $target = [Convert]::ToBase64String($utf8.GetBytes($repository.ToLowerInvariant() + ':' + $baseBranch))
     if ($Stage -eq 'Prepare') {
         if (Test-Path -LiteralPath $pendingFile) {
             Publish-PendingCommit
@@ -525,7 +552,7 @@ function Invoke-PublicationStage {
             # Recovery may have stopped between deleting the two files.
             [IO.File]::Delete($guardFile)
         }
-        $attempt = [guid]::NewGuid().ToString('N') + "-$branch-" + (Invoke-CheckoutGit rev-parse HEAD)
+        $attempt = [guid]::NewGuid().ToString('N') + "-$target-$branch-" + (Invoke-CheckoutGit rev-parse HEAD)
         Write-PublicationFile $attemptFile $attempt
         return
     }
@@ -547,7 +574,7 @@ function Invoke-PublicationStage {
     # Attempt IDs are opaque. Linguistic comparison ignores some Unicode characters.
     if ($request.attempt -isnot [string] -or
         -not $attempt.Equals($request.attempt, [StringComparison]::Ordinal) -or
-        -not $attempt.EndsWith("-$branch-$parent", [StringComparison]::Ordinal)) {
+        -not $attempt.EndsWith("-$target-$branch-$parent", [StringComparison]::Ordinal)) {
         throw 'Stale publication request.'
     }
     foreach ($value in $request.title, $request.summary, $request.tests) {
@@ -577,13 +604,14 @@ function Invoke-PublicationStage {
     }
     $originalTree = Invoke-CheckoutGit rev-parse 'HEAD^{tree}'
     if ((Invoke-CheckoutGit write-tree) -ne $originalTree) { throw 'Review pre-existing staged changes first.' }
-    $base = 'origin/main'
-    if (Invoke-CheckoutGit branch --remotes --list "origin/$branch") { $base = "origin/$branch" }
-    if ((Invoke-CheckoutGit rev-parse $base) -ne $parent) { throw 'Review local-only commits before publishing.' }
+    if (Invoke-CheckoutGit branch --remotes --list "origin/$branch") { $baseRef = "refs/remotes/origin/$branch" }
+    if ((Invoke-CheckoutGit rev-parse $baseRef) -ne $parent) { throw 'Review local-only commits before publishing.' }
     $tree = Get-PublicationTree
     if ($tree -eq $originalTree) { return }
     $pending = @{
         guarded = $true
+        repository = $repository
+        base = $baseBranch
         parent = $parent
         branch = $branch
         tree = $tree

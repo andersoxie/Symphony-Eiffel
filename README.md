@@ -237,9 +237,17 @@ installation, set `$env:SYMPHONY_BASH` to its full `bin\bash.exe` path before st
 gh auth status --hostname github.com
 gh issue list --repo andersoxie/Symphony-Eiffel --state open --label symphony
 
-# Live dispatch can post an issue comment, push a branch and open a draft PR against main.
+# Live dispatch can post an issue comment, push a branch and open a draft PR.
 & $symphony --once
 ```
+
+To use the same publishing workflow for another GitHub.com repository, run
+`& $symphony --once --repo octo/project .\WORKFLOW.md` from this directory.
+The tracker, clone hook, origin checks and pull request all use the selected repository.
+The publisher reads the default branch from `refs/remotes/origin/HEAD` in the clone.
+If an older hook cloned the wrong project, use a fresh `workspace.root` or preserve
+the old issue directory elsewhere before retrying. Changing its origin could publish
+unrelated history.
 
 Suppose issue #37 is selected. The host clones Symphony into the issue workspace's `repository`
 directory and selects `codex/issue-37`. Codex runs the applicable Windows checks and can request
@@ -270,7 +278,8 @@ retrying. The empty file remains in place. Windows releases the handle on proces
 
 If a push or PR creation fails, inspect `repository\.git\symphony-pending.json` and the
 checkout before retrying. Keep the adjacent `symphony-pending.guard` file with the journal.
-It lets a later run detect changes to the selected paths, branch, parent, tree, title or body.
+It lets a later run detect changes to the repository, base branch, selected paths, issue branch,
+parent, tree, title or body. Journals from before default branch support require `main`.
 If they disagree, restore the original handoff before retrying. For older journals without
 a guard, the hook creates one after validating the pending commit.
 
@@ -378,7 +387,7 @@ symphony [--validate | --once] [--repo OWNER/REPO] [--log-level LEVEL] [path-to-
   `symphony --validate --repo octo/project examples/github/WORKFLOW.md`.
   Both bundled GitHub workflows clone the selected repository. Custom clone hooks should
   use `SYMPHONY_REPOSITORY` from the hook environment. Literal URLs stay unchanged.
-  The default Windows publisher targets github.com and the main branch.
+  The default Windows publisher targets github.com and the cloned default branch.
 - `--log-level LEVEL` sets the minimum severity for console logs. Choose `debug` (default),
   `info`, `warning`, or `error`. For example, `symphony --once --log-level warning` shows
   warnings and errors. File logs, validation results, and CLI diagnostics are unaffected.
