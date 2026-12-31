@@ -14,22 +14,23 @@ import time
 ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_EXE = ROOT / ".build/eiffel/EIFGENs/symphony/W_code/symphony.exe"
 REPOSITORY = "Acme/Lib.V2"
+BASE = "rélease/stable"
 ORIGIN = f"https://github.com/{REPOSITORY}.git"
 PUBLISHER = Path("scripts/Publish-SymphonyIssue.ps1")
 FIXTURES = ROOT / "tests/fixtures/default-workflow"
 HOOK = r"""
 param([string] $Stage)
 . "$PSScriptRoot/offline_git.ps1"
+# Git and gh both return UTF-8, including on the very first Prepare.
+[Console]::OutputEncoding = [Text.Encoding]::GetEncoding(850)
 if ($env:MOCK_RUN -in 'push', 'retry') {
     [IO.File]::WriteAllText("$env:SYMPHONY_WORKFLOW_DIR/$Stage-$env:MOCK_RUN.json", $env:SYMPHONY_REQUIRED_LABELS)
-    # The native mock writes UTF-8 bytes even on a legacy Windows console.
-    [Console]::OutputEncoding = [Text.Encoding]::GetEncoding(850)
 }
 if ($Stage -eq 'Publish' -and $env:MOCK_RUN -like 'turn_*' -and $env:SYMPHONY_RUN_SUCCEEDED -cne '0') {
     throw 'Workflow changed during the turn but the host authorized publication.'
 }
 & "$PSScriptRoot/publisher.ps1" -Stage $Stage
-if ($env:MOCK_RUN -in 'push', 'retry' -and [Console]::OutputEncoding.CodePage -ne 850) {
+if ([Console]::OutputEncoding.CodePage -ne 850) {
     throw 'The hook changed the shared console encoding.'
 }
 if ($Stage -eq 'Publish' -and $env:SYMPHONY_RUN_SUCCEEDED -eq '1') {
@@ -87,7 +88,7 @@ def exercise(exe, root):
         raise ValueError("Could not build the offline tracker.")
 
     origin.mkdir()
-    git("init", "-b", "release/stable")
+    git("init", "-b", BASE)
     git("commit", "--allow-empty", "-m", "Initial")
 
     # Retain the real GitHub tracker, opt-in, hooks, policy and prompt.
@@ -229,7 +230,7 @@ def exercise(exe, root):
             raise ValueError("Unexpected publication attempt.")
 
     branch = "codex/issue-37"
-    if git("rev-list", "--count", "release/stable.." + branch) != "1" or git("ls-tree", "--name-only", branch) != "selected.txt":
+    if git("rev-list", "--count", BASE + ".." + branch) != "1" or git("ls-tree", "--name-only", branch) != "selected.txt":
         raise ValueError("Expected one commit containing only the selected file.")
     if git("show", branch + ":selected.txt") != "push" or not (metadata / "symphony-pr-url").read_text().endswith("/999"):
         raise ValueError("The retry did not publish the verified change.")

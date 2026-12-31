@@ -19,6 +19,7 @@ HOOK = r"""
 param([string] $Stage)
 $ErrorActionPreference = 'Stop'
 . "$PSScriptRoot/offline_git.ps1"
+if ($env:LEGACY_CONSOLE) { [Console]::OutputEncoding = [Text.Encoding]::GetEncoding(850) }
 function gh {
     $global:LASTEXITCODE = 0
     $operation = "$($args[0]) $($args[1])"
@@ -110,6 +111,9 @@ function gh {
     }
 }
 & "$PSScriptRoot/publisher.ps1" -Stage $Stage
+if ($env:LEGACY_CONSOLE -and [Console]::OutputEncoding.CodePage -ne 850) {
+    throw 'Publisher changed the console encoding.'
+}
 """
 
 
@@ -166,7 +170,7 @@ class PublisherTest(unittest.TestCase):
     def handoff(self, stage, error=None):
         result = subprocess.run(["powershell.exe", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass",
                                  "-File", self.hook, "-Stage", stage], cwd=self.workspace, env=self.env,
-                                capture_output=True, timeout=30)
+                                capture_output=True, timeout=30, creationflags=subprocess.CREATE_NO_WINDOW)
         if error is None:
             self.assertEqual(result.returncode, 0, result.stderr)
         else:
@@ -271,6 +275,31 @@ class PublisherTest(unittest.TestCase):
         self.handoff("Prepare")
         self.assertEqual(self.git("rev-parse", BRANCH, cwd=self.origin), commit)
         self.assertEqual((self.metadata / "symphony-pr-url").read_text(), pull["url"])
+        self.assertNotIn("pr create", self.calls.read_text())
+        self.assertFalse(self.journal.exists())
+        self.assertFalse(self.guard.exists())
+
+    def test_unicode_default_branch_survives_legacy_console_and_retry(self):
+        base = "rélease/東京"
+        remote = "refs/remotes/origin/" + base
+        self.git("update-ref", remote, "HEAD")
+        self.git("symbolic-ref", "refs/remotes/origin/HEAD", remote)
+        self.git("switch", "-c", base)
+        self.env["LEGACY_CONSOLE"] = "1"
+        self.handoff("Prepare")
+        self.assertEqual(self.git("branch", "--show-current"), BRANCH)
+        (self.checkout / "note").write_bytes(b"selected\n")
+        self.request("note")
+        self.env["CHANGE"] = "interrupt"
+        self.handoff("Publish", "Simulated publisher exit")
+        pending = json.loads(self.journal.read_bytes())
+        self.assertEqual(pending["base"], base)
+        del self.env["CHANGE"]
+        self.env["PULLS"] = json.dumps([dict(state="OPEN", baseRefName=base,
+                                            headRepositoryOwner=dict(login="andersoxie"),
+                                            url="https://github.com/andersoxie/Symphony-Eiffel/pull/42")])
+        self.handoff("Prepare")
+        self.assertEqual(self.git("rev-parse", BRANCH, cwd=self.origin), pending["commit"])
         self.assertNotIn("pr create", self.calls.read_text())
         self.assertFalse(self.journal.exists())
         self.assertFalse(self.guard.exists())

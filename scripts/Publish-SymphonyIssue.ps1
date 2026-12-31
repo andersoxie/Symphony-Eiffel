@@ -40,7 +40,43 @@ $guardFile = Join-Path $metadata 'symphony-pending.guard'
 $bodyFile = Join-Path $metadata 'symphony-pr-body.md'
 $resultFile = Join-Path $metadata 'symphony-pr-url'
 
+# Decode the raw bytes on a private pipe. Windows PowerShell otherwise
+# uses the shared console code page for native stdout, including Git refs.
+function Invoke-Utf8Command([string] $FileName, [string] $Operation, [string[]] $Arguments) {
+    $process = [Diagnostics.Process]::new()
+    $bytes = [IO.MemoryStream]::new()
+    try {
+        $start = $process.StartInfo
+        $start.FileName = $FileName
+        $start.WorkingDirectory = $workspace
+        $start.UseShellExecute = $false
+        $start.RedirectStandardOutput = $true
+        # .NET Framework has no ArgumentList. Quote each Windows argument,
+        # doubling backslashes before embedded quotes and the closing quote.
+        $quoted = foreach ($arg in $Arguments) {
+            '"' + ([string]$arg -replace '(\\*)"', '$1$1\"' -replace '(\\+)$', '$1$1') + '"'
+        }
+        $start.Arguments = $quoted -join ' '
+        if (-not $process.Start()) { throw "Could not launch $Operation." }
+        # Drain and reap even if the command returned invalid UTF-8.
+        $process.StandardOutput.BaseStream.CopyTo($bytes)
+        $process.WaitForExit()
+        $exitCode = $process.ExitCode
+        if ($exitCode -ne 0) { throw "$Operation failed with exit code $exitCode." }
+        [Text.UTF8Encoding]::new($false, $true).GetString($bytes.GetBuffer(), 0, [int]$bytes.Length)
+    } finally {
+        $bytes.Dispose()
+        $process.Dispose()
+    }
+}
+
 function Invoke-CheckoutGit {
+    if ($args[0] -eq 'symbolic-ref' -or ($args[0] -eq 'branch' -and $args[1] -eq '--show-current')) {
+        $git = Get-Command git.exe -CommandType Application -ErrorAction Stop
+        $options = @('-C', $checkout, '--literal-pathspecs') + $args
+        $ref = Invoke-Utf8Command $git.Path "Git $($args[0])" $options
+        return $ref.TrimEnd([char[]]"`r`n")
+    }
     $output = & git -C $checkout --literal-pathspecs @args
     if ($LASTEXITCODE -ne 0) { throw "Git $($args[0]) failed with exit code $LASTEXITCODE." }
     $output
@@ -49,40 +85,12 @@ function Invoke-CheckoutGit {
 function Invoke-IssueGitHub {
     $gh = Get-Command gh -ErrorAction Stop
     if ($gh.CommandType -eq 'Application') {
-        # Windows PowerShell normally decodes native stdout using the shared
-        # console code page. Read gh's UTF-8 output on a private pipe instead.
-        $process = [Diagnostics.Process]::new()
-        $bytes = [IO.MemoryStream]::new()
-        try {
-            $start = $process.StartInfo
-            $start.FileName = $gh.Path
-            $start.WorkingDirectory = $workspace
-            $start.UseShellExecute = $false
-            $start.RedirectStandardOutput = $true
-            # .NET Framework has no ArgumentList. Quote each Windows argument,
-            # doubling backslashes before embedded quotes and the closing quote.
-            $quoted = foreach ($arg in $args) {
-                '"' + ([string]$arg -replace '(\\*)"', '$1$1\"' -replace '(\\+)$', '$1$1') + '"'
-            }
-            $start.Arguments = $quoted -join ' '
-            if (-not $process.Start()) { throw 'Could not launch GitHub CLI.' }
-            # Drain and reap even if the command returned invalid UTF-8.
-            $process.StandardOutput.BaseStream.CopyTo($bytes)
-            $process.WaitForExit()
-            $exitCode = $process.ExitCode
-            if ($exitCode -eq 0) {
-                $output = [Text.UTF8Encoding]::new($false, $true).GetString($bytes.GetBuffer(), 0, [int]$bytes.Length)
-            }
-        } finally {
-            $bytes.Dispose()
-            $process.Dispose()
-        }
+        $output = Invoke-Utf8Command $gh.Path "GitHub $($args[0])" $args
     } else {
         # PowerShell commands already return decoded strings.
         $output = & $gh @args
-        $exitCode = $LASTEXITCODE
+        if ($LASTEXITCODE -ne 0) { throw "GitHub $($args[0]) failed with exit code $LASTEXITCODE." }
     }
-    if ($exitCode -ne 0) { throw "GitHub $($args[0]) failed with exit code $exitCode." }
     ($output -join "`n").Trim()
 }
 

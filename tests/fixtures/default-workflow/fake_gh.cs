@@ -62,7 +62,7 @@ public static class FakeGitHub
                 return 0;
             case "pr create":
                 int baseIndex = Array.IndexOf(args, "--base");
-                if (baseIndex < 0 || baseIndex + 1 >= args.Length || args[baseIndex + 1] != "release/stable") return 2;
+                if (baseIndex < 0 || baseIndex + 1 >= args.Length || args[baseIndex + 1] != "r\u00e9lease/stable") return 2;
                 if (Array.IndexOf(args, "--draft") < 0 || Array.IndexOf(args, "codex/issue-37") < 0 ||
                     Array.IndexOf(args, "Fix issue") < 0 || !File.Exists(args[args.Length - 1])) return 2;
                 if (Environment.GetEnvironmentVariable("MOCK_RUN") == "push") return 3;
