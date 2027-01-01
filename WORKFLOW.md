@@ -1,5 +1,5 @@
 ---
-# Default Windows workflow for Symphony-Eiffel itself. See README.md for setup.
+# Windows workflow for GitHub.com. Pass --repo OWNER/REPO to override Symphony-Eiffel.
 # --validate checks local configuration only. With --once or continuous polling,
 # the host can comment on issues, commit, push and open draft PRs.
 # Authenticate git, gh (including permission to write issue comments) and Codex.
@@ -23,7 +23,7 @@ hooks:
   # Allow time for the Symphony host build and tests on publication and recovery.
   timeout_ms: 1200000
   after_create: |-
-    git clone https://github.com/andersoxie/Symphony-Eiffel.git repository
+    git clone https://github.com/${SYMPHONY_REPOSITORY}.git repository
   before_run: |-
     & (Join-Path $env:SYMPHONY_WORKFLOW_DIR 'scripts\Publish-SymphonyIssue.ps1') -Stage Prepare
   after_run: |-
@@ -94,7 +94,7 @@ The host runs no project-specific checks for those repositories.
 
 Request publication of a verified change through the host hook. It will commit the listed files as one
 logical change, push the current codex/issue-N branch to origin, and create a draft GitHub
-pull request against main linked to this issue. Later pushes update the same open PR.
+pull request against the cloned default branch linked to this issue. Later pushes update the same open PR.
 Leave Git staging, commits, pushes and PR creation to the hook. Do not switch branches,
 post comments, change labels, merge PRs or close issues.
 

@@ -21,13 +21,13 @@ polling:
   interval_ms: 30000
 
 # Omit workspace.root to use the system temporary directory.
-# Replace YOUR-OWNER/YOUR-REPO in both the provider and clone hook.
+# Set the provider repository here or pass --repo OWNER/REPO.
 # For Enterprise, set provider.hostname and change the clone URL host too.
 # Clone into a subdirectory; the workspace root contains an initialization marker.
 hooks:
   timeout_ms: 60000
   after_create: |-
-    git clone https://github.com/YOUR-OWNER/YOUR-REPO.git repository
+    git clone https://github.com/${SYMPHONY_REPOSITORY}.git repository
   before_run: |-
     git -C repository status --short
   after_run: |-

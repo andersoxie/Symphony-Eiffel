@@ -67,7 +67,9 @@ git -C .build/es-libraries sparse-checkout set Src/contrib/library/text/parser/y
 git -C .build/es-libraries checkout --detach a293361e6d4a725ca339a483ecfe4ba173501ed9
 ```
 
-Set `SYMPHONY_YAML` in the shell that starts the compiler or EiffelStudio. If you already
+The PowerShell build and test scripts detect this checkout automatically when
+`SYMPHONY_YAML` is unset. For other entry points, set `SYMPHONY_YAML` in the shell
+that starts the compiler or EiffelStudio. If you already
 have the library, use its `library` directory in place of the path below.
 
 ```powershell
@@ -258,9 +260,17 @@ installation, set `$env:SYMPHONY_BASH` to its full `bin\bash.exe` path before st
 gh auth status --hostname github.com
 gh issue list --repo andersoxie/Symphony-Eiffel --state open --label symphony
 
-# Live dispatch can post an issue comment, push a branch and open a draft PR against main.
+# Live dispatch can post an issue comment, push a branch and open a draft PR.
 & $symphony --once
 ```
+
+To use the same publishing workflow for another GitHub.com repository, run
+`& $symphony --once --repo octo/project .\WORKFLOW.md` from this directory.
+The tracker, clone hook, origin checks and pull request all use the selected repository.
+The publisher reads the default branch from `refs/remotes/origin/HEAD` in the clone.
+If an older hook cloned the wrong project, use a fresh `workspace.root` or preserve
+the old issue directory elsewhere before retrying. Changing its origin could publish
+unrelated history.
 
 Suppose issue #37 is selected. The host clones Symphony into the issue workspace's `repository`
 directory and selects `codex/issue-37`. Codex runs the applicable Windows checks and can request
@@ -291,7 +301,8 @@ retrying. The empty file remains in place. Windows releases the handle on proces
 
 If a push or PR creation fails, inspect `repository\.git\symphony-pending.json` and the
 checkout before retrying. Keep the adjacent `symphony-pending.guard` file with the journal.
-It lets a later run detect changes to the selected paths, branch, parent, tree, title or body.
+It lets a later run detect changes to the repository, base branch, selected paths, issue branch,
+parent, tree, title or body. Journals from before default branch support require `main`.
 If they disagree, restore the original handoff before retrying. For older journals without
 a guard, the hook creates one after validating the pending commit.
 
@@ -354,14 +365,15 @@ An eligible issue in `examples/issues.json` causes `--once` to launch a real Cod
 ### GitHub Issues for another repository
 
 For manual review without automatic pushes or pull requests, start with
-[`examples/github/WORKFLOW.md`](examples/github/WORKFLOW.md). Replace
-`YOUR-OWNER/YOUR-REPO` in both the provider and clone hook, authenticate `gh` separately, and select
-issues with the `symphony` label. **The example posts the Codex final answer as an issue comment.**
+[`examples/github/WORKFLOW.md`](examples/github/WORKFLOW.md). Select open issues with the
+`symphony` label. **The example posts the Codex final answer as an issue comment.**
 Grant the host **Issues: write** for comments, or set `comment_on_completion: false` for polling
 with **Issues: read**. See GitHub's
 [repository issues API](https://docs.github.com/en/rest/issues/issues#list-repository-issues).
 
-Use the same PowerShell window and desktop CLI selection as for the local demo.
+Use the same PowerShell window and desktop CLI selection as for the local demo. Replace
+`octo/project` below with your repository. Alternatively, set `tracker.provider.repository`
+in the workflow and omit `--repo $repo` from both commands.
 
 ```powershell
 # Configure or check the GitHub CLI login for this host before polling.
@@ -369,16 +381,18 @@ gh --version
 gh auth login --hostname github.com
 gh auth status --hostname github.com
 
-# Configuration validation is local; it does not run gh or check credentials.
-& $symphony --validate .\examples\github\WORKFLOW.md
+# Validation is local and does not check credentials.
+$repo = 'octo/project'
+& $symphony --validate --repo $repo .\examples\github\WORKFLOW.md
 
 # Poll GitHub and launch Codex for eligible open issues.
-& $symphony --once .\examples\github\WORKFLOW.md
+& $symphony --once --repo $repo .\examples\github\WORKFLOW.md
 ```
 
-The GitHub example clones the configured repository into a `repository` subdirectory of each new
-issue workspace. This leaves room for Symphony's workspace initialization marker. Review the hook
-and prompt before running; `--once` can create workspaces and start real Codex sessions.
+The GitHub example clones the selected repository into a `repository` subdirectory of each new
+issue workspace. Later attempts reuse that checkout, even if you change the capitalization of
+the owner or repository name. Review the hook and prompt before running. `--once` can create
+workspaces and start real Codex sessions.
 
 The verified checks include the build, unit-test harness, local example validation, and mock
 app-server integration. The live Windows demo also produced `GREETING.md` using the desktop CLI
@@ -388,9 +402,15 @@ with a disposable issue before running a production queue.
 ### CLI modes
 
 ```text
-symphony [--validate | --once] [--log-level LEVEL] [path-to-WORKFLOW.md]
+symphony [--validate | --once] [--repo OWNER/REPO] [--log-level LEVEL] [path-to-WORKFLOW.md]
 ```
 
+- `--repo OWNER/REPO` overrides `tracker.provider.repository` for this process, including
+  workflow reloads. It requires a GitHub tracker. For example, run
+  `symphony --validate --repo octo/project examples/github/WORKFLOW.md`.
+  Both bundled GitHub workflows clone the selected repository. Custom clone hooks should
+  use `SYMPHONY_REPOSITORY` from the hook environment. Literal URLs stay unchanged.
+  The default Windows publisher targets github.com and the cloned default branch.
 - `--log-level LEVEL` sets the minimum severity for console logs. Choose `debug` (default),
   `info`, `warning`, or `error`. For example, `symphony --once --log-level warning` shows
   warnings and errors. File logs, validation results, and CLI diagnostics are unaffected.
@@ -425,7 +445,7 @@ tracker:
 
 | Provider key | Required | Default | Behavior |
 | --- | --- | --- | --- |
-| `repository` | yes | none | Repository in `owner/repo` form, normalized to lowercase |
+| `repository` | unless supplied by `--repo` | none | Repository in `owner/repo` form, normalized to lowercase for issue and workspace identity |
 | `hostname` | no | `github.com` | GitHub host as a DNS name; no scheme, port, or path; normalized to lowercase |
 | `request_timeout_ms` | no | `30000` | Integer from `1` through `2147483647`, covering the complete `gh` request |
 | `comment_on_completion` | no | `false` | Post the final Codex answer on the issue after a successful attempt |
@@ -646,7 +666,7 @@ body is the prompt template. Unknown top-level YAML keys are ignored for forward
 | Field | Default | Notes |
 | --- | --- | --- |
 | `tracker.kind` | none | Required; `github`, `json_file`, or `memory` |
-| `tracker.provider` | `{}` | `github` requires `repository`; `json_file` requires nonblank `path` with relative, `~`, and leading `$VAR` forms |
+| `tracker.provider` | `{}` | `github` requires `repository` or `--repo`. `json_file` requires nonblank `path` with relative, `~`, and leading `$VAR` forms |
 | `tracker.required_labels` | `[]` | Every label must match, ignoring case/outer whitespace |
 | `tracker.active_states` | none | Required, provider-native state names |
 | `tracker.terminal_states` | none | Required, provider-native state names |
@@ -674,6 +694,7 @@ Windows PowerShell. `SYMPHONY_WORKFLOW_DIR` points to the directory containing t
 workflow, so hooks can load scripts from the host checkout. The host supplies the absolute
 file path in `SYMPHONY_WORKFLOW_PATH`, its dispatch-time digest in `SYMPHONY_WORKFLOW_SHA256`,
 and the required labels as a JSON array in `SYMPHONY_REQUIRED_LABELS`.
+For GitHub, hooks receive the effective `OWNER/REPO` in `SYMPHONY_REPOSITORY`.
 `SYMPHONY_RUN_SUCCEEDED` is `1` only when `after_run` starts after a successful, uncancelled
 attempt, the workflow is unchanged, and the refreshed issue is still active and dispatchable
 with the required labels. All other hooks receive `0`.
