@@ -19,6 +19,7 @@ HOOK = r"""
 param([string] $Stage)
 $ErrorActionPreference = 'Stop'
 . "$PSScriptRoot/offline_git.ps1"
+if ($env:LEGACY_CONSOLE) { [Console]::OutputEncoding = [Text.Encoding]::GetEncoding(850) }
 function gh {
     $global:LASTEXITCODE = 0
     $operation = "$($args[0]) $($args[1])"
@@ -40,11 +41,20 @@ function gh {
                 git -C repository config remote.origin.pushurl (Join-Path $PSScriptRoot 'other.git')
             }
             if ($env:CHANGE -eq 'close') { $env:CHANGE = 'closed' }
-            if (Test-Path -LiteralPath 'opened') {
-                '[{"state":"OPEN","url":"https://github.com/andersoxie/Symphony-Eiffel/pull/999","headRepositoryOwner":{"login":"andersoxie"}}]'
+            if ($env:CHANGE -eq 'retarget' -and (git -C "$PSScriptRoot/origin" branch --list codex/issue-37)) {
+                $env:PULLS = $env:PULLS.Replace('"main"', '"Main"')
+            }
+            if ($env:PULLS) {
+                # Model gh's base filter, including its omission of a retargeted PR.
+                $baseIndex = [array]::IndexOf($args, '--base')
+                $base = if ($baseIndex -ge 0) { $args[$baseIndex + 1] }
+                $pulls = @((ConvertFrom-Json $env:PULLS) | Where-Object { !$base -or $_.baseRefName -ceq $base })
+                ConvertTo-Json -InputObject $pulls -Compress
+            } elseif (Test-Path -LiteralPath 'opened') {
+                '[{"state":"OPEN","url":"https://github.com/andersoxie/Symphony-Eiffel/pull/999","headRepositoryOwner":{"login":"andersoxie"},"baseRefName":"main"}]'
             } elseif ($env:CHANGE -eq 'close-pr') {
                 $state = if (git -C "$PSScriptRoot/origin" branch --list codex/issue-37) { 'CLOSED' } else { 'OPEN' }
-                '[{"state":"' + $state + '","url":"https://github.com/andersoxie/Symphony-Eiffel/pull/42","headRepositoryOwner":{"login":"andersoxie"}}]'
+                '[{"state":"' + $state + '","url":"https://github.com/andersoxie/Symphony-Eiffel/pull/42","headRepositoryOwner":{"login":"andersoxie"},"baseRefName":"main"}]'
             } else {
                 '[]'
             }
@@ -101,6 +111,9 @@ function gh {
     }
 }
 & "$PSScriptRoot/publisher.ps1" -Stage $Stage
+if ($env:LEGACY_CONSOLE -and [Console]::OutputEncoding.CodePage -ne 850) {
+    throw 'Publisher changed the console encoding.'
+}
 """
 
 
@@ -157,7 +170,7 @@ class PublisherTest(unittest.TestCase):
     def handoff(self, stage, error=None):
         result = subprocess.run(["powershell.exe", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass",
                                  "-File", self.hook, "-Stage", stage], cwd=self.workspace, env=self.env,
-                                capture_output=True, timeout=30)
+                                capture_output=True, timeout=30, creationflags=subprocess.CREATE_NO_WINDOW)
         if error is None:
             self.assertEqual(result.returncode, 0, result.stderr)
         else:
@@ -215,6 +228,81 @@ class PublisherTest(unittest.TestCase):
         self.git("symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/" + BRANCH)
         self.handoff("Prepare", "default branch cannot be the issue branch")
         self.assertFalse((self.metadata / "symphony-attempt").exists())
+
+    def test_existing_pr_on_previous_base_blocks_push_and_recovers_without_duplicate(self):
+        # A fresh checkout sees a new default, but the issue branch still has a PR against main.
+        self.git("update-ref", "refs/remotes/origin/release/stable", "HEAD")
+        self.git("symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/release/stable")
+        self.handoff("Prepare")
+        (self.checkout / "note").write_bytes(b"selected\n")
+        self.request("note")
+        old = dict(state="OPEN", baseRefName="main", headRepositoryOwner=dict(login="Andersoxie"),
+                   url="https://github.com/andersoxie/Symphony-Eiffel/pull/42")
+        self.env["PULLS"] = json.dumps([old])
+        self.handoff("Publish", "different base branch")
+        commit = self.git("rev-parse", "HEAD")
+        journal, guard = self.journal.read_bytes(), self.guard.read_bytes()
+        current = dict(old, baseRefName="release/stable")
+        for pulls, reason in (([current, old], "different base branch"),
+                              ([dict(old, state="MERGED")], "already closed or merged")):
+            self.env["PULLS"] = json.dumps(pulls)
+            self.handoff("Prepare", reason)
+            self.assertEqual(self.journal.read_bytes(), journal)
+            self.assertEqual(self.guard.read_bytes(), guard)
+            self.assertEqual(self.git("branch", "--list", BRANCH, cwd=self.origin), "")
+            self.assertFalse((self.metadata / "symphony-pr-url").exists())
+        # A fork with the same branch name must not block reuse after the PR is retargeted.
+        self.env["PULLS"] = json.dumps([dict(old, headRepositoryOwner=dict(login="other")), current])
+        self.handoff("Prepare")
+        self.assertEqual(self.git("rev-parse", BRANCH, cwd=self.origin), commit)
+        self.assertEqual((self.metadata / "symphony-pr-url").read_text(), current["url"])
+        self.assertNotIn("pr create", self.calls.read_text())
+        self.assertFalse(self.journal.exists())
+        self.assertFalse(self.guard.exists())
+
+    def test_pr_retargeted_during_push_leaves_journal_for_retry(self):
+        (self.checkout / "note").write_bytes(b"selected\n")
+        self.request("note")
+        pull = dict(state="OPEN", baseRefName="main", headRepositoryOwner=dict(login="andersoxie"),
+                    url="https://github.com/andersoxie/Symphony-Eiffel/pull/42")
+        self.env.update(PULLS=json.dumps([pull]), CHANGE="retarget")
+        self.handoff("Publish", "different base branch")
+        commit = self.git("rev-parse", BRANCH, cwd=self.origin)
+        self.assertEqual(json.loads(self.journal.read_bytes())["commit"], commit)
+        self.assertTrue(self.guard.exists())
+        self.assertFalse((self.metadata / "symphony-pr-url").exists())
+        del self.env["CHANGE"]
+        self.handoff("Prepare")
+        self.assertEqual(self.git("rev-parse", BRANCH, cwd=self.origin), commit)
+        self.assertEqual((self.metadata / "symphony-pr-url").read_text(), pull["url"])
+        self.assertNotIn("pr create", self.calls.read_text())
+        self.assertFalse(self.journal.exists())
+        self.assertFalse(self.guard.exists())
+
+    def test_unicode_default_branch_survives_legacy_console_and_retry(self):
+        base = "rélease/東京"
+        remote = "refs/remotes/origin/" + base
+        self.git("update-ref", remote, "HEAD")
+        self.git("symbolic-ref", "refs/remotes/origin/HEAD", remote)
+        self.git("switch", "-c", base)
+        self.env["LEGACY_CONSOLE"] = "1"
+        self.handoff("Prepare")
+        self.assertEqual(self.git("branch", "--show-current"), BRANCH)
+        (self.checkout / "note").write_bytes(b"selected\n")
+        self.request("note")
+        self.env["CHANGE"] = "interrupt"
+        self.handoff("Publish", "Simulated publisher exit")
+        pending = json.loads(self.journal.read_bytes())
+        self.assertEqual(pending["base"], base)
+        del self.env["CHANGE"]
+        self.env["PULLS"] = json.dumps([dict(state="OPEN", baseRefName=base,
+                                            headRepositoryOwner=dict(login="andersoxie"),
+                                            url="https://github.com/andersoxie/Symphony-Eiffel/pull/42")])
+        self.handoff("Prepare")
+        self.assertEqual(self.git("rev-parse", BRANCH, cwd=self.origin), pending["commit"])
+        self.assertNotIn("pr create", self.calls.read_text())
+        self.assertFalse(self.journal.exists())
+        self.assertFalse(self.guard.exists())
 
     def test_existing_checkout_accepts_case_changes_only(self):
         self.env["SYMPHONY_REPOSITORY"] = "Andersoxie/symphony-eiffel"
