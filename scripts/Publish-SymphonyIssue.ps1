@@ -39,6 +39,9 @@ $pendingFile = Join-Path $metadata 'symphony-pending.json'
 $guardFile = Join-Path $metadata 'symphony-pending.guard'
 $bodyFile = Join-Path $metadata 'symphony-pr-body.md'
 $resultFile = Join-Path $metadata 'symphony-pr-url'
+# Use the same target as the origin and GitHub checks, including a CLI override.
+# A matching file layout in another repository is not permission to run it here.
+$verifySymphony = $repo.Equals('github.com/andersoxie/Symphony-Eiffel', [StringComparison]::OrdinalIgnoreCase)
 
 function Invoke-CheckoutGit {
     $output = & git -C $checkout --literal-pathspecs @args
@@ -449,6 +452,14 @@ function Publish-PendingCommit([string] $ExpectedJournal) {
         $journal = $pending | ConvertTo-Json
         Write-PublicationFile $pendingFile $journal
     }
+    # Only the fresh commit has a verified tree from this hook invocation.
+    if ($verifySymphony -and -not $PSBoundParameters.ContainsKey('ExpectedJournal')) {
+        Assert-CurrentWorkflow
+        & "$PSScriptRoot/Test-SymphonyPublication.ps1" -Checkout $checkout -Tree $pending.tree -Parent $pending.parent
+        Assert-CurrentWorkflow
+        Assert-PublicationCheckout $branch $commit
+        Assert-PendingJournal $journal $guard
+    }
     # Refuse to update a branch whose pull request was already closed.
     $null = Get-OpenPullRequest
     # Both the PR lookup and push can block. Verify eligibility just before
@@ -546,6 +557,10 @@ function Invoke-PublicationStage {
     # changes to another branch at the same commit during the turn.
     $target = [Convert]::ToBase64String($utf8.GetBytes($repository.ToLowerInvariant() + ':' + $baseBranch))
     if ($Stage -eq 'Prepare') {
+        # A terminated hook may have skipped its finally block, even before journaling.
+        if ($verifySymphony) {
+            & "$PSScriptRoot/Test-SymphonyPublication.ps1" -Checkout $checkout -CleanupOnly
+        }
         if (Test-Path -LiteralPath $pendingFile) {
             Publish-PendingCommit
         } else {
@@ -620,6 +635,12 @@ function Invoke-PublicationStage {
         body = "Closes #$number.`n`n$($request.summary)`n`n## Review`n`n$review`n`n## Verification`n`n$($request.tests)`n"
     }
     Assert-PublicationPaths $pending
+    Assert-CurrentWorkflow
+    # Test the selected tree before writing a journal or changing the real index.
+    if ($verifySymphony) {
+        & "$PSScriptRoot/Test-SymphonyPublication.ps1" -Checkout $checkout -Tree $tree -Parent $parent
+        $pending.body += "`nHost build and Windows unit and integration suites passed using the host's test scripts and fixtures.`n"
+    }
     Assert-CurrentWorkflow
     # Filters can run for the duration of candidate construction. Verify both
     # the symbolic branch and the expected parent before touching the real index.

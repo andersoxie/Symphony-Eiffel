@@ -6,6 +6,7 @@ import json
 import os
 from pathlib import Path
 import shutil
+import stat
 import subprocess
 import tempfile
 import time
@@ -122,6 +123,10 @@ class PublisherTest(unittest.TestCase):
         self.hook = root / "hook.ps1"
         self.workflow = root / "workflow with spaces.md"
         self.workflow.write_text("Test workflow – å\n", encoding="utf-8")
+        (root / "Test-SymphonyPublication.ps1").write_text(
+            'param($Checkout, $Tree, $Parent, [switch]$CleanupOnly)\nif ($CleanupOnly) { return }\n'
+            'Add-Content -LiteralPath verified -Value $Tree -Encoding Ascii\n'
+            'if ($env:CHANGE -eq "fail-tests") { throw "Host integration failed" }\n', encoding="ascii")
 
         # Keep installed gh, Git credentials and network transports out of these tests.
         system = Path(os.environ["SystemRoot"]) / "System32"
@@ -242,6 +247,16 @@ class PublisherTest(unittest.TestCase):
         self.assertEqual(set(self.metadata.iterdir()), before - {self.metadata / "symphony-attempt"})
         self.assertEqual(self.git("branch", "--list", BRANCH, cwd=self.origin), "")
 
+    def test_successful_publication_leaves_labels_for_manual_review(self):
+        (self.checkout / "note").write_bytes(b"selected\n")
+        self.request("note")
+        self.handoff("Publish")
+        tree = self.git("rev-parse", BRANCH + "^{tree}", cwd=self.origin)
+        self.assertEqual((self.workspace / "verified").read_text().splitlines(), [tree])
+        calls = self.calls.read_text().splitlines()
+        self.assertEqual(calls.count("pr create"), 1)
+        self.assertNotIn("issue edit", calls)
+
     def test_review_notes_survive_publication_retry(self):
         (self.checkout / "note").write_bytes(b"selected\n")
         self.request("note")
@@ -256,7 +271,9 @@ class PublisherTest(unittest.TestCase):
         self.assertEqual((self.workspace / "created-body.md").read_text(encoding="utf-8"),
                          "Closes #37.\n\nSummary\n\n## Review\n\nCheck `note`.\nTry a second run.\n\n"
                          "Remove the `symphony` label from #37 to pause further runs during review.\n\n"
-                         "## Verification\n\nTested\n")
+                         "## Verification\n\nTested\n\nHost build and Windows unit and integration suites passed "
+                         "using the host's test scripts and fixtures.\n")
+        self.assertNotIn("issue edit", self.calls.read_text().splitlines())
 
     def test_file_replacing_directory(self):
         directory = self.checkout / "examples"
@@ -1001,6 +1018,236 @@ class PublisherTest(unittest.TestCase):
         self.assertEqual(self.calls.read_text().splitlines().count("pr create"), 1)
         self.assertFalse(self.journal.exists())
         self.assertTrue((self.metadata / "symphony-pr-url").read_text().endswith("/999"))
+
+    def update_issue_base(self):
+        self.git("fetch", self.origin.as_posix(), "main:refs/remotes/origin/main")
+        self.git("merge", "--ff-only", "origin/main")
+        self.handoff("Prepare")
+
+    def install_host_verifier(self):
+        # Both checkouts start before --repo. Model the unit test's dependency
+        # on the matching SYM_WORKFLOW_STORE constructor without running Eiffel.
+        scripts = self.origin / "scripts"
+        fixture = self.origin / "tests/fixtures/integration"
+        scripts.mkdir(parents=True)
+        fixture.mkdir(parents=True)
+        for name in ("resolve-ecf.ps1", "test-workspace-cleanup.ps1"):
+            (scripts / name).touch()
+        (scripts / "build.ps1").write_text(
+            'if ($env:FAIL_STEP -eq "build") { exit 31 }\n'
+            'if ((Get-Content -Raw src/sample.e) -cne "candidate" -or (Test-Path src/unrelated.e)) { exit 41 }\n')
+        (scripts / "test.ps1").write_text(
+            '$ErrorActionPreference = "Stop"\n'
+            'if ($env:FAIL_STEP -eq "test") { exit 32 }\n'
+            'foreach ($file in "tests/support/root.e", "tests/fixtures/duplicate_issues.json", "examples/issues.json") '
+            '{ if ((Get-Content -Raw $file) -cne "host") { exit 42 } }\n'
+            '$required = Get-Content -Raw tests/unit/test.e\n'
+            'if ((Get-Content -Raw src/store.e) -cne $required) { exit 43 }\n'
+            'Add-Content -LiteralPath "$env:TEMP/unit-results" -Value $required -Encoding Ascii\n')
+        (scripts / "integration-test.ps1").write_text(
+            'if ($env:FAIL_STEP -eq "integration-test") { exit 33 }\n'
+            'if ((Get-Content -Raw tests/fixtures/integration/fake_codex.sh) -match "\\r") { exit 45 }\n')
+        (fixture / "fake_codex.sh").write_bytes(b"#!/bin/bash\nexit 0\n")
+        for name in ("WORKFLOW.md", "issues.json"):
+            (fixture / name).touch()
+        for name in ("tests/support/root.e", "tests/fixtures/duplicate_issues.json", "examples/issues.json",
+                     "tests/unit/test.e", "src/store.e", "src/sample.e", "symphony.ecf"):
+            path = self.origin / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text("make" if name in ("tests/unit/test.e", "src/store.e") else "host")
+        self.git("add", ".", cwd=self.origin)
+        self.git("commit", "-m", "Before --repo", cwd=self.origin)
+        root = self.hook.parent
+        self.host = root / "host"
+        self.git("clone", self.origin.as_posix(), "host", cwd=root)
+        self.git("config", "core.autocrlf", "true", cwd=self.host)
+        helper = "Test-SymphonyPublication.ps1"
+        shutil.copyfile(PUBLISHER.with_name(helper), self.host / "scripts" / helper)
+        (root / helper).write_text(
+            'param($Checkout, $Tree, $Parent, [switch]$CleanupOnly)\n'
+            'if ($env:CHANGE -eq "interrupt-verify") {\n'
+            '    function git {\n'
+            '        git.exe @args\n'
+            '        if ($LASTEXITCODE -eq 0 -and $args -contains "restore" -and $args -contains "src") {\n'
+            '            [Console]::Error.WriteLine("Interrupted verifier"); [Environment]::Exit(19)\n'
+            '        }\n'
+            '    }\n'
+            '}\n'
+            '& "$PSScriptRoot/host/scripts/Test-SymphonyPublication.ps1" @PSBoundParameters\n')
+        self.update_issue_base()
+        (self.checkout / "src/sample.e").write_text("candidate")
+
+    def upgrade_verification_host(self):
+        for name in ("src/store.e", "tests/unit/test.e"):
+            (self.origin / name).write_text("make_with_repository")
+        self.git("commit", "-am", "Add --repo and its unit test", cwd=self.origin)
+        self.git("pull", "--ff-only", cwd=self.host)
+
+    def test_existing_workspace_uses_compatible_trusted_tests_after_upgrade(self):
+        self.install_host_verifier()
+        self.upgrade_verification_host()
+        # A previous issue commit is absent from the trusted host clone. Its
+        # test scripts and inputs must not be used as the verification baseline.
+        (self.checkout / "scripts/test.ps1").write_text("exit 44")
+        (self.checkout / "tests/unit/test.e").write_text("worker")
+        self.git("commit", "-am", "Previous issue change")
+        self.git("push", self.origin.as_posix(), BRANCH)
+        self.git("update-ref", "refs/remotes/origin/" + BRANCH, "HEAD")
+        self.handoff("Prepare")
+        (self.checkout / "note").write_bytes(b"documentation only\n")
+        self.request("note")
+        self.handoff("Publish")
+        self.assertEqual((self.hook.parent / "unit-results").read_text().splitlines(), ["make"])
+        self.assertEqual(self.git("rev-parse", BRANCH, cwd=self.origin), self.git("rev-parse", "HEAD"))
+
+    def test_pending_commit_survives_host_upgrade_and_failed_retest(self):
+        self.install_host_verifier()
+        self.request("src/sample.e")
+        self.env["CHANGE"] = "interrupt"
+        self.handoff("Publish", "Simulated publisher exit")
+        del self.env["CHANGE"]
+        pending = self.git("rev-parse", "HEAD")
+        before = (self.journal.read_bytes(), self.guard.read_bytes(), self.calls.read_bytes())
+        self.upgrade_verification_host()
+        (self.checkout / "src/sample.e").write_text("uncommitted")
+        self.env["FAIL_STEP"] = "test"
+        self.handoff("Prepare", "test.ps1 failed with exit code 32")
+        self.assertEqual((self.journal.read_bytes(), self.guard.read_bytes(), self.calls.read_bytes()), before)
+        self.assertEqual(self.git("branch", "--list", BRANCH, cwd=self.origin), "")
+        del self.env["FAIL_STEP"]
+        self.handoff("Prepare")
+        self.assertEqual((self.hook.parent / "unit-results").read_text().splitlines(), ["make", "make"])
+        self.assertEqual(self.git("rev-parse", BRANCH, cwd=self.origin), pending)
+        self.assertEqual((self.checkout / "src/sample.e").read_text(), "uncommitted")
+        self.assertFalse(self.journal.exists())
+        self.assertFalse(self.guard.exists())
+        self.assertNotIn("issue edit", self.calls.read_text().splitlines())
+
+    def test_current_workspace_uses_upgraded_tests(self):
+        self.install_host_verifier()
+        self.upgrade_verification_host()
+        self.update_issue_base()
+        self.request("src/sample.e")
+        self.handoff("Publish")
+        self.assertEqual((self.hook.parent / "unit-results").read_text().splitlines(), ["make_with_repository"])
+
+    def test_missing_shared_history_blocks_verification(self):
+        self.install_host_verifier()
+        # Identical installed files alone do not establish trusted ancestry.
+        unrelated = self.git("commit-tree", "HEAD^{tree}", "-m", "Unrelated root", cwd=self.host)
+        self.git("update-ref", "HEAD", unrelated, cwd=self.host)
+        parent = self.git("rev-parse", "HEAD")
+        self.request("src/sample.e")
+        self.handoff("Publish", "No shared verification baseline")
+        self.assertEqual(self.git("rev-parse", "HEAD"), parent)
+        self.assertEqual(self.git("diff", "--cached", "--name-only"), "")
+        self.assertFalse(self.journal.exists())
+        self.assertFalse(self.calls.exists())
+        self.assertFalse((self.hook.parent / "unit-results").exists())
+
+    def test_host_child_failures_clean_candidate_and_preserve_checkout(self):
+        root = self.hook.parent
+        self.install_host_verifier()
+        parent = self.git("rev-parse", "HEAD")
+        for step, code in (("build", 31), ("test", 32), ("integration-test", 33)):
+            self.env["FAIL_STEP"] = step
+            self.handoff("Prepare")
+            self.request("src/sample.e", "symphony.ecf")
+            self.handoff("Publish", f"{step}.ps1 failed with exit code {code}")
+            self.assertEqual(self.git("rev-parse", "HEAD"), parent)
+            self.assertEqual(self.git("diff", "--cached", "--name-only"), "")
+            self.assertEqual((self.checkout / "src/sample.e").read_text(), "candidate")
+            self.assertFalse(self.calls.exists())
+            self.assertFalse(self.journal.exists())
+            self.assertFalse(self.guard.exists())
+            self.assertEqual(list(root.glob("sym-*")), [])
+
+    def interrupt_verification(self, *paths):
+        self.request(*paths)
+        self.env["CHANGE"] = "interrupt-verify"
+        self.handoff("Publish", "Interrupted verifier")
+        del self.env["CHANGE"]
+        abandoned, = self.hook.parent.glob("sym-*")
+        self.assertTrue((abandoned / "candidate/src/sample.e").is_file())
+        self.assertFalse(self.journal.exists())
+        self.assertFalse((self.workspace / ".symphony-publish.json").exists())
+        self.assertEqual(self.git("diff", "--cached", "--name-only"), "")
+        return abandoned
+
+    def test_interrupted_windows_cleanup_preserves_external_links(self):
+        self.install_host_verifier()
+        abandoned = self.interrupt_verification("src/sample.e", "symphony.ecf")
+        other = self.hook.parent / ("sym-" + "0" * 32)
+        other.mkdir()
+        # A forced hook timeout can leave the Windows cleanup fixture intact.
+        sentinel = other / "sentinel"
+        sentinel.write_bytes(b"keep")
+        try:
+            os.link(sentinel, abandoned / "shared")
+        except PermissionError:
+            self.skipTest("Windows denied hard-link creation")
+        sentinel.chmod(stat.S_IREAD)
+        junction = subprocess.run(
+            ["powershell.exe", "-NoProfile", "-NonInteractive", "-Command",
+             "$ErrorActionPreference = 'Stop'; try { New-Item -ItemType Junction -Path ./link "
+             "-Target $env:OTHER_DIRECTORY | Out-Null } catch [UnauthorizedAccessException] { exit 77 }"],
+            cwd=abandoned, env=dict(self.env, OTHER_DIRECTORY=str(other)), timeout=30)
+        if junction.returncode == 77:
+            self.skipTest("Windows denied junction creation")
+        junction.check_returncode()
+        self.handoff("Prepare")
+        self.assertFalse(abandoned.exists())
+        self.assertEqual(sentinel.read_bytes(), b"keep")
+        self.assertTrue(sentinel.stat().st_file_attributes & stat.FILE_ATTRIBUTE_READONLY)
+
+    def test_interrupted_verifier_cleans_up_and_retests_uncommitted_selection(self):
+        self.install_host_verifier()
+        root = self.hook.parent
+        (self.checkout / ".gitattributes").write_bytes(b"src/sample.e export-ignore\n")
+        (self.checkout / "src/unrelated.e").write_text("local")
+        (self.checkout / "examples/issues.json").write_text("worker")
+        paths = (".gitattributes", "src/sample.e", "symphony.ecf", "examples/issues.json")
+        abandoned = self.interrupt_verification(*paths)
+        self.handoff("Prepare")
+        self.assertFalse(abandoned.exists())
+        self.assertFalse(self.calls.exists())
+        self.request(*paths)
+        self.handoff("Publish")
+        self.assertEqual(self.git("show", BRANCH + ":src/sample.e", cwd=self.origin), "candidate")
+        self.assertEqual(self.git("status", "--porcelain"), "?? src/unrelated.e")
+        self.assertEqual(list(root.glob("sym-*")), [])
+        self.assertNotIn("issue edit", self.calls.read_text().splitlines())
+
+    def test_host_failure_blocks_commit_and_retry_push(self):
+        parent = self.git("rev-parse", "HEAD")
+        (self.checkout / "note").write_bytes(b"selected\n")
+        self.request("note")
+        self.env["CHANGE"] = "fail-tests"
+        self.handoff("Publish", "Host integration failed")
+        self.assertEqual(self.git("rev-parse", "HEAD"), parent)
+        self.assertEqual(self.git("diff", "--cached", "--name-only"), "")
+        self.assertFalse(self.journal.exists())
+        self.assertFalse(self.calls.exists())
+        self.handoff("Prepare")
+        self.request("note")
+        self.env["CHANGE"] = "interrupt"
+        self.handoff("Publish", "Simulated publisher exit")
+        self.assertEqual(self.git("branch", "--list", BRANCH, cwd=self.origin), "")
+        before = self.calls.read_bytes()
+        self.env["CHANGE"] = "fail-tests"
+        self.handoff("Prepare", "Host integration failed")
+        self.assertEqual(self.calls.read_bytes(), before)
+        self.assertEqual(self.git("branch", "--list", BRANCH, cwd=self.origin), "")
+        self.assertTrue(self.journal.exists())
+        self.assertTrue(self.guard.exists())
+        del self.env["CHANGE"]
+        self.handoff("Prepare")
+        self.assertFalse(self.journal.exists())
+        tree = self.git("rev-parse", "HEAD^{tree}")
+        self.assertEqual((self.workspace / "verified").read_text().splitlines(), [tree] * 4)
+        self.assertEqual(self.git("rev-parse", BRANCH, cwd=self.origin), self.git("rev-parse", "HEAD"))
+        self.assertFalse(self.guard.exists())
+        self.assertNotIn("issue edit", self.calls.read_text().splitlines())
 
     def test_remote_tip_changed_during_pr_creation(self):
         (self.checkout / "note").write_bytes(b"selected\n")

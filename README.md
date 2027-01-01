@@ -197,7 +197,10 @@ codex:
   command: codex.exe app-server -c windows.sandbox=mxc -c shell_environment_policy.set.SYMPHONY_BASH=C:/Tools/PortableGit/bin/bash.exe
 ```
 
-Run `scripts/integration-test.ps1` inside the worker to exercise shell startup, two turns, and child cleanup.
+When working on Symphony-Eiffel, the default publisher runs `scripts/test.ps1` and
+`scripts/integration-test.ps1` on the Windows host. MXC denies the junctions and hard
+links used by some tests. The worker reports those checks as delegated. Start Symphony
+with the compiler, YAML library and Git Bash available.
 
 ## Quick start
 
@@ -210,7 +213,27 @@ From the repository root, the default [WORKFLOW.md](WORKFLOW.md) selects open Gi
 `andersoxie/Symphony-Eiffel` with the `symphony` label. It runs one agent at a time for one turn.
 Review the workflow and [PowerShell publisher](scripts/Publish-SymphonyIssue.ps1) before running.
 Use a trusted checkout and queue. The hooks run on the host with your credentials and rely on
-the issue checkout's Git metadata.
+the issue checkout's Git metadata. The host compiles and executes candidate code outside
+MXC under your Windows account. Only enable this workflow for code you trust to run there.
+
+Only the selected repository `github.com/andersoxie/Symphony-Eiffel` gets these host
+checks. For other repositories, the worker runs the project's Windows checks and the
+publisher uses the worker's verification report. The host does not build other projects.
+
+Before committing, `scripts/Test-SymphonyPublication.ps1` restores `src` and `symphony.ecf`
+from the proposed tree into a temporary working directory. It takes the build scripts,
+unit tests and integration fixtures from the newest commit on the trusted host's
+first-parent history that the proposal's parent also contains. This keeps older issue
+branches compatible after a host upgrade. The two checkouts use separate temporary
+indexes. Proposed changes to scripts, tests and fixtures need separate verification.
+
+Run the host from a Git checkout of `main` with its history available. If the checkouts
+share no visible baseline, verification stops. Restore the missing history before
+retrying. After a pre-commit failure the next worker reviews the uncommitted diff and
+submits a fresh request. Recovery uses the parent and tree recorded in the existing
+journal and keeps the journal if testing fails.
+The hook timeout is 20 minutes. The next Prepare for the same checkout removes any
+temporary build left by a terminated hook.
 
 Build the current source, then validate locally. The Python 3 tests exercise the hooks
 and completion comments with local Git, simulated Codex turns and a mock GitHub CLI.

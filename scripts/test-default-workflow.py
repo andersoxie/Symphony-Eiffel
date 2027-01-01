@@ -102,6 +102,15 @@ def exercise(exe, root):
         raise ValueError("Could not isolate the workflow.")
     shutil.copyfile(FIXTURES / "fake_codex.sh", root / "fake_codex.sh")
     (root / "scripts").mkdir()
+    is_symphony = ORIGIN.lower() == "https://github.com/andersoxie/symphony-eiffel.git"
+    verifier = Path("scripts/Test-SymphonyPublication.ps1")
+    if is_symphony:
+        (root / verifier).write_text(
+            'param($Checkout, $Tree, $Parent, [switch]$CleanupOnly)\nif ($CleanupOnly) { return }\n'
+            'Add-Content -LiteralPath verified -Value $Tree -Encoding Ascii\n', encoding="ascii")
+    else:
+        # A --repo target with only selected.txt must publish and recover without a Symphony build.
+        shutil.copyfile(ROOT / verifier, root / verifier)
     (root / PUBLISHER).write_text(HOOK, encoding="utf-8")
     shutil.copyfile(FIXTURES / "offline_git.ps1", root / "scripts/offline_git.ps1")
     shutil.copyfile(ROOT / PUBLISHER, root / "scripts/publisher.ps1")
@@ -222,6 +231,9 @@ def exercise(exe, root):
         if mode == "push":
             if "pr create" not in (root / "calls").read_text():
                 raise ValueError("Expected to reach PR creation with Unicode labels.")
+            pending = json.loads((metadata / "symphony-pending.json").read_text(encoding="utf-8-sig"))
+            if ("Host build and Windows" in pending["body"]) != is_symphony:
+                raise ValueError("Host verification claim does not match the selected repository.")
             pushed = git("rev-parse", "codex/issue-37")
         elif mode == "retry" and git("rev-parse", "codex/issue-37") != pushed:
             raise ValueError("Prepare did not recover the same commit.")
@@ -229,7 +241,13 @@ def exercise(exe, root):
             raise ValueError("Unexpected publication attempt.")
 
     branch = "codex/issue-37"
-    if git("rev-list", "--count", "release/stable.." + branch) != "1" or git("ls-tree", "--name-only", branch) != "selected.txt":
+    if "issue edit" in (root / "calls").read_text().splitlines():
+        raise ValueError("Publication and recovery must leave label changes to the reviewer.")
+    verified = workspace / "verified"
+    expected = [git("rev-parse", branch + "^{tree}")] * 2 if is_symphony else []
+    if (verified.read_text().splitlines() if verified.exists() else []) != expected:
+        raise ValueError("Unexpected host verification on Publish or Prepare for the selected repository.")
+    if git("rev-list", "--count", "main.." + branch) != "1" or git("ls-tree", "--name-only", branch) != "selected.txt":
         raise ValueError("Expected one commit containing only the selected file.")
     if git("show", branch + ":selected.txt") != "push" or not (metadata / "symphony-pr-url").read_text().endswith("/999"):
         raise ValueError("The retry did not publish the verified change.")
